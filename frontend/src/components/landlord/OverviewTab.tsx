@@ -182,7 +182,7 @@ export default function OverviewTab(props: OverviewTabProps) {
               <p className="mt-1 truncate text-[11px] text-[#5D5A73] sm:text-xs dark:text-slate-400">{note}</p>
               {isRevenue && month.expected > 0 && (
                 <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-violet-100 dark:bg-violet-950/60">
-                  <div className="h-full rounded-full bg-gradient-to-r from-violet-700 via-purple-600 to-fuchsia-500 transition-all duration-700" style={{ width: `${Math.min(collectedPct, 100)}%` }} />
+                  <div className="h-full rounded-full bg-emerald-500 transition-all duration-700" style={{ width: `${Math.min(collectedPct, 100)}%` }} />
                 </div>
               )}
             </button>
@@ -321,9 +321,9 @@ function RentChart({ months }: { months: { label: string; total: number; count: 
               <div
                 className={`w-full rounded-t-lg transition-all duration-500 ${
                   hovered === index
-                    ? 'bg-gradient-to-t from-violet-800 via-purple-600 to-fuchsia-500'
+                    ? 'bg-zinc-900 dark:bg-zinc-200 '
                     : index === months.length - 1 && hovered === null
-                      ? 'bg-gradient-to-t from-violet-700 to-purple-500'
+                      ? 'bg-zinc-400 dark:bg-zinc-500 '
                       : 'bg-violet-300/65 dark:bg-violet-800/70'
                 }`}
                 style={{ height: `${height}%` }}

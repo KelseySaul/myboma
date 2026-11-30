@@ -69,6 +69,9 @@ app.set('trust proxy', 1);
 
 app.use(
   helmet({
+    // OpenStreetMap refuses map tiles requested without a Referer; helmet's default
+    // `no-referrer` broke the building map in production only (dev has no helmet).
+    referrerPolicy: {policy: 'strict-origin-when-cross-origin'},
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],

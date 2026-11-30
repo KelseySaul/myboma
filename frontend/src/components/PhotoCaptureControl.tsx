@@ -74,7 +74,7 @@ export default function PhotoCaptureControl({
             type="button"
             disabled={disabled || uploading}
             onClick={openCamera}
-            className="flex min-h-[84px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-violet-300/90 bg-gradient-to-br from-violet-50/90 via-purple-50/60 to-fuchsia-50/60 px-3 py-4 text-xs font-semibold text-violet-800 transition hover:border-violet-500 hover:from-violet-100/80 hover:to-fuchsia-100/70 disabled:opacity-60 dark:border-violet-500/35 dark:from-violet-500/15 dark:via-purple-500/10 dark:to-fuchsia-500/10 dark:text-violet-200"
+            className="flex min-h-[84px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900/40 px-3 py-4 text-xs font-semibold text-violet-800 transition hover:border-violet-500 disabled:opacity-60 dark:border-violet-500/35 dark:text-violet-200"
           >
             <Camera className="h-4 w-4 text-violet-700 dark:text-violet-300" />
             <span>{captureLabel}</span>
@@ -96,7 +96,7 @@ export default function PhotoCaptureControl({
             type="button"
             disabled={disabled || uploading}
             onClick={openCamera}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-700 via-purple-600 to-fuchsia-600 px-3.5 text-xs font-semibold text-white shadow-xs shadow-violet-700/20 transition hover:from-violet-800 hover:via-purple-700 hover:to-fuchsia-700 disabled:opacity-60 sm:text-sm"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-violet-700 hover:bg-violet-800 px-3.5 text-xs font-semibold text-white shadow-xs transition disabled:opacity-60 sm:text-sm"
           >
             <Camera className="h-4 w-4" />
             <span>{captureLabel}</span>
@@ -286,7 +286,7 @@ function CameraCaptureModal({
       >
         <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5">
           <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-fuchsia-600">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 dark:bg-zinc-700 ">
               <Camera className="h-4 w-4 text-white" />
             </span>
             <div>
@@ -314,7 +314,7 @@ function CameraCaptureModal({
               <button
                 type="button"
                 onClick={onFallbackToNative}
-                className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 px-4 text-xs font-semibold text-white"
+                className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-violet-700 hover:bg-violet-800 px-4 text-xs font-semibold text-white"
               >
                 <Camera className="h-4 w-4" />
                 Open device camera
@@ -353,7 +353,7 @@ function CameraCaptureModal({
               <button
                 type="button"
                 onClick={() => void onCaptured(capturedFile)}
-                className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600 px-4 text-sm font-semibold text-white shadow-lg shadow-violet-700/30 transition hover:brightness-110"
+                className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-violet-700 hover:bg-violet-800 px-4 text-sm font-semibold text-white shadow-lg transition hover:brightness-110"
               >
                 <Check className="h-4 w-4" />
                 Use photo
@@ -376,7 +376,7 @@ function CameraCaptureModal({
                 onClick={snapPhoto}
                 disabled={starting || Boolean(cameraError)}
                 aria-label="Capture photo"
-                className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 via-purple-500 to-fuchsia-500 p-1 shadow-lg shadow-violet-600/40 transition active:scale-95 disabled:opacity-40"
+                className="flex h-14 w-14 items-center justify-center rounded-full bg-violet-600 p-1 shadow-lg transition active:scale-95 disabled:opacity-40"
               >
                 <span className="flex h-full w-full items-center justify-center rounded-full border-2 border-white bg-white/15">
                   <Camera className="h-5 w-5 text-white" />

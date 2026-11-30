@@ -1821,7 +1821,7 @@ export default function AdminDashboard({
                         }}
                         className={`inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
                           active
-                            ? 'bg-gradient-to-r from-violet-700 via-purple-600 to-fuchsia-600 text-white shadow-xs shadow-violet-700/20'
+                            ? 'bg-zinc-900 dark:bg-zinc-700 text-white shadow-xs '
                             : 'text-[#5D5A73] hover:bg-[#F4F3F8] hover:text-[#161426] dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
                         }`}
                       >

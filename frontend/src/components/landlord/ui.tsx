@@ -35,7 +35,7 @@ export function useBusy() {
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-gradient-to-r from-violet-700 via-purple-600 to-fuchsia-600 text-white hover:from-violet-800 hover:via-purple-700 hover:to-fuchsia-700 shadow-xs shadow-violet-700/20',
+  primary: 'bg-violet-700 hover:bg-violet-800 text-white shadow-xs ',
   secondary: 'border border-[#D5D2E3] bg-white text-[#161426] hover:border-violet-300 hover:bg-[#F8F7FC] dark:border-white/12 dark:bg-[#181922] dark:text-slate-100 dark:hover:bg-white/5 shadow-2xs',
   ghost: 'text-[#5D5A73] hover:bg-violet-600/[0.06] hover:text-[#161426] dark:text-slate-300 dark:hover:bg-white/8 dark:hover:text-white',
   danger: 'border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:bg-[#181922] dark:text-rose-400',
@@ -170,7 +170,7 @@ export function FilterChips<T extends string>({ options, value, onChange }: { op
           onClick={() => onChange(option.id)}
           className={`h-9 shrink-0 rounded-lg px-3 text-xs font-semibold transition sm:h-8.5 ${
             value === option.id
-              ? 'bg-gradient-to-r from-violet-700 via-purple-600 to-fuchsia-600 text-white shadow-xs shadow-violet-700/20'
+              ? 'bg-zinc-900 dark:bg-zinc-700 text-white shadow-xs '
               : 'border border-[#221844]/[0.09] bg-white text-[#5D5A73] hover:border-violet-300 hover:bg-[#F8F7FC] hover:text-[#161426] dark:border-white/[0.08] dark:bg-[#181922] dark:text-slate-300'
           }`}
         >
