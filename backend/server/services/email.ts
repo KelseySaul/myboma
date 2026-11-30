@@ -11,10 +11,11 @@ import {Resend} from 'resend';
 const OFFICIAL_SITE_URL = 'https://myboma.org';
 const configuredSiteUrl = process.env.APP_BASE_URL?.trim();
 // Links must point users at the official site even if APP_BASE_URL names Render's own
-// hostname. Local development URLs remain untouched.
-const SITE_URL = (configuredSiteUrl && !/(^|\/\/)myboma\.onrender\.com\/?$/i.test(configuredSiteUrl)
-  ? configuredSiteUrl
-  : OFFICIAL_SITE_URL
+// hostname or an older custom domain. Local development URLs remain untouched.
+const SITE_URL = (
+  configuredSiteUrl && !/(^|\/\/)(myboma\.onrender\.com|myboma\.kelseysaul\.dev)(\/|$)/i.test(configuredSiteUrl)
+    ? configuredSiteUrl
+    : OFFICIAL_SITE_URL
 ).replace(/\/$/, '');
 // Always the public HTTPS origin so email clients can load it (dark mark for a white page).
 const EMAIL_LOGO_URL = `${OFFICIAL_SITE_URL}/bomalog.png`;
@@ -162,6 +163,12 @@ export const renderPlainText = (subject: string, text: string) =>
 
 /* Delivery ---------------------------------------------------------------- */
 
+export type EmailAttachment = {
+  filename: string;
+  content: string | Buffer;
+  contentType?: string;
+};
+
 export type SendEmailInput = {
   to?: string | null;
   subject: string;
@@ -170,9 +177,83 @@ export type SendEmailInput = {
   html?: string;
   template?: EmailContent;
   replyTo?: string;
+  attachments?: EmailAttachment[];
 };
 
-export const sendEmail = async ({to, subject, text, html, template, replyTo}: SendEmailInput) => {
+/** Generates a clean, printable official HTML receipt attachment for payment confirmation emails. */
+export const buildOfficialReceiptAttachment = (input: {
+  receiptNumber: string;
+  title: string;
+  recipientName: string;
+  recipientEmail: string;
+  accountType?: string;
+  amountFormatted: string;
+  paidAt: Date;
+  rows: Array<[label: string, value: string]>;
+  footer?: string;
+}): EmailAttachment => {
+  const safeNum = input.receiptNumber.replace(/[^A-Za-z0-9_-]/g, '');
+  const paidDateStr = input.paidAt.toLocaleDateString('en-KE', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Africa/Nairobi',
+  });
+  const tableRows = input.rows
+    .map(
+      ([label, value]) =>
+        `<tr><td style="padding:10px 0;border-bottom:1px solid #e5e7eb;color:#6b7280;font-size:13px;width:38%;">${escapeHtml(label)}</td><td style="padding:10px 0;border-bottom:1px solid #e5e7eb;color:#111827;font-size:14px;font-weight:600;text-align:right;">${escapeHtml(value)}</td></tr>`,
+    )
+    .join('\n');
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Receipt ${escapeHtml(input.receiptNumber)} — MyBoma</title>
+</head>
+<body style="margin:0;padding:32px 16px;background:#f4f4f5;font-family:${FONT};color:#111827;">
+  <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden;">
+    <div style="padding:28px 32px;border-bottom:1px solid #e4e4e7;display:flex;justify-content:space-between;align-items:flex-start;">
+      <div>
+        <div style="font-size:20px;font-weight:700;letter-spacing:-0.02em;">MyBoma</div>
+        <div style="font-size:12px;color:#6b7280;margin-top:4px;">Official Payment Receipt</div>
+      </div>
+      <div style="text-align:right;">
+        <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#ecfdf5;color:#047857;font-size:11px;font-weight:700;letter-spacing:0.06em;">PAID</span>
+        <div style="font-family:monospace;font-size:13px;font-weight:700;margin-top:8px;">${escapeHtml(input.receiptNumber)}</div>
+        <div style="font-size:12px;color:#6b7280;margin-top:2px;">${escapeHtml(paidDateStr)}</div>
+      </div>
+    </div>
+    <div style="padding:24px 32px;">
+      <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#6b7280;font-weight:600;">${escapeHtml(input.title)}</div>
+      <div style="font-size:28px;font-weight:800;letter-spacing:-0.03em;margin-top:6px;">${escapeHtml(input.amountFormatted)}</div>
+      <div style="margin-top:16px;padding:14px 16px;background:#fafafa;border:1px solid #e4e4e7;border-radius:8px;font-size:13px;line-height:20px;">
+        <div style="color:#6b7280;font-size:11px;text-transform:uppercase;letter-spacing:0.06em;">Issued to</div>
+        <div style="font-weight:700;color:#111827;margin-top:2px;">${escapeHtml(input.recipientName)}${input.accountType ? ` · ${escapeHtml(input.accountType)}` : ''}</div>
+        <div style="color:#52525b;">${escapeHtml(input.recipientEmail)}</div>
+      </div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;border-top:1px solid #e5e7eb;">
+        ${tableRows}
+      </table>
+    </div>
+    <div style="padding:18px 32px;background:#fafafa;border-top:1px solid #e4e4e7;font-size:12px;color:#6b7280;line-height:18px;">
+      ${escapeHtml(input.footer || 'Keep this receipt for your accounting and tax records.')}<br>
+      MyBoma · ${SITE_URL} · ${SUPPORT_EMAIL}
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return {
+    filename: `MyBoma-Receipt-${safeNum || 'Payment'}.html`,
+    content: html,
+    contentType: 'text/html; charset=utf-8',
+  };
+};
+
+export const sendEmail = async ({to, subject, text, html, template, replyTo, attachments}: SendEmailInput) => {
   if (!to) return;
   if (!resend && !smtpTransport) {
     console.warn(`[email] No email provider configured; skipped "${subject}" to ${to}`);
@@ -180,6 +261,13 @@ export const sendEmail = async ({to, subject, text, html, template, replyTo}: Se
   }
 
   const rendered = template ? renderEmail(template) : html ? null : renderPlainText(subject, text ?? '');
+  const normalizedAttachments = attachments?.length
+    ? attachments.map((att) => ({
+        filename: att.filename,
+        content: typeof att.content === 'string' ? Buffer.from(att.content, 'utf8') : att.content,
+        contentType: att.contentType,
+      }))
+    : undefined;
   const message = {
     from: emailFrom(),
     to,
@@ -187,6 +275,7 @@ export const sendEmail = async ({to, subject, text, html, template, replyTo}: Se
     html: html ?? rendered!.html,
     text: text ?? rendered?.text ?? '',
     replyTo: replyTo || SUPPORT_EMAIL,
+    ...(normalizedAttachments ? {attachments: normalizedAttachments} : {}),
   };
 
   if (resend) {

@@ -23,7 +23,14 @@ const notifySubscriptionReady = (id: string | null | undefined) => {
 
 const setInAppMessageTrigger = () => {
   if (Capacitor.isNativePlatform()) {
-    return OneSignalNative.InAppMessages.addTrigger('ai_implementation_campaign_email_journey', 'true');
+    if (!nativeInitialized) return Promise.resolve();
+    try {
+      return Promise.resolve(
+        OneSignalNative.InAppMessages.addTrigger('ai_implementation_campaign_email_journey', 'true'),
+      ).catch(() => undefined);
+    } catch {
+      return Promise.resolve();
+    }
   }
   if (!webInitialized || webInitFailed) return Promise.resolve();
   return Promise.resolve((OneSignalWeb as any).InAppMessages?.addTrigger('ai_implementation_campaign_email_journey', 'true'));
@@ -53,15 +60,19 @@ const applyIdentity = async () => {
 export async function initializeOneSignal() {
   if (Capacitor.isNativePlatform()) {
     if (nativeInitialized) return;
-    await OneSignalNative.initialize(APP_ID);
-    nativeInitialized = true;
-    if (hasIdentityToSync) await applyIdentity();
+    try {
+      await OneSignalNative.initialize(APP_ID);
+      nativeInitialized = true;
+      if (hasIdentityToSync) await applyIdentity();
 
-    OneSignalNative.User.pushSubscription.addEventListener('change', (event) => {
-      if (event.current.optedIn) void setInAppMessageTrigger();
-      notifySubscriptionReady(event.current.id);
-    });
-    notifySubscriptionReady(await OneSignalNative.User.pushSubscription.getIdAsync());
+      OneSignalNative.User.pushSubscription.addEventListener('change', (event) => {
+        if (event.current.optedIn) void setInAppMessageTrigger();
+        notifySubscriptionReady(event.current.id);
+      });
+      notifySubscriptionReady(await OneSignalNative.User.pushSubscription.getIdAsync());
+    } catch {
+      /* native push plugin optional — never break login or startup */
+    }
     return;
   }
 
@@ -117,7 +128,11 @@ export function onPushSubscriptionReady(handler: (id: string) => void) {
 export async function promptForPush() {
   if (Capacitor.isNativePlatform()) {
     if (!nativeInitialized) return false;
-    return OneSignalNative.Notifications.requestPermission(true);
+    try {
+      return await OneSignalNative.Notifications.requestPermission(true);
+    } catch {
+      return false;
+    }
   }
   if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
     await Notification.requestPermission().catch(() => undefined);

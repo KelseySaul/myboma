@@ -2,7 +2,7 @@ import {and, eq, gte, inArray, lte, sql} from 'drizzle-orm';
 import {billingDateInDays, billingToday, daysUntilDueDate} from '../../shared/rentInvoices.ts';
 import {db, schema} from '../db/client.ts';
 import {canViewRentPayment} from '../db/authz.ts';
-import {appBaseUrl} from './http/config.ts';
+import {appBaseUrl, buildAccountPortalUrl} from './http/config.ts';
 import type {SendEmailInput} from './services/email.ts';
 import {sendPushToEmail} from './services/notify.ts';
 import {toActor} from './types.ts';
@@ -110,7 +110,7 @@ async function dispatchRentReminderForPayment(
           ['Amount', `KES ${amount}`],
           ['Due date', dueDateStr],
         ],
-        button: {label: 'Pay rent', url: appBaseUrl},
+        button: {label: 'Pay rent', url: buildAccountPortalUrl(tenantEmail, {tab: 'finances'})},
         footerNote: 'Already paid? You can ignore this reminder.',
       },
     }),
@@ -304,7 +304,7 @@ export const processAutomatedRentReminders = async (deps: NotificationDependenci
             ['Amount', `KES ${amount}`],
             ['Due date', dueDateStr],
           ],
-          button: {label: 'Pay rent', url: appBaseUrl},
+          button: {label: 'Pay rent', url: buildAccountPortalUrl(tenantEmail, {tab: 'finances'})},
           footerNote: 'Already paid? You can ignore this reminder.',
         },
       }),

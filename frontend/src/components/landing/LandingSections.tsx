@@ -22,6 +22,8 @@ interface HeroProps {
   onSearch?: (query: string) => void;
 }
 
+const QUICK_SEARCH_AREAS = ['Kilimani', 'Westlands', 'Kileleshwa', 'Lavington', '2 Bedroom'] as const;
+
 export function LandingHero({ onBrowse, onStartLandlord, onSearch }: HeroProps) {
   const [slide, setSlide] = useState(0);
   const [mounted, setMounted] = useState(false);
@@ -34,17 +36,22 @@ export function LandingHero({ onBrowse, onStartLandlord, onSearch }: HeroProps) 
     return () => clearInterval(timer);
   }, []);
 
-  const submitSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (onSearch && heroQuery.trim()) {
-      onSearch(heroQuery.trim());
+  const triggerSearch = (query: string) => {
+    const clean = query.trim();
+    if (onSearch && clean) {
+      onSearch(clean);
     } else {
       onBrowse();
     }
   };
 
+  const submitSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    triggerSearch(heroQuery);
+  };
+
   return (
-    <section className="relative isolate flex min-h-[580px] items-center overflow-hidden bg-zinc-950 pb-14 pt-28 sm:min-h-[84svh] sm:max-h-[860px] sm:py-24">
+    <section className="relative isolate flex min-h-[640px] flex-col justify-between overflow-hidden bg-zinc-950 pt-28 sm:min-h-[88svh] sm:max-h-[900px] sm:pt-32">
       {/* Load only slide 0 eagerly for fast LCP; reveal subsequent slides after mount */}
       {HERO_IMAGES.map((src, index) => {
         if (index > 0 && !mounted) return null;
@@ -64,23 +71,30 @@ export function LandingHero({ onBrowse, onStartLandlord, onSearch }: HeroProps) 
         );
       })}
 
-      {/* Clean architectural charcoal photographic scrim */}
+      {/* Layered architectural dark scrim for crisp editorial legibility */}
       <div
         aria-hidden
-        className="absolute inset-0 -z-10 bg-gradient-to-b from-black/68 via-black/45 to-black/78"
+        className="absolute inset-0 -z-10 bg-gradient-to-b from-zinc-950/78 via-zinc-950/42 to-zinc-950/88"
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,transparent_25%,rgba(9,9,11,0.52)_100%)]"
       />
 
-      <div className="mx-auto w-full max-w-7xl px-5 sm:px-8">
-        <div className="mx-auto max-w-3xl text-center animate-in fade-in slide-in-from-bottom-5 duration-700">
-          <h1 className="text-[2.4rem] font-extrabold leading-[1.14] tracking-tight text-white sm:text-6xl sm:leading-[1.1] lg:text-[4.25rem]">
+      {/* Main Centered Architectural Focal Composition */}
+      <div className="mx-auto flex w-full max-w-7xl flex-1 items-center px-5 py-12 sm:px-8 sm:py-16">
+        <div className="mx-auto w-full max-w-3xl text-center animate-in fade-in slide-in-from-bottom-5 duration-700">
+          <h1 className="text-[2.45rem] font-extrabold leading-[1.1] tracking-[-0.03em] text-white sm:text-6xl sm:leading-[1.06] lg:text-[4.5rem]">
             Find your next home.
-            <span className="mt-2.5 block text-zinc-300 sm:mt-3.5">Manage rentals simply.</span>
+            <span className="mt-2.5 block font-semibold text-zinc-200/90 sm:mt-3.5">
+              Manage rentals simply.
+            </span>
           </h1>
 
-          {/* Clean Hero Search Bar */}
+          {/* Elevated Search Dock */}
           <form
             onSubmit={submitSearch}
-            className="mx-auto mt-10 flex max-w-xl flex-col gap-2.5 rounded-2xl border border-white/15 bg-white/95 p-2 shadow-2xl shadow-black/35 sm:mt-12 sm:flex-row sm:items-center sm:gap-2"
+            className="mx-auto mt-10 flex max-w-2xl flex-col gap-2.5 rounded-2xl border border-white/20 bg-white/[0.97] p-2 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.58)] ring-1 ring-black/5 sm:mt-12 sm:flex-row sm:items-center sm:gap-2"
           >
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
@@ -88,7 +102,7 @@ export function LandingHero({ onBrowse, onStartLandlord, onSearch }: HeroProps) 
                 type="search"
                 value={heroQuery}
                 onChange={(e) => setHeroQuery(e.target.value)}
-                placeholder="Try “Kilimani 2br”, “Westlands office” or “under 45k”…"
+                placeholder="Search by area, bedrooms, or budget — e.g. Kilimani 2br…"
                 aria-label="Search homes and spaces"
                 className="h-12 w-full rounded-xl bg-transparent pl-11 pr-3 text-sm font-medium text-zinc-950 placeholder:text-zinc-400 outline-none"
               />
@@ -101,55 +115,86 @@ export function LandingHero({ onBrowse, onStartLandlord, onSearch }: HeroProps) 
             </button>
           </form>
 
-          <div className="mt-7 flex flex-col justify-center gap-3.5 sm:mt-8 sm:flex-row sm:gap-4">
+          {/* One-tap Area Suggestions */}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <span className="text-[11px] font-medium text-zinc-300/80">Popular:</span>
+            {QUICK_SEARCH_AREAS.map((area) => (
+              <button
+                key={area}
+                type="button"
+                onClick={() => {
+                  setHeroQuery(area);
+                  triggerSearch(area);
+                }}
+                className="rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-xs font-medium text-zinc-100 backdrop-blur-xs transition hover:border-white/35 hover:bg-white/18"
+              >
+                {area}
+              </button>
+            ))}
+          </div>
+
+          {/* Spacious Dual CTA Row */}
+          <div className="mt-8 flex flex-col justify-center gap-3.5 sm:mt-10 sm:flex-row sm:gap-4">
             <button
               type="button"
               onClick={onBrowse}
-              className="inline-flex h-12 items-center justify-center rounded-xl bg-white px-7 text-sm font-semibold text-zinc-950 transition hover:bg-zinc-100 active:scale-[0.98]"
+              className="inline-flex h-12 items-center justify-center rounded-xl bg-white px-7 text-sm font-semibold text-zinc-950 shadow-lg shadow-black/25 transition hover:bg-zinc-100 active:scale-[0.98]"
             >
               Browse listings
             </button>
             <button
               type="button"
               onClick={onStartLandlord}
-              className="group inline-flex h-12 items-center justify-center gap-2.5 rounded-xl border border-white/25 bg-black/25 px-7 text-sm font-semibold text-white backdrop-blur-xs transition hover:bg-white/15 active:scale-[0.98]"
+              className="group inline-flex h-12 items-center justify-center gap-2.5 rounded-xl border border-white/25 bg-black/30 px-7 text-sm font-semibold text-white backdrop-blur-md transition hover:border-white/45 hover:bg-white/15 active:scale-[0.98]"
             >
               List your property free
               <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
             </button>
           </div>
-
-          <div className="mt-10 flex flex-wrap items-center justify-center gap-x-8 gap-y-3.5 text-xs font-medium text-zinc-300 sm:mt-12 sm:text-sm">
-            <span className="inline-flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-zinc-200" />
-              Direct from landlords &amp; managers
-            </span>
-            <span className="inline-flex items-center gap-2">
-              <Smartphone className="h-4 w-4 text-zinc-200" />
-              M-Pesa &amp; card reconciliation
-            </span>
-            <span className="inline-flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-zinc-200" />
-              Free forever for up to 2 units
-            </span>
-          </div>
         </div>
       </div>
 
-      <div className="absolute bottom-5 right-5 flex gap-2 sm:bottom-6 sm:right-10" role="tablist" aria-label="Background photos">
-        {HERO_IMAGES.map((src, index) => (
-          <button
-            key={src}
-            type="button"
-            role="tab"
-            aria-selected={index === slide}
-            aria-label={`Show photo ${index + 1}`}
-            onClick={() => setSlide(index)}
-            className={`h-1.5 rounded-full transition-all ${
-              index === slide ? 'w-7 bg-white' : 'w-1.5 bg-white/40 hover:bg-white/75'
-            }`}
-          />
-        ))}
+      {/* Bottom Architectural Trust & Slide Bar */}
+      <div className="border-t border-white/12 bg-zinc-950/55 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-5 py-4 sm:flex-row sm:px-8">
+          <div className="flex flex-wrap items-center justify-center gap-x-7 gap-y-2.5 text-xs font-medium text-zinc-200/90 sm:justify-start">
+            <span className="inline-flex items-center gap-2">
+              <ShieldCheck className="h-3.5 w-3.5 text-zinc-300" />
+              Direct from landlords &amp; managers
+            </span>
+            <span className="hidden h-3.5 w-px bg-white/15 sm:inline-block" aria-hidden />
+            <span className="inline-flex items-center gap-2">
+              <Smartphone className="h-3.5 w-3.5 text-zinc-300" />
+              M-Pesa &amp; card reconciliation
+            </span>
+            <span className="hidden h-3.5 w-px bg-white/15 sm:inline-block" aria-hidden />
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 text-zinc-300" />
+              Free forever for up to 2 units
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-[11px] font-medium tabular-nums text-zinc-400">
+              0{slide + 1} / 0{HERO_IMAGES.length}
+            </span>
+            <div className="flex gap-1.5" role="tablist" aria-label="Background photos">
+              {HERO_IMAGES.map((src, index) => (
+                <button
+                  key={src}
+                  type="button"
+                  role="tab"
+                  aria-selected={index === slide}
+                  aria-label={`Show photo ${index + 1}`}
+                  onClick={() => setSlide(index)}
+                  className={`h-1.5 rounded-full transition-all ${
+                    index === slide ? 'w-7 bg-white' : 'w-1.5 bg-white/35 hover:bg-white/70'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   );

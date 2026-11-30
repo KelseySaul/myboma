@@ -83,6 +83,7 @@ const selfProfileUpdateSchema = z
     cashPayoutNotes: z.string().max(280).nullable().optional(),
     mpesaSettlementPhone: z.string().max(20).nullable().optional(),
     mpesaSettlementShortCode: z.string().max(20).nullable().optional(),
+    onboardingTourVersion: z.string().max(40).nullable().optional(),
   })
   .strict();
 
@@ -289,7 +290,7 @@ export function registerUserRoutes(bffRouter: Router) {
       }
       const platform = await db.query.platforms.findFirst({
         where: eq(schema.platforms.id, req.params.id),
-        columns: {name: true, brandLogoUrl: true, brandPrimaryColor: true, brandSecondaryColor: true},
+        columns: {name: true, brandLogoUrl: true, brandPrimaryColor: true, brandSecondaryColor: true, brandFont: true},
       });
       if (!platform) {
         res.status(404).json({error: 'Not found'});

@@ -63,6 +63,7 @@ export const platforms = pgTable('platforms', {
   brandLogoUrl: text('brandLogoUrl'),
   brandPrimaryColor: text('brandPrimaryColor'),
   brandSecondaryColor: text('brandSecondaryColor'),
+  brandFont: text('brandFont'),
   status: activeSuspendedEnum('status').notNull().default('active'),
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -97,6 +98,9 @@ export const users = pgTable('users', {
   subscriptionPlan: text('subscriptionPlan'),
   subscriptionStatus: subscriptionStatusEnum('subscriptionStatus').notNull().default('none'),
   subscriptionExpiresAt: timestamp('subscriptionExpiresAt', { withTimezone: true }),
+  registrationSource: text('registrationSource'),
+  invitedByUserId: uuid('invitedByUserId').references(() => authUser.id, { onDelete: 'set null' }),
+  onboardingTourVersion: text('onboardingTourVersion'),
 }, (t) => [
   index('users_platform_idx').on(t.platformId),
   index('users_managed_by_idx').on(t.managedByAdminId),

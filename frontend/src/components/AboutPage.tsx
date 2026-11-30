@@ -118,7 +118,7 @@ export default function AboutPage({ onSignUp }: { onSignUp: () => void }) {
 
   return (
     <div className="bg-white selection:bg-violet-200 selection:text-zinc-950">
-      {/* Clean Architectural Photographic Hero */}
+      {/* Editorial Split Architectural Photographic Hero */}
       <section className="relative isolate overflow-hidden bg-zinc-950 px-4 pb-16 pt-32 text-white sm:px-6 sm:pb-24 sm:pt-40">
         <img
           src="/hero/hero-2.webp"
@@ -128,33 +128,57 @@ export default function AboutPage({ onSignUp }: { onSignUp: () => void }) {
           decoding="async"
           className="pointer-events-none absolute inset-0 -z-20 h-full w-full scale-105 object-cover"
         />
-        <div aria-hidden className="absolute inset-0 -z-10 bg-gradient-to-b from-black/75 via-black/55 to-black/85" />
+        <div
+          aria-hidden
+          className="absolute inset-0 -z-10 bg-gradient-to-br from-zinc-950/90 via-zinc-950/70 to-zinc-950/88"
+        />
 
-        <div className="mx-auto max-w-5xl animate-in fade-in slide-in-from-bottom-4 duration-700">
-          <h1 className="max-w-4xl text-3xl font-extrabold leading-[1.08] tracking-tight sm:text-5xl lg:text-6xl">
-            Renting in Kenya, designed to be{' '}
-            <span className="text-zinc-300">clear, fast, and reliable.</span>
-          </h1>
-          <p className="mt-5 max-w-2xl text-sm leading-7 text-zinc-300 sm:text-lg sm:leading-8">
-            MyBoma brings landlords, caretakers, tenants and house hunters onto one connected workspace — from finding a home to M-Pesa rent collection, repairs, and digital receipts.
-          </p>
+        <div className="mx-auto grid max-w-6xl items-end gap-10 lg:grid-cols-12 lg:gap-12 animate-in fade-in slide-in-from-bottom-4 duration-700">
+          <div className="lg:col-span-7">
+            <h1 className="text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] sm:text-5xl lg:text-[3.5rem]">
+              Renting in Kenya, designed to be{' '}
+              <span className="text-zinc-300">clear, fast, and reliable.</span>
+            </h1>
+            <p className="mt-6 max-w-2xl text-sm leading-7 text-zinc-300 sm:text-lg sm:leading-8">
+              MyBoma brings landlords, property managers, caretakers, tenants, and house hunters onto one connected workspace — from finding a home to M-Pesa rent collection, repairs, and official digital receipts.
+            </p>
 
-          <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {[
-              { icon: Smartphone, stat: 'M-Pesa native', label: 'Automatic invoice matching & receipts' },
-              { icon: ShieldCheck, stat: 'Connected roles', label: 'Landlords, caretakers, tenants & hunters' },
-              { icon: Building2, stat: 'Free to start', label: 'Up to 2 units (1 building) at KES 0 forever' },
-            ].map(({ icon: Icon, stat, label }) => (
-              <div key={stat} className="flex items-center gap-3 rounded-2xl border border-white/12 bg-black/35 p-4 backdrop-blur-sm">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white">
-                  <Icon className="h-5 w-5" />
-                </span>
-                <div>
-                  <p className="text-sm font-bold text-white">{stat}</p>
-                  <p className="text-xs text-zinc-300">{label}</p>
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+              <button
+                type="button"
+                onClick={onSignUp}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-white px-6 text-sm font-semibold text-zinc-950 shadow-lg shadow-black/25 transition hover:bg-zinc-100 active:scale-[0.98]"
+              >
+                List your property free
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              <a
+                href="/contact"
+                className="inline-flex h-12 items-center justify-center rounded-xl border border-white/25 bg-white/[0.08] px-6 text-sm font-semibold text-white backdrop-blur-sm transition hover:border-white/45 hover:bg-white/15"
+              >
+                Talk to our team
+              </a>
+            </div>
+          </div>
+
+          <div className="lg:col-span-5">
+            <div className="divide-y divide-white/12 rounded-3xl border border-white/15 bg-zinc-950/60 px-5 py-2 shadow-2xl shadow-black/40 backdrop-blur-md">
+              {[
+                { icon: Smartphone, stat: 'M-Pesa & card native', label: 'Automatic invoice matching and printable receipts sent to every party.' },
+                { icon: ShieldCheck, stat: 'Connected workspaces', label: 'Purpose-built views for landlords, agencies, caretakers, tenants, and hunters.' },
+                { icon: Building2, stat: 'Free to get started', label: 'Run up to 2 units (1 building) at KES 0 forever, upgrade only as you grow.' },
+              ].map(({ icon: Icon, stat, label }) => (
+                <div key={stat} className="flex items-start gap-4 py-4">
+                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-white/[0.08] text-white">
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-bold text-white">{stat}</p>
+                    <p className="mt-1 text-xs leading-5 text-zinc-300">{label}</p>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       </section>

@@ -19,7 +19,7 @@ import {
 } from '../../../shared/landlordSubscription.ts';
 import {getSubscriptionPlanById} from './subscriptionPlans.ts';
 import type {RentPaymentRecord, UserProfileRecord} from '../types.ts';
-import {allowedRedirectOrigins, appBaseUrl} from '../http/config.ts';
+import {allowedRedirectOrigins, appBaseUrl, canonicalCallbackUrl} from '../http/config.ts';
 import {asyncHandler, getValidatedBody, recordAudit, sanitizeString} from '../http/middleware.ts';
 import {absoluteUrlSchema, phoneSchema, uuidSchema} from '../http/schemas.ts';
 import {insertNotification, notifyRentPaymentSuccess, sendEmail} from './notify.ts';
@@ -449,14 +449,10 @@ export const pesapalBaseUrl = () =>
     : 'https://cybqa.pesapal.com/pesapalv3';
 
 export const getPesapalCallbackUrl = () =>
-  !isPlaceholderEnv(process.env.PESAPAL_CALLBACK_URL)
-    ? process.env.PESAPAL_CALLBACK_URL!.trim()
-    : `${trimTrailingSlash(appBaseUrl)}/api/payments/pesapal/callback`;
+  canonicalCallbackUrl(process.env.PESAPAL_CALLBACK_URL, '/api/payments/pesapal/callback');
 
 export const getPesapalIpnUrl = () =>
-  !isPlaceholderEnv(process.env.PESAPAL_IPN_URL)
-    ? process.env.PESAPAL_IPN_URL!.trim()
-    : `${trimTrailingSlash(appBaseUrl)}/api/webhooks/pesapal/ipn`;
+  canonicalCallbackUrl(process.env.PESAPAL_IPN_URL, '/api/webhooks/pesapal/ipn');
 
 export const getPesapalAccessToken = async () => {
   const key = process.env.PESAPAL_CONSUMER_KEY;
@@ -520,10 +516,6 @@ export const pesapalApiFetch = async <T>(path: string, init: RequestInit = {}) =
 };
 
 export const getPesapalNotificationId = async () => {
-  if (!isPlaceholderEnv(process.env.PESAPAL_NOTIFICATION_ID)) {
-    return process.env.PESAPAL_NOTIFICATION_ID!.trim();
-  }
-
   const ipnUrl = getPesapalIpnUrl();
   if (pesapalIpnCache && pesapalIpnCache.url === ipnUrl) {
     return pesapalIpnCache.ipnId;
@@ -531,6 +523,21 @@ export const getPesapalNotificationId = async () => {
 
   const registered = await pesapalApiFetch<Array<{url?: string; ipn_id?: string; ipn_status?: number}>>('/api/URLSetup/GetIpnList');
   const list = Array.isArray(registered) ? registered : [];
+
+  // Only honour PESAPAL_NOTIFICATION_ID from env if it actually belongs to the active
+  // canonical IPN URL (prevents stale IDs from old domains like myboma.kelseysaul.dev
+  // from hijacking callbacks and IPN deliveries after a domain move).
+  const envId = !isPlaceholderEnv(process.env.PESAPAL_NOTIFICATION_ID)
+    ? process.env.PESAPAL_NOTIFICATION_ID!.trim()
+    : null;
+  if (envId) {
+    const matchedEnv = list.find((item) => item.ipn_id === envId);
+    if (matchedEnv && matchedEnv.url === ipnUrl) {
+      pesapalIpnCache = {url: ipnUrl, ipnId: envId};
+      return envId;
+    }
+  }
+
   const exactActive = list.find((item) => item.url === ipnUrl && item.ipn_id && item.ipn_status === 1);
   const exactAny = list.find((item) => item.url === ipnUrl && item.ipn_id);
   const existing = exactActive ?? exactAny;
@@ -949,7 +956,9 @@ export const mpesaTimestamp = () => {
 export const initiateMpesaRent = asyncHandler(async (req, res) => {
   const shortcode = process.env.MPESA_BUSINESS_SHORTCODE;
   const passkey = process.env.MPESA_PASSKEY;
-  const callbackUrl = process.env.MPESA_CALLBACK_URL;
+  const callbackUrl = process.env.MPESA_CALLBACK_URL
+    ? canonicalCallbackUrl(process.env.MPESA_CALLBACK_URL, '/api/webhooks/mpesa/stk')
+    : '';
 
   if (!shortcode || !passkey || !callbackUrl) {
     res.status(503).json({error: 'M-Pesa STK Push is not configured'});
@@ -1193,8 +1202,12 @@ export const settleMpesaToLandlord = async ({payment, landlord}: {payment: RentP
   const shortcode = process.env.MPESA_B2C_SHORTCODE;
   const initiatorName = process.env.MPESA_B2C_INITIATOR_NAME;
   const securityCredential = process.env.MPESA_B2C_SECURITY_CREDENTIAL;
-  const resultUrl = process.env.MPESA_B2C_RESULT_URL;
-  const timeoutUrl = process.env.MPESA_B2C_TIMEOUT_URL || resultUrl;
+  const resultUrl = process.env.MPESA_B2C_RESULT_URL
+    ? canonicalCallbackUrl(process.env.MPESA_B2C_RESULT_URL, '/api/webhooks/mpesa/b2c-result')
+    : '';
+  const timeoutUrl = process.env.MPESA_B2C_TIMEOUT_URL
+    ? canonicalCallbackUrl(process.env.MPESA_B2C_TIMEOUT_URL, '/api/webhooks/mpesa/b2c-timeout')
+    : resultUrl;
 
   if (!shortcode || !initiatorName || !securityCredential || !resultUrl || !timeoutUrl) {
     throw new Error('M-Pesa B2C settlement is enabled but credentials/URLs are incomplete.');
@@ -1427,7 +1440,9 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
 
   const shortcode = process.env.MPESA_BUSINESS_SHORTCODE;
   const passkey = process.env.MPESA_PASSKEY;
-  const callbackUrl = process.env.MPESA_CALLBACK_URL;
+  const callbackUrl = process.env.MPESA_CALLBACK_URL
+    ? canonicalCallbackUrl(process.env.MPESA_CALLBACK_URL, '/api/webhooks/mpesa/stk')
+    : '';
 
   if (!shortcode || !passkey || !callbackUrl) {
     res.status(503).json({error: 'M-Pesa STK Push is not configured'});

@@ -1,6 +1,13 @@
-const INTERNAL_FILE_PATH_RE = /^\/api(?:\/(?:web|mobile))?\/files\/.+/;
+import {Capacitor} from '@capacitor/core';
 
-const apiBase = () => (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const INTERNAL_FILE_PATH_RE = /^\/api(?:\/(?:web|mobile))?\/files\/.+/;
+const NATIVE_DEFAULT_API_BASE = 'https://myboma.org';
+
+const apiBase = () => {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+  if (configured) return configured;
+  return Capacitor.isNativePlatform() ? NATIVE_DEFAULT_API_BASE : '';
+};
 
 /**
  * Resolves any stored media URL so images always render cleanly across localhost,

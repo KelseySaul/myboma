@@ -10,6 +10,7 @@ import * as schema from '../db/schema/index.js';
 import {appBaseUrl} from './http/config.ts';
 import {addPlatformMembership, membershipRoleFor} from './memberships.ts';
 import {buildInviteEmail, sendEmail} from './services/email.ts';
+import {ensureAccountLifecycleColumns} from './services/accountLifecycleSchema.ts';
 import {
   INVITE_IDENTIFIER_PREFIX,
   beginInviteVerifiedSignup,
@@ -83,6 +84,7 @@ export const lookupInvite = async (token: unknown): Promise<LookupResult> => {
 
 /** Gives an account everything its invitation promised: role, platform, profile fields, leases. */
 export const applyInvitationToAccount = async (uid: string, payload: InvitePayload, details: {name: string; phone?: string | null}) => {
+  await ensureAccountLifecycleColumns();
   const isAdmin = payload.role === 'admin';
   const {subscriptionExpiresAt, propertyIds, ...profile} = payload.profile ?? {};
   const managedByAdminId =
@@ -100,6 +102,8 @@ export const applyInvitationToAccount = async (uid: string, payload: InvitePaylo
       displayName: details.name || payload.displayName || 'User',
       phone: details.phone?.trim() || payload.phone || null,
       mustChangePassword: false,
+      registrationSource: 'invited',
+      invitedByUserId: payload.invitedBy ?? payload.landlordId ?? null,
       ...profile,
       ...(managedByAdminId !== undefined ? {managedByAdminId} : {}),
       ...(subscriptionExpiresAt !== undefined

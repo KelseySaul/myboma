@@ -27,6 +27,15 @@ import {INVITE_IDENTIFIER_PREFIX, parseInvitePayload, type InvitePayload} from '
 import {billingToday, daysUntilDueDate} from '../../../shared/rentInvoices.ts';
 import {isFreePlan, parseSubscriptionPlan} from '../../../shared/landlordSubscription.ts';
 import {
+  ACCOUNT_LIFECYCLE_META,
+  deriveAccountLifecycleState,
+  isStoppedAtSignupState,
+  resolveUserAttribution,
+  type AccountLifecycleState,
+} from '../../../shared/accountLifecycle.ts';
+import {appBaseUrl, buildAccountPortalUrl} from '../http/config.ts';
+import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
+import {
   formatSubscriptionPlanLabel,
   resendSubscriptionReceipt,
   sendSubscriptionRenewalReminder,
@@ -782,34 +791,169 @@ export function registerAdminRoutes(bffRouter: Router) {
     }),
   );
 
+  /** Super Admin ONLY: update whitelabel branding (name, logo, colours, custom font) for a platform. */
   bffRouter.put(
     '/platforms/:id/branding',
     requireAuth,
-    requireAdmin,
+    requireSuperAdmin,
     validateBody(updatePlatformBrandingSchema),
     asyncHandler(async (req, res) => {
-      const actor = req.profile!;
+      await ensureAccountLifecycleColumns();
       const platformId = req.params.id;
-      if (!actor.isSuperAdmin && actor.platformId !== platformId) {
-        res.status(403).json({error: 'Forbidden'});
+      const body = req.validatedBody as z.infer<typeof updatePlatformBrandingSchema>;
+      const patch: Record<string, unknown> = {};
+      if (body.name !== undefined) patch.name = body.name.trim();
+      if (body.brandLogoUrl !== undefined) patch.brandLogoUrl = body.brandLogoUrl?.trim() || null;
+      if (body.brandPrimaryColor !== undefined) patch.brandPrimaryColor = body.brandPrimaryColor?.trim() || null;
+      if (body.brandSecondaryColor !== undefined) patch.brandSecondaryColor = body.brandSecondaryColor?.trim() || null;
+      if (body.brandFont !== undefined) patch.brandFont = body.brandFont?.trim() || null;
+
+      const [updated] = await db
+        .update(schema.platforms)
+        .set(patch)
+        .where(eq(schema.platforms.id, platformId))
+        .returning();
+      if (!updated) {
+        res.status(404).json({error: 'Platform not found'});
         return;
       }
+      await recordAudit(req.profile!, 'PLATFORM_BRANDING_UPDATE', 'platform', platformId, patch);
+      res.json({
+        updated: true,
+        platform: {
+          ...updated,
+          brandLogoUrl: updated.brandLogoUrl ? normalizeStoredFileUrl(req, updated.brandLogoUrl) : updated.brandLogoUrl,
+        },
+      });
+    }),
+  );
+
+  /**
+   * Super Admin ONLY: whitelabel any client account (Landlord or Property Manager / Agency)
+   * with their own custom brand name, logo, colors, and font. Creates and links a dedicated
+   * platform automatically if the client does not have one yet, and syncs managed landlords.
+   */
+  bffRouter.put(
+    '/admin/users/:uid/whitelabel',
+    requireAuth,
+    requireSuperAdmin,
+    validateBody(updatePlatformBrandingSchema),
+    asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
+      const uidCheck = uuidSchema.safeParse(req.params.uid);
+      if (!uidCheck.success) {
+        res.status(400).json({error: 'Invalid client account id.'});
+        return;
+      }
+      const target = await db.query.users.findFirst({
+        where: eq(schema.users.uid, uidCheck.data),
+      });
+      if (!target) {
+        res.status(404).json({error: 'Client account not found.'});
+        return;
+      }
+      if (target.isSuperAdmin) {
+        res.status(403).json({error: 'Super admin accounts cannot be whitelabeled as client workspaces.'});
+        return;
+      }
+
       const body = req.validatedBody as z.infer<typeof updatePlatformBrandingSchema>;
-      await db.update(schema.platforms).set(body).where(eq(schema.platforms.id, platformId));
-      res.json({updated: true});
+      const brandName = (body.name?.trim() || target.displayName || target.email.split('@')[0] || 'Client Workspace').slice(0, 120);
+      const brandingFields = {
+        name: brandName,
+        brandLogoUrl: body.brandLogoUrl !== undefined ? body.brandLogoUrl?.trim() || null : undefined,
+        brandPrimaryColor: body.brandPrimaryColor !== undefined ? body.brandPrimaryColor?.trim() || null : undefined,
+        brandSecondaryColor: body.brandSecondaryColor !== undefined ? body.brandSecondaryColor?.trim() || null : undefined,
+        brandFont: body.brandFont !== undefined ? body.brandFont?.trim() || null : undefined,
+      };
+
+      const platform = await withSystemAccess(() =>
+        db.transaction(async (tx) => {
+          let existingPlatformId = target.platformId;
+          if (existingPlatformId) {
+            const existingPlatform = await tx.query.platforms.findFirst({
+              where: eq(schema.platforms.id, existingPlatformId),
+            });
+            if (!existingPlatform) existingPlatformId = null;
+          }
+
+          if (existingPlatformId) {
+            const setPatch: Record<string, unknown> = {name: brandingFields.name};
+            if (brandingFields.brandLogoUrl !== undefined) setPatch.brandLogoUrl = brandingFields.brandLogoUrl;
+            if (brandingFields.brandPrimaryColor !== undefined) setPatch.brandPrimaryColor = brandingFields.brandPrimaryColor;
+            if (brandingFields.brandSecondaryColor !== undefined) setPatch.brandSecondaryColor = brandingFields.brandSecondaryColor;
+            if (brandingFields.brandFont !== undefined) setPatch.brandFont = brandingFields.brandFont;
+            const [updated] = await tx
+              .update(schema.platforms)
+              .set(setPatch)
+              .where(eq(schema.platforms.id, existingPlatformId))
+              .returning();
+            return updated;
+          }
+
+          const slugBase = brandName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'client';
+          const slug = `${slugBase}-${target.uid.slice(0, 8)}`;
+          const [created] = await tx
+            .insert(schema.platforms)
+            .values({
+              name: brandName,
+              slug,
+              ownerEmail: target.email.toLowerCase(),
+              brandLogoUrl: brandingFields.brandLogoUrl ?? null,
+              brandPrimaryColor: brandingFields.brandPrimaryColor ?? null,
+              brandSecondaryColor: brandingFields.brandSecondaryColor ?? null,
+              brandFont: brandingFields.brandFont ?? null,
+              status: 'active',
+            })
+            .returning();
+
+          // Attach the client and any landlords/caretakers directly managed by them to their dedicated brand platform.
+          await tx
+            .update(schema.users)
+            .set({platformId: created.id})
+            .where(or(eq(schema.users.uid, target.uid), eq(schema.users.managedByAdminId, target.uid)));
+          await tx
+            .update(schema.properties)
+            .set({platformId: created.id})
+            .where(eq(schema.properties.landlordId, target.uid));
+          await tx
+            .update(schema.buildings)
+            .set({platformId: created.id})
+            .where(eq(schema.buildings.landlordId, target.uid));
+          await tx
+            .insert(schema.platformMemberships)
+            .values({platformId: created.id, userId: target.uid, role: 'owner'})
+            .onConflictDoNothing();
+
+          return created;
+        }),
+      );
+
+      await recordAudit(req.profile!, 'CLIENT_WHITELABEL_UPDATE', 'platform', platform.id, {
+        clientUid: target.uid,
+        clientEmail: target.email,
+        brandName: platform.name,
+        brandPrimaryColor: platform.brandPrimaryColor,
+        brandSecondaryColor: platform.brandSecondaryColor,
+        brandFont: platform.brandFont,
+      });
+
+      res.json({
+        updated: true,
+        platform: {
+          ...platform,
+          brandLogoUrl: platform.brandLogoUrl ? normalizeStoredFileUrl(req, platform.brandLogoUrl) : platform.brandLogoUrl,
+        },
+      });
     }),
   );
 
   bffRouter.post(
     '/admin/init-platform',
     requireAuth,
+    requireSuperAdmin,
     asyncHandler(async (req, res) => {
       const actor = req.profile!;
-
-      if (!actor.isSuperAdmin && !actor.isAdmin && !isAgencyAdmin(actor)) {
-        res.status(403).json({error: 'Only admins can init platform'});
-        return;
-      }
 
       if (actor.platformId) {
         res.json({status: 'exists', platformId: actor.platformId});
@@ -845,16 +989,18 @@ export function registerAdminRoutes(bffRouter: Router) {
   );
 
   /**
-   * Super Admin platform-wide revenue & accounts ledger (always visible without account filter).
-   * Classifies every user by registration source (self-registered vs created by super admin vs
-   * invited by another account) and role (Landlord, Property Manager, Tenant, Caretaker, Hunter),
-   * summarizes subscription earnings from Landlords vs Property Managers, and lists renewals due.
+   * Super Admin platform-wide revenue, accounts & onboarding funnel ledger (always visible without account filter).
+   * Uses the explicit AccountLifecycleState FSM & registration provenance resolver so:
+   * - Self-registered users are NEVER misattributed to stale historical USER_PROVISION audit logs.
+   * - Every account has an explicit lifecycle state, and users who stopped at sign-up (plan gate,
+   *   abandoned checkout, unverified email, incomplete profile, or unaccepted invite) are listed clearly.
    */
   bffRouter.get(
     '/admin/superadmin/revenue',
     requireAuth,
     requireSuperAdmin,
     asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
       const superUid = req.profile!.uid;
       const now = new Date();
       const todayIso = billingToday(now);
@@ -862,7 +1008,7 @@ export function registerAdminRoutes(bffRouter: Router) {
       const prevMonthDate = new Date(Date.UTC(Number(todayIso.slice(0, 4)), Number(todayIso.slice(5, 7)) - 2, 1));
       const lastMonthKey = `${prevMonthDate.getUTCFullYear()}-${String(prevMonthDate.getUTCMonth() + 1).padStart(2, '0')}`;
 
-      const [allUsers, allInvitations, provisionAudits, allSubPayments] = await Promise.all([
+      const [allUsers, allAuthUsers, allInvitations, allSubPayments] = await Promise.all([
         db
           .select({
             uid: schema.users.uid,
@@ -873,7 +1019,10 @@ export function registerAdminRoutes(bffRouter: Router) {
             isAdmin: schema.users.isAdmin,
             isSuperAdmin: schema.users.isSuperAdmin,
             status: schema.users.status,
+            mustChangePassword: schema.users.mustChangePassword,
             managedByAdminId: schema.users.managedByAdminId,
+            registrationSource: schema.users.registrationSource,
+            invitedByUserId: schema.users.invitedByUserId,
             subscriptionPlan: schema.users.subscriptionPlan,
             subscriptionStatus: schema.users.subscriptionStatus,
             subscriptionExpiresAt: schema.users.subscriptionExpiresAt,
@@ -883,18 +1032,24 @@ export function registerAdminRoutes(bffRouter: Router) {
           .orderBy(desc(schema.users.createdAt)),
         db
           .select({
-            email: schema.invitations.email,
-            landlordId: schema.invitations.landlordId,
-            role: schema.invitations.role,
+            id: schema.authUser.id,
+            email: schema.authUser.email,
+            name: schema.authUser.name,
+            emailVerified: schema.authUser.emailVerified,
+            createdAt: schema.authUser.createdAt,
           })
-          .from(schema.invitations),
+          .from(schema.authUser),
         db
           .select({
-            userId: schema.auditLogs.userId,
-            resourceId: schema.auditLogs.resourceId,
+            email: schema.invitations.email,
+            displayName: schema.invitations.displayName,
+            phone: schema.invitations.phone,
+            landlordId: schema.invitations.landlordId,
+            role: schema.invitations.role,
+            createdAt: schema.invitations.createdAt,
           })
-          .from(schema.auditLogs)
-          .where(eq(schema.auditLogs.action, 'USER_PROVISION')),
+          .from(schema.invitations)
+          .orderBy(desc(schema.invitations.createdAt)),
         db
           .select()
           .from(schema.landlordSubscriptionPayments)
@@ -903,18 +1058,15 @@ export function registerAdminRoutes(bffRouter: Router) {
       ]);
 
       const userByUid = new Map(allUsers.map((u) => [u.uid, u]));
-      const creatorByEmail = new Map<string, string>();
-      for (const inv of allInvitations) {
-        if (inv.landlordId) creatorByEmail.set(inv.email.trim().toLowerCase(), inv.landlordId);
-      }
-      for (const audit of provisionAudits) {
-        if (audit.userId && audit.resourceId) {
-          creatorByEmail.set(audit.resourceId.trim().toLowerCase(), audit.userId);
-        }
-      }
+      const userEmails = new Set(allUsers.map((u) => u.email.trim().toLowerCase()));
+      const authById = new Map(allAuthUsers.map((a) => [a.id, a]));
+      const invitationByEmail = new Map(
+        allInvitations.map((inv) => [inv.email.trim().toLowerCase(), inv]),
+      );
 
-      // Per-user payment totals (confirmed receipts only)
+      // Per-user payment totals (confirmed receipts) + latest incomplete checkout attempt
       const paidByUser = new Map<string, {total: number; count: number}>();
+      const abandonedCheckoutByUser = new Map<string, {plan: string; planLabel: string; status: string; createdAt: Date}>();
       let totalRevenueKes = 0;
       let landlordRevenueKes = 0;
       let propertyManagerRevenueKes = 0;
@@ -930,6 +1082,7 @@ export function registerAdminRoutes(bffRouter: Router) {
           Boolean(subscriber && subscriber.role === 'admin' && !subscriber.isSuperAdmin);
         const accountType = isPm ? ('property_manager' as const) : ('landlord' as const);
         const amountNum = Number(p.amount) || 0;
+        const planLabel = formatSubscriptionPlanLabel(p.plan);
 
         if (p.status === 'confirmed') {
           totalRevenueKes += amountNum;
@@ -943,6 +1096,13 @@ export function registerAdminRoutes(bffRouter: Router) {
 
           const prev = paidByUser.get(p.landlordId) ?? {total: 0, count: 0};
           paidByUser.set(p.landlordId, {total: prev.total + amountNum, count: prev.count + 1});
+        } else if (!abandonedCheckoutByUser.has(p.landlordId)) {
+          abandonedCheckoutByUser.set(p.landlordId, {
+            plan: p.plan,
+            planLabel,
+            status: p.status,
+            createdAt: new Date(p.createdAt),
+          });
         }
 
         return {
@@ -952,7 +1112,7 @@ export function registerAdminRoutes(bffRouter: Router) {
           userEmail: subscriber?.email || '',
           accountType,
           plan: p.plan,
-          planLabel: formatSubscriptionPlanLabel(p.plan),
+          planLabel,
           amount: amountNum,
           paymentChannel: p.paymentChannel,
           paymentReference: p.paymentReference,
@@ -980,19 +1140,48 @@ export function registerAdminRoutes(bffRouter: Router) {
       let activePaidPropertyManagers = 0;
       let expiringSoonCount = 0;
       let expiredCount = 0;
+      let stoppedAtPlanGateCount = 0;
+      let stoppedAtCheckoutCount = 0;
+      let unverifiedSignupCount = 0;
+      let pendingInvitesCount = 0;
+
+      type StoppedSignupRow = {
+        id: string;
+        userId: string | null;
+        displayName: string;
+        email: string;
+        phone: string | null;
+        role: string;
+        accountType: 'superadmin' | 'property_manager' | 'landlord' | 'tenant' | 'caretaker' | 'hunter';
+        source: 'self_registered' | 'created_by_me' | 'invited_by_other';
+        createdByName: string | null;
+        lifecycleState: AccountLifecycleState;
+        lifecycleLabel: string;
+        stoppedStepLabel: string;
+        intendedPlanLabel: string | null;
+        emailVerified: boolean;
+        createdAt: Date;
+      };
+
+      const stoppedSignups: StoppedSignupRow[] = [];
 
       const users = allUsers.map((u) => {
         const emailLower = u.email.trim().toLowerCase();
-        const creatorUid = creatorByEmail.get(emailLower) || u.managedByAdminId || null;
-        const source: 'self_registered' | 'created_by_me' | 'invited_by_other' =
-          u.uid === superUid
-            ? 'self_registered'
-            : creatorUid === superUid
-              ? 'created_by_me'
-              : creatorUid
-                ? 'invited_by_other'
-                : 'self_registered';
-        const creatorUser = creatorUid ? userByUid.get(creatorUid) : null;
+        const activeInvitation = invitationByEmail.get(emailLower) ?? null;
+        const attribution = resolveUserAttribution({
+          uid: u.uid,
+          superAdminUid: superUid,
+          userCreatedAt: u.createdAt,
+          registrationSource: u.registrationSource,
+          invitedByUserId: u.invitedByUserId,
+          managedByAdminId: u.managedByAdminId,
+          activeInvitation: activeInvitation
+            ? {landlordId: activeInvitation.landlordId, createdAt: activeInvitation.createdAt}
+            : null,
+        });
+        const source = attribution.origin;
+        const creatorUser = attribution.creatorUid ? userByUid.get(attribution.creatorUid) : null;
+        const createdByName = creatorUser?.displayName || creatorUser?.email || null;
 
         const parsedPlan = parseSubscriptionPlan(u.subscriptionPlan ?? null);
         const accountType: 'superadmin' | 'property_manager' | 'landlord' | 'tenant' | 'caretaker' | 'hunter' =
@@ -1013,6 +1202,51 @@ export function registerAdminRoutes(bffRouter: Router) {
           if (source === 'created_by_me') createdByMeCount += 1;
           else if (source === 'invited_by_other') invitedByOtherCount += 1;
           else selfRegisteredCount += 1;
+        }
+
+        const authRow = authById.get(u.uid);
+        const emailVerified = Boolean(authRow?.emailVerified);
+        const abandonedCheckout = abandonedCheckoutByUser.get(u.uid) ?? null;
+
+        const lifecycleState = deriveAccountLifecycleState({
+          role: u.role,
+          isAdmin: u.isAdmin,
+          isSuperAdmin: u.isSuperAdmin,
+          status: u.status,
+          mustChangePassword: u.mustChangePassword,
+          email: u.email,
+          emailVerified: authRow ? Boolean(authRow.emailVerified) : true,
+          registrationSource: u.registrationSource ?? (source === 'self_registered' ? 'self_registered' : 'invited'),
+          subscriptionPlan: u.subscriptionPlan,
+          subscriptionStatus: u.subscriptionStatus,
+          subscriptionExpiresAt: u.subscriptionExpiresAt,
+          hasAbandonedCheckout: Boolean(abandonedCheckout),
+          now,
+        });
+        const lifecycleMeta = ACCOUNT_LIFECYCLE_META[lifecycleState];
+
+        if (!u.isSuperAdmin && isStoppedAtSignupState(lifecycleState)) {
+          if (lifecycleState === 'stopped_at_plan_gate') stoppedAtPlanGateCount += 1;
+          else if (lifecycleState === 'stopped_at_checkout') stoppedAtCheckoutCount += 1;
+          else if (lifecycleState === 'stopped_email_unverified') unverifiedSignupCount += 1;
+
+          stoppedSignups.push({
+            id: `user:${u.uid}`,
+            userId: u.uid,
+            displayName: u.displayName,
+            email: u.email,
+            phone: u.phone,
+            role: u.role,
+            accountType,
+            source,
+            createdByName,
+            lifecycleState,
+            lifecycleLabel: lifecycleMeta.label,
+            stoppedStepLabel: lifecycleMeta.stoppedStepLabel,
+            intendedPlanLabel: abandonedCheckout?.planLabel || (u.subscriptionPlan ? formatSubscriptionPlanLabel(u.subscriptionPlan) : null),
+            emailVerified,
+            createdAt: new Date(u.createdAt),
+          });
         }
 
         const isPaid = Boolean(u.subscriptionPlan && !isFreePlan(u.subscriptionPlan));
@@ -1040,8 +1274,12 @@ export function registerAdminRoutes(bffRouter: Router) {
           role: u.role,
           accountType,
           source,
-          createdByName: creatorUser?.displayName || creatorUser?.email || null,
+          createdByName,
           status: u.status,
+          emailVerified,
+          lifecycleState,
+          lifecycleLabel: lifecycleMeta.label,
+          stoppedStepLabel: isStoppedAtSignupState(lifecycleState) ? lifecycleMeta.stoppedStepLabel : null,
           subscriptionPlan: u.subscriptionPlan,
           subscriptionPlanLabel: formatSubscriptionPlanLabel(u.subscriptionPlan),
           subscriptionStatus: u.subscriptionStatus,
@@ -1052,6 +1290,70 @@ export function registerAdminRoutes(bffRouter: Router) {
           createdAt: u.createdAt,
         };
       });
+
+      // Also catch orphan `auth_users` rows whose profile row never finished creation.
+      for (const authRow of allAuthUsers) {
+        if (userByUid.has(authRow.id)) continue;
+        unverifiedSignupCount += 1;
+        const meta = ACCOUNT_LIFECYCLE_META.stopped_at_profile;
+        stoppedSignups.push({
+          id: `auth:${authRow.id}`,
+          userId: authRow.id,
+          displayName: authRow.name || authRow.email.split('@')[0] || 'Incomplete account',
+          email: authRow.email,
+          phone: null,
+          role: 'hunter',
+          accountType: 'hunter',
+          source: 'self_registered',
+          createdByName: null,
+          lifecycleState: 'stopped_at_profile',
+          lifecycleLabel: meta.label,
+          stoppedStepLabel: meta.stoppedStepLabel,
+          intendedPlanLabel: null,
+          emailVerified: Boolean(authRow.emailVerified),
+          createdAt: new Date(authRow.createdAt),
+        });
+      }
+
+      // Also catch unaccepted invitations where the person never completed sign-up.
+      for (const inv of allInvitations) {
+        const invEmail = inv.email.trim().toLowerCase();
+        if (userEmails.has(invEmail)) continue;
+        pendingInvitesCount += 1;
+        const inviter = inv.landlordId ? userByUid.get(inv.landlordId) : null;
+        const invSource: 'created_by_me' | 'invited_by_other' =
+          inv.landlordId === superUid ? 'created_by_me' : 'invited_by_other';
+        const invAccountType: 'property_manager' | 'landlord' | 'tenant' | 'caretaker' | 'hunter' =
+          inv.role === 'admin'
+            ? 'property_manager'
+            : inv.role === 'landlord'
+              ? 'landlord'
+              : inv.role === 'tenant'
+                ? 'tenant'
+                : inv.role === 'caretaker'
+                  ? 'caretaker'
+                  : 'hunter';
+        const meta = ACCOUNT_LIFECYCLE_META.invited_pending;
+        stoppedSignups.push({
+          id: `invite:${invEmail}`,
+          userId: null,
+          displayName: inv.displayName || invEmail.split('@')[0] || 'Invited user',
+          email: inv.email,
+          phone: inv.phone,
+          role: inv.role,
+          accountType: invAccountType,
+          source: invSource,
+          createdByName: inviter?.displayName || inviter?.email || null,
+          lifecycleState: 'invited_pending',
+          lifecycleLabel: meta.label,
+          stoppedStepLabel: meta.stoppedStepLabel,
+          intendedPlanLabel: null,
+          emailVerified: false,
+          createdAt: new Date(inv.createdAt),
+        });
+      }
+
+      stoppedSignups.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
       const dueAccounts = users
         .filter(
@@ -1081,12 +1383,133 @@ export function registerAdminRoutes(bffRouter: Router) {
           selfRegisteredCount,
           createdByMeCount,
           invitedByOtherCount,
+          stoppedAtSignupCount: stoppedSignups.length,
+          stoppedAtPlanGateCount,
+          stoppedAtCheckoutCount,
+          unverifiedSignupCount,
+          pendingInvitesCount,
           roleCounts,
         },
         users,
+        stoppedSignups,
         payments,
         dueAccounts,
       });
+    }),
+  );
+
+  /** Super Admin sends a plain, helpful follow-up email to a user who stopped during sign-up. */
+  bffRouter.post(
+    '/admin/signups/remind',
+    requireAuth,
+    requireSuperAdmin,
+    reminderLimiter,
+    validateBody(
+      z
+        .object({
+          email: emailSchema,
+          displayName: z.string().trim().min(1).max(120).optional(),
+          lifecycleState: z.enum([
+            'invited_pending',
+            'stopped_at_profile',
+            'stopped_email_unverified',
+            'stopped_at_plan_gate',
+            'stopped_at_checkout',
+          ]),
+          userId: uuidSchema.nullable().optional(),
+        })
+        .strict(),
+    ),
+    asyncHandler(async (req, res) => {
+      const {email, displayName, lifecycleState, userId} = getValidatedBody<{
+        email: string;
+        displayName?: string;
+        lifecycleState:
+          | 'invited_pending'
+          | 'stopped_at_profile'
+          | 'stopped_email_unverified'
+          | 'stopped_at_plan_gate'
+          | 'stopped_at_checkout';
+        userId?: string | null;
+      }>(req);
+
+      const cleanEmail = email.trim().toLowerCase();
+      if (cleanEmail.endsWith('@phone.myboma.app')) {
+        res.status(400).json({error: 'This account signed up by phone without an email address.'});
+        return;
+      }
+
+      const greetingName = displayName?.trim() || 'there';
+      const siteUrl = appBaseUrl.replace(/\/$/, '');
+
+      let subject = 'Finish setting up your MyBoma account';
+      let heading = 'Finish setting up your MyBoma account';
+      let paragraphs: string[] = [];
+      let buttonLabel = 'Continue on MyBoma';
+
+      if (lifecycleState === 'stopped_at_plan_gate') {
+        subject = 'Choose your MyBoma plan to enter your workspace';
+        heading = 'One step left to unlock your workspace';
+        paragraphs = [
+          `Hi ${greetingName},`,
+          'You created your MyBoma account, and the only step left is selecting a plan. You can start on the Free plan (up to 2 units, 1 building at KES 0) or pick a prepaid paid tier.',
+          'Sign back in below to finish setup in under a minute.',
+        ];
+        buttonLabel = 'Choose your plan';
+      } else if (lifecycleState === 'stopped_at_checkout') {
+        subject = 'Complete your MyBoma plan checkout';
+        heading = 'Your MyBoma checkout was not completed';
+        paragraphs = [
+          `Hi ${greetingName},`,
+          'We noticed you started checkout for a MyBoma plan, but payment did not complete. Your account is still ready whenever you want to finish — or switch to the Free plan (up to 2 units) at any time.',
+          'If you ran into any issue with M-Pesa or card checkout, reply to this email and our team will help right away.',
+        ];
+        buttonLabel = 'Finish checkout';
+      } else if (lifecycleState === 'invited_pending') {
+        subject = 'Reminder: accept your MyBoma invitation';
+        heading = 'Your MyBoma invitation is waiting';
+        paragraphs = [
+          `Hi ${greetingName},`,
+          'You were invited to join MyBoma and have not finished setting up your password yet. Check your inbox for your invitation email, or reply to us if you need a fresh link.',
+        ];
+        buttonLabel = 'Open MyBoma';
+      } else {
+        paragraphs = [
+          `Hi ${greetingName},`,
+          'Your MyBoma account is almost ready. Sign in below to verify your email and complete setup.',
+        ];
+      }
+
+      const accountPortalUrl = buildAccountPortalUrl(cleanEmail);
+      await sendEmail({
+        to: cleanEmail,
+        subject,
+        template: {
+          preheader: 'Your MyBoma account is waiting — finish setup in under a minute.',
+          heading,
+          paragraphs,
+          button: {label: buttonLabel, url: accountPortalUrl},
+          closing: ['Need help? Reply to support@myboma.org and our team will assist you directly.'],
+          footerNote: `Sent to ${cleanEmail} regarding your MyBoma sign-up.`,
+        },
+      });
+
+      if (userId) {
+        await insertNotification({
+          recipientEmail: cleanEmail,
+          type: 'signup_followup',
+          title: heading,
+          message: 'Sign in and complete your MyBoma plan setup to access your dashboard.',
+          read: false,
+          url: accountPortalUrl,
+        });
+      }
+      await recordAudit(req.profile!, 'SIGNUP_FOLLOWUP_SENT', 'user', userId || cleanEmail, {
+        email: cleanEmail,
+        lifecycleState,
+      });
+
+      res.json({ok: true, email: cleanEmail, message: `Follow-up email sent to ${cleanEmail}.`});
     }),
   );
 

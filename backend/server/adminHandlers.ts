@@ -27,11 +27,15 @@ export const manualRentPaidSchema = z
   })
   .strict();
 
+import {BRAND_FONT_IDS} from '../../shared/whitelabel.ts';
+
 export const updatePlatformBrandingSchema = z
   .object({
+    name: z.string().trim().min(1).max(120).optional(),
     brandLogoUrl: mediaUrlSchema.or(z.literal('')).nullable().optional(),
     brandPrimaryColor: z.string().regex(/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/).or(z.literal('')).nullable().optional(),
     brandSecondaryColor: z.string().regex(/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/).or(z.literal('')).nullable().optional(),
+    brandFont: z.enum(BRAND_FONT_IDS).or(z.literal('')).nullable().optional(),
   })
   .strict();
 

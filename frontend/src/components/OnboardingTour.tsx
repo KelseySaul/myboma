@@ -264,7 +264,14 @@ const STEPS_BY_PERSONA: Record<TourPersona, TourStep[]> = {
   ],
 };
 
-const STORAGE_KEY = (persona: TourPersona) => `myboma_onboarding_done_v3_${persona}`;
+/**
+ * Bump this version string ONLY when shipping major feature updates so existing users
+ * see the walkthrough once for the new release and never again on routine logins.
+ */
+export const CURRENT_TOUR_VERSION = '2026-11-30';
+
+const USER_TOUR_STORAGE_KEY = (uid: string) => `myboma_onboarding_version_${uid}`;
+const LEGACY_PERSONA_STORAGE_KEY = (persona: TourPersona) => `myboma_onboarding_done_v3_${persona}`;
 
 export function resolveTourPersona(role: UserRole, opts?: { isSuperAdmin?: boolean; isAdmin?: boolean }): TourPersona {
   if (opts?.isSuperAdmin) return 'superadmin';
@@ -298,15 +305,17 @@ interface SpotlightRect {
 }
 
 interface Props {
+  uid?: string;
   role: UserRole;
   isSuperAdmin?: boolean;
   isAdmin?: boolean;
   activeTab?: string;
   onNavigateTab?: (tab: string) => void;
-  onComplete: () => void;
+  onComplete: (seenVersion: string) => void;
 }
 
 export default function OnboardingTour({
+  uid,
   role,
   isSuperAdmin,
   isAdmin,
@@ -402,13 +411,14 @@ export default function OnboardingTour({
     setExiting(true);
     setTimeout(() => {
       try {
-        localStorage.setItem(STORAGE_KEY(persona), 'true');
+        if (uid) localStorage.setItem(USER_TOUR_STORAGE_KEY(uid), CURRENT_TOUR_VERSION);
+        localStorage.setItem(LEGACY_PERSONA_STORAGE_KEY(persona), 'true');
       } catch {
         /* ignore */
       }
-      onComplete();
+      onComplete(CURRENT_TOUR_VERSION);
     }, 240);
-  }, [persona, onComplete]);
+  }, [uid, persona, onComplete]);
 
   const next = useCallback(() => {
     if (isLast) {
@@ -564,11 +574,34 @@ export default function OnboardingTour({
   );
 }
 
-/** Call this to check whether the onboarding tour should show automatically for a given persona. */
-export function shouldShowOnboarding(role: UserRole, opts?: { isSuperAdmin?: boolean; isAdmin?: boolean }): boolean {
+/**
+ * Determines whether the onboarding walkthrough should auto-open on login:
+ * - Shows ONCE for brand-new accounts (never completed the current tour release).
+ * - Shows ONCE again only when `CURRENT_TOUR_VERSION` is bumped for a major update.
+ * - Never re-appears on subsequent logins once dismissed or completed (checked both in
+ *   Postgres `profile.onboardingTourVersion` and per-user `localStorage`).
+ */
+export function shouldShowOnboarding(
+  role: UserRole,
+  opts?: {
+    uid?: string;
+    isSuperAdmin?: boolean;
+    isAdmin?: boolean;
+    onboardingTourVersion?: string | null;
+  },
+): boolean {
+  if (opts?.onboardingTourVersion === CURRENT_TOUR_VERSION) return false;
   try {
+    if (opts?.uid && localStorage.getItem(USER_TOUR_STORAGE_KEY(opts.uid)) === CURRENT_TOUR_VERSION) {
+      return false;
+    }
     const persona = resolveTourPersona(role, opts);
-    return localStorage.getItem(STORAGE_KEY(persona)) !== 'true';
+    // Respect earlier completion on this browser if the user already dismissed v3 and we
+    // haven't pushed a newer tour version after their dismissal.
+    if (!opts?.uid && localStorage.getItem(LEGACY_PERSONA_STORAGE_KEY(persona)) === 'true') {
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }

@@ -7,6 +7,7 @@ import { Capacitor } from '@capacitor/core';
 // uses the bearer plugin instead, storing the token itself in the OS keystore.
 
 const IS_NATIVE = Capacitor.isNativePlatform();
+const NATIVE_DEFAULT_API_BASE = 'https://myboma.org';
 
 const TOKEN_KEY = 'myboma-auth-token';
 const REMEMBER_KEY = 'myboma-remember-auth';
@@ -61,7 +62,21 @@ export const getLastAuthHints = (): { email?: string; phone?: string } => {
   }
 };
 
-const loadSecureStorage = () => import('@aparajita/capacitor-secure-storage').then((m) => m.SecureStorage);
+const loadSecureStorage = async () => {
+  const mod = await import('@aparajita/capacitor-secure-storage');
+  // IMPORTANT: Never resolve a Promise directly to a Capacitor plugin Proxy (`mod.SecureStorage`).
+  // JS Promise resolution inspects `.then` on resolved objects, which hits Capacitor's Proxy trap
+  // and throws `"SecureStorage.then()" is not implemented on android`, permanently hanging boot.
+  return { storage: mod.SecureStorage };
+};
+
+const withTimeout = <T,>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
+  Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      setTimeout(() => resolve(fallback), ms);
+    }),
+  ]);
 
 // Keystore writes are serialized so a slow setItem can't resurrect a token after sign-out.
 let persistQueue: Promise<void> = Promise.resolve();
@@ -70,7 +85,7 @@ const persistToken = (token: string | null) => {
   persistQueue = persistQueue
     .catch(() => undefined)
     .then(async () => {
-      const storage = await loadSecureStorage();
+      const { storage } = await loadSecureStorage();
       if (token && getAuthPersistence()) await storage.setItem(TOKEN_KEY, token);
       else await storage.removeItem(TOKEN_KEY);
     });
@@ -83,10 +98,14 @@ export const authStorageReady: Promise<void> = (async () => {
     ? window.localStorage.getItem(TOKEN_KEY) ?? window.sessionStorage.getItem(TOKEN_KEY)
     : null;
   try {
-    const storage = await loadSecureStorage();
-    cachedToken = (await storage.getItem(TOKEN_KEY)) ?? legacy;
+    const { storage } = await withTimeout(loadSecureStorage(), 1500, { storage: null as any });
+    if (!storage) {
+      cachedToken = legacy;
+      return;
+    }
+    cachedToken = (await withTimeout(storage.getItem(TOKEN_KEY), 1500, null)) ?? legacy;
     if (legacy) {
-      await persistToken(cachedToken);
+      await withTimeout(persistToken(cachedToken), 1500, undefined);
       // Only drop the WebView copy once the keystore write has succeeded (an over-the-air
       // JS update can reach an older native build that lacks the secure-storage plugin).
       window.localStorage.removeItem(TOKEN_KEY);
@@ -122,9 +141,10 @@ export const clearStoredToken = () => {
 };
 
 const useGateway = import.meta.env.VITE_USE_GATEWAY === 'true' && !IS_NATIVE;
+const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
 const baseURL = useGateway
   ? `${window.location.protocol}//${window.location.hostname}:3001`
-  : import.meta.env.VITE_API_BASE_URL || window.location.origin;
+  : configuredApiBase || (IS_NATIVE ? NATIVE_DEFAULT_API_BASE : window.location.origin);
 
 export const authClient = createAuthClient({
   baseURL,

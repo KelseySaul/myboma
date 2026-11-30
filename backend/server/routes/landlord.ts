@@ -320,9 +320,9 @@ export function registerLandlordRoutes(bffRouter: Router) {
           orderBy: desc(schema.expenses.expenseDate),
           limit: 1000,
         }),
-        // Agency admins see their own platform's invitations; superadmins with account filter
-        // see invitations sent by the selected account(s); landlords see invitations they sent.
-        !superMultiScoped && actor.role === 'admin' && actor.platformId
+        // White-label platform admins see their own platform's invitations; agency managers
+        // and landlords strictly see invitations sent by themselves or their managed landlords.
+        !superMultiScoped && actor.isAdmin && !actor.isSuperAdmin && actor.platformId
           ? db.query.invitations.findMany({
               where: eq(schema.invitations.platformId, actor.platformId),
               orderBy: desc(schema.invitations.createdAt),

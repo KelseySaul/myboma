@@ -9,6 +9,7 @@ import * as schema from '../db/schema/index.js';
 import {sendEmail} from './services/email.ts';
 import {deploymentOrigins} from './http/config.ts';
 import {resolveSignupProfile, shouldSkipVerificationEmail} from './invitePolicy.ts';
+import {ensureAccountLifecycleColumns} from './services/accountLifecycleSchema.ts';
 
 // Roles a person may pick for themselves at signup. 'admin' is deliberately absent:
 // admin rights are only ever granted by a super admin (provisioning / role endpoint)
@@ -57,6 +58,8 @@ async function seedProfileForNewAuthUser(
   const termsVersion = (requestBody?.terms_version as string | undefined) ?? null;
   const privacyVersion = (requestBody?.privacy_version as string | undefined) ?? null;
 
+  await ensureAccountLifecycleColumns();
+
   const existing = await db.query.users.findFirst({ where: eq(schema.users.uid, authUser.id) });
   if (existing) {
     // Mirrors the trigger's ON CONFLICT merge: never clobber values the profile already has.
@@ -72,10 +75,12 @@ async function seedProfileForNewAuthUser(
     return;
   }
 
+  const isInvitedSignup = Boolean(resolved.applyInvitation && invited);
+
   await db.insert(schema.users).values({
     uid: authUser.id,
     platformId: invitedPlatformId,
-    managedByAdminId: resolved.applyInvitation && invited?.role === 'caretaker' ? (invited.landlordId ?? null) : null,
+    managedByAdminId: isInvitedSignup && invited?.role === 'caretaker' ? (invited.landlordId ?? null) : null,
     email: normalizedEmail,
     displayName,
     role: resolvedRole,
@@ -86,6 +91,8 @@ async function seedProfileForNewAuthUser(
     termsAcceptedAt: termsAcceptedAt ? new Date(termsAcceptedAt) : null,
     termsVersion,
     privacyVersion,
+    registrationSource: isInvitedSignup ? 'invited' : 'self_registered',
+    invitedByUserId: isInvitedSignup ? (invited?.landlordId ?? null) : null,
   });
 
   if (!resolved.linkLeases) return;
@@ -113,7 +120,13 @@ async function applyInvitationAfterVerification(authUser: { id: string; email?: 
     if (invited.role === 'admin') {
       await db
         .update(schema.users)
-        .set({ role: 'admin', isAdmin: true, platformId: invited.platformId ?? null })
+        .set({
+          role: 'admin',
+          isAdmin: true,
+          platformId: invited.platformId ?? null,
+          registrationSource: 'invited',
+          invitedByUserId: invited.landlordId ?? null,
+        })
         .where(eq(schema.users.uid, authUser.id));
     } else if (profile.role === 'hunter' && (invited.role === 'tenant' || invited.role === 'landlord' || invited.role === 'caretaker')) {
       // Only a plain account is upgraded; a role the person already earned (e.g. a paid
@@ -123,6 +136,8 @@ async function applyInvitationAfterVerification(authUser: { id: string; email?: 
         .set({
           role: invited.role,
           platformId: profile.platformId ?? invited.platformId ?? null,
+          registrationSource: 'invited',
+          invitedByUserId: invited.landlordId ?? null,
           ...(invited.role === 'caretaker' && invited.landlordId ? { managedByAdminId: invited.landlordId } : {}),
         })
         .where(eq(schema.users.uid, authUser.id));

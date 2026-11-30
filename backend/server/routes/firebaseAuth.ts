@@ -17,6 +17,7 @@ import {
   validateBody,
 } from '../http/middleware.ts';
 import {INVITE_IDENTIFIER_PREFIX, parseInvitePayload} from '../invitePolicy.ts';
+import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
 import {
   FirebaseTokenError,
   phoneLookupVariants,
@@ -213,6 +214,8 @@ export function registerFirebaseAuthRoutes(app: Express) {
       const uid = randomUUID();
       const isSyntheticEmail = candidateEmail.endsWith('@phone.myboma.app');
 
+      await ensureAccountLifecycleColumns();
+
       await db.transaction(async (tx) => {
         await tx.insert(schema.authUser).values({
           id: uid,
@@ -236,6 +239,8 @@ export function registerFirebaseAuthRoutes(app: Express) {
           isSuperAdmin: false,
           phone: verified.phoneNumber,
           mustChangePassword: false,
+          registrationSource: pendingInvite ? 'invited' : 'self_registered',
+          invitedByUserId: pendingInvite?.landlordId ?? null,
         });
         if (pendingInvite && invitedRole === 'tenant') {
           await tx
@@ -378,6 +383,8 @@ export function registerFirebaseAuthRoutes(app: Express) {
         email.split('@')[0] ||
         'User';
 
+      await ensureAccountLifecycleColumns();
+
       const uid = randomUUID();
       await db.transaction(async (tx) => {
         await tx.insert(schema.authUser).values({
@@ -416,6 +423,8 @@ export function registerFirebaseAuthRoutes(app: Express) {
           subscriptionStatus: inviteProfile.subscriptionStatus ?? 'none',
           subscriptionExpiresAt: inviteProfile.subscriptionExpiresAt ? new Date(inviteProfile.subscriptionExpiresAt) : null,
           mustChangePassword: false,
+          registrationSource: pendingInvite ? 'invited' : 'self_registered',
+          invitedByUserId: pendingInvite?.landlordId ?? null,
         });
 
         if (invitedRole === 'tenant') {

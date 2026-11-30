@@ -5,9 +5,7 @@ import { authClient } from '../lib/auth-client';
 import {
   getMySubscriptionReceipts,
   getPlatformBranding,
-  initPlatform,
   updateMyProfile,
-  updatePlatformBranding,
   uploadFile,
   type MySubscriptionReceipt,
 } from '../lib/api';
@@ -26,6 +24,7 @@ import {
   type RentPayoutMethod,
 } from '../../../shared/landlordSubscription';
 import { useSubscriptionPlans } from '../lib/queries';
+import { getBrandFontOption } from '../../../shared/whitelabel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -112,6 +111,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
   const isPropertyManager = profile.role === 'admin' && !profile.isSuperAdmin && !profile.isAdmin;
   const hasSubscriptionPlan = isLandlord || isPropertyManager;
   const isPlatformAdmin = profile.role === 'admin';
+  const showReadOnlyBranding = Boolean(profile.platformId && !profile.isSuperAdmin);
   const [signingOut, setSigningOut] = useState(false);
 
   const signOut = async () => {
@@ -139,7 +139,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
         {hasSubscriptionPlan && <PayoutSection profile={profile} />}
         {hasSubscriptionPlan && <PlanSection profile={profile} />}
         <PreferencesSection profile={profile} />
-        {isPlatformAdmin && <BrandingSection profile={profile} />}
+        {showReadOnlyBranding && <ReadOnlyBrandingSection profile={profile} />}
 
         <Section title="Sign out" description={`Signed in as ${profile.email}`} className="lg:col-span-2">
           <Button variant="outline" onClick={signOut} disabled={signingOut} className="h-10">
@@ -689,15 +689,17 @@ function PreferencesSection({ profile }: { profile: SettingsProfile }) {
   );
 }
 
-/* Branding (platform admins) --------------------------------------------- */
+/* Branding (read-only summary; configured exclusively by Super Admin) ---- */
 
-function BrandingSection({ profile }: { profile: SettingsProfile }) {
-  const [name, setName] = useState('');
-  const [form, setForm] = useState({ brandLogoUrl: '', brandPrimaryColor: '', brandSecondaryColor: '' });
+function ReadOnlyBrandingSection({ profile }: { profile: SettingsProfile }) {
+  const [branding, setBranding] = useState<{
+    name?: string;
+    brandLogoUrl?: string | null;
+    brandPrimaryColor?: string | null;
+    brandSecondaryColor?: string | null;
+    brandFont?: string | null;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saved, flash] = useSavedFlash();
 
   useEffect(() => {
     if (!profile.platformId) {
@@ -705,127 +707,49 @@ function BrandingSection({ profile }: { profile: SettingsProfile }) {
       return;
     }
     getPlatformBranding(profile.platformId)
-      .then((data) => {
-        setName(data.name || '');
-        setForm({
-          brandLogoUrl: data.brandLogoUrl || '',
-          brandPrimaryColor: data.brandPrimaryColor || '',
-          brandSecondaryColor: data.brandSecondaryColor || '',
-        });
-      })
-      .catch(() => toast.error('Could not load your branding.'))
+      .then((data) => setBranding(data))
+      .catch(() => undefined)
       .finally(() => setLoading(false));
   }, [profile.platformId]);
 
-  const handleInitPlatform = async () => {
-    setSaving(true);
-    try {
-      const data = await initPlatform();
-      if (data.status === 'created') {
-        toast.success('Your branding workspace has been set up.');
-        window.location.reload();
-      }
-    } catch (error: any) {
-      toast.error(error.message || 'Could not initialize branding.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const hexError = (value: string) => (value && !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? 'Use a colour code like #111111.' : '');
-
-  const uploadLogoFile = async (files: File[]) => {
-    const file = files[0];
-    if (!file || !profile.platformId) return;
-    setUploading(true);
-    try {
-      const { url } = await uploadFile(file, file.name, `platforms/${profile.platformId}`);
-      setForm((prev) => ({ ...prev, brandLogoUrl: url }));
-      toast.success('Logo uploaded. Save to apply it.');
-    } catch (error: any) {
-      toast.error(error.message || 'Could not upload the logo.');
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const save = async () => {
-    if (!profile.platformId || hexError(form.brandPrimaryColor) || hexError(form.brandSecondaryColor)) return;
-    setSaving(true);
-    try {
-      await updatePlatformBranding(profile.platformId, { ...form, name });
-      flash();
-      toast.success('Branding saved. Reload the page to see it everywhere.');
-    } catch (error: any) {
-      toast.error(error.message || 'Could not save branding.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (!profile.platformId) {
-    // Staff admins created by the Super Admin stay on the main MyBoma deployment; only
-    // Pro Plus property managers can opt in to an isolated white-label branding workspace.
-    if (profile.isAdmin || profile.isSuperAdmin) return null;
-    return (
-      <Section title="White-label branding" description="Customize your agency name, logo, and colours." className="lg:col-span-2">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-zinc-600 dark:text-zinc-300">
-            Activate your agency branding workspace to upload a custom logo and colours for your landlords and tenants.
-          </p>
-          <Button variant="outline" onClick={handleInitPlatform} disabled={saving}>
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            Set up branding
-          </Button>
-        </div>
-      </Section>
-    );
-  }
+  if (loading || !branding) return null;
+  const fontOption = getBrandFontOption(branding.brandFont);
 
   return (
-    <Section title="Branding" description="Your platform name, logo and colours." className="lg:col-span-2">
-      {loading ? (
-        <div className="h-24 animate-pulse rounded-xl bg-zinc-100 dark:bg-zinc-800" />
-      ) : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Platform name" htmlFor="brand-name">
-              <Input id="brand-name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} className="h-11" />
-            </Field>
-            <Field label="Logo" htmlFor="brand-logo">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
-                  {uploading ? <Loader2 className="h-4 w-4 animate-spin text-violet-600" /> : form.brandLogoUrl ? <img src={resolveMediaUrl(form.brandLogoUrl)} alt="" className="h-full w-full object-contain p-1" /> : <Camera className="h-4 w-4 text-zinc-400" />}
-                </span>
-                <PhotoCaptureControl
-                  defaultFacingMode="environment"
-                  uploading={uploading}
-                  uploadLabel="Upload logo"
-                  captureLabel="Take photo"
-                  onFiles={uploadLogoFile}
-                />
-              </div>
-            </Field>
-            {(['brandPrimaryColor', 'brandSecondaryColor'] as const).map((key) => (
-              <Field key={key} label={key === 'brandPrimaryColor' ? 'Main colour' : 'Second colour'} htmlFor={key} error={hexError(form[key])}>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="color"
-                    aria-label={`${key === 'brandPrimaryColor' ? 'Main' : 'Second'} colour picker`}
-                    value={/^#[0-9a-f]{6}$/i.test(form[key]) ? form[key] : '#111111'}
-                    onChange={(e) => setForm((p) => ({ ...p, [key]: e.target.value }))}
-                    className="h-11 w-12 cursor-pointer rounded-xl border border-zinc-200 p-1 dark:border-zinc-700"
-                  />
-                  <Input id={key} value={form[key]} placeholder="#111111" onChange={(e) => setForm((p) => ({ ...p, [key]: e.target.value }))} className="h-11 font-mono" />
-                </div>
-              </Field>
-            ))}
+    <Section
+      title="Workspace whitelabel branding"
+      description="Custom workspace branding is managed exclusively by the MyBoma Super Admin."
+      className="lg:col-span-2"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-800/40">
+        <div className="flex items-center gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900">
+            {branding.brandLogoUrl ? (
+              <img src={resolveMediaUrl(branding.brandLogoUrl)} alt="" className="h-full w-full object-contain p-1" />
+            ) : (
+              <Camera className="h-4 w-4 text-zinc-400" />
+            )}
+          </span>
+          <div>
+            <p className="text-sm font-bold text-zinc-950 dark:text-white">{branding.name || 'Custom workspace'}</p>
+            <p className="text-xs text-zinc-500">Font: {fontOption.label}</p>
           </div>
-          <SaveButton saving={saving} saved={saved} disabled={uploading} onClick={save}>
-            Save branding
-          </SaveButton>
-        </>
-      )}
+        </div>
+        <div className="flex items-center gap-2">
+          {branding.brandPrimaryColor && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-xs font-mono text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+              <span className="h-3 w-3 rounded-full" style={{ backgroundColor: branding.brandPrimaryColor }} />
+              {branding.brandPrimaryColor}
+            </span>
+          )}
+          {branding.brandSecondaryColor && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-xs font-mono text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+              <span className="h-3 w-3 rounded-full" style={{ backgroundColor: branding.brandSecondaryColor }} />
+              {branding.brandSecondaryColor}
+            </span>
+          )}
+        </div>
+      </div>
     </Section>
   );
 }

@@ -30,6 +30,8 @@ import { resolveMediaUrl } from '../lib/fileUrl';
 import AccountMenu, { roleLabel } from './AccountMenu';
 import { openCommandPalette } from './CommandPalette';
 
+import type { PlatformBranding } from '../../../shared/whitelabel';
+
 interface SidebarProps {
   profile: UserProfile;
   activeTab: string;
@@ -39,6 +41,7 @@ interface SidebarProps {
   setActiveView?: (role: UserRole) => void;
   onHelpClick?: () => void;
   isImpersonating?: boolean;
+  brand?: PlatformBranding | null;
 }
 
 interface NavItem {
@@ -198,6 +201,7 @@ export default function Sidebar({
   activeView,
   setActiveView,
   onHelpClick,
+  brand,
 }: SidebarProps) {
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -290,10 +294,20 @@ export default function Sidebar({
           }`}
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <img src={tenantConfig.logoUrl} alt="" className="h-7 w-7 shrink-0 rounded-md object-contain" width="28" height="28" />
+            <img
+              src={brand?.brandLogoUrl ? resolveMediaUrl(brand.brandLogoUrl) : tenantConfig.logoUrl}
+              alt=""
+              className="h-7 w-7 shrink-0 rounded-md object-contain"
+              width="28"
+              height="28"
+            />
             {!collapsed && (
-              <span className="font-brand min-w-0 truncate text-xl font-semibold leading-none tracking-tight text-[#1C2B33] dark:text-white">
-                {tenantConfig.appName}
+              <span
+                className={`min-w-0 truncate text-xl font-semibold leading-none tracking-tight text-[#1C2B33] dark:text-white ${
+                  brand?.name ? '' : 'font-brand'
+                }`}
+              >
+                {brand?.name || tenantConfig.appName}
               </span>
             )}
           </div>

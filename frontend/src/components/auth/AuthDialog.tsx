@@ -33,6 +33,10 @@ export type SignupRole = 'landlord' | 'hunter';
 export interface AuthIntent {
   mode: AuthMode;
   role?: SignupRole;
+  /** Pre-fills email and switches to Email login when opening an account-scoped email link. */
+  emailHint?: string;
+  /** Optional banner message shown above the sign-in form (e.g. account switch confirmation). */
+  notice?: string;
 }
 
 interface AuthDialogProps {
@@ -126,9 +130,14 @@ export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogPro
     const hints = getLastAuthHints();
     setLastAuthMethodState(savedMethod);
     if (intent.mode === 'signin') {
-      setMethod(savedMethod === 'phone' ? 'phone' : 'email');
-      if (savedMethod === 'email' && hints.email && !email) setEmail(hints.email);
-      if (savedMethod === 'phone' && hints.phone && !phone) setPhone(hints.phone);
+      if (intent.emailHint) {
+        setMethod('email');
+        setEmail(intent.emailHint.trim().toLowerCase());
+      } else {
+        setMethod(savedMethod === 'phone' ? 'phone' : 'email');
+        if (savedMethod === 'email' && hints.email && !email) setEmail(hints.email);
+        if (savedMethod === 'phone' && hints.phone && !phone) setPhone(hints.phone);
+      }
     }
     if (intent.role) {
       setRole(intent.role);
@@ -487,6 +496,12 @@ export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogPro
               <DialogDescription className="mt-1">
                 {isSignup ? 'Sign up with email, Google, or a free SMS OTP code.' : 'Welcome back. Sign in with email, Google, or Phone OTP.'}
               </DialogDescription>
+
+              {intent.notice && !isSignup && (
+                <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50 px-3.5 py-2.5 text-xs font-medium text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200">
+                  {intent.notice}
+                </div>
+              )}
 
               <div role="tablist" aria-label="Sign in or create account" className="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
                 {(['signin', 'signup'] as AuthMode[]).map((mode) => (

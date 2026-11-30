@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
-import { authClient } from './lib/auth-client';
-import { getSession, completePasswordReset, bffRequest, setImpersonatedUser } from './lib/api';
+import { Capacitor } from '@capacitor/core';
+import { authClient, clearStoredToken } from './lib/auth-client';
+import { getSession, completePasswordReset, bffRequest, setImpersonatedUser, getPlatformBranding, updateMyProfile } from './lib/api';
 import LandingPage from './components/LandingPage';
 import AccountMenu from './components/AccountMenu';
-import { getPlatformBranding } from './lib/api';
 import PublicNavbar from './components/PublicNavbar';
 import Sidebar from './components/Sidebar';
 import CommandPalette from './components/CommandPalette';
@@ -68,15 +68,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { initializeOneSignal, promptForPush, showBrowserPushNotification, syncOneSignalIdentity } from './lib/oneSignal';
 import { resolveMediaUrl } from './lib/fileUrl';
-
-const shouldShowOnboarding = (role: UserRole): boolean => {
-  try {
-    return localStorage.getItem(`myboma_onboarding_done_v2_${role}`) !== 'true';
-  } catch {
-    return false;
-  }
-};
+import { applyWhitelabelTheme, resetWhitelabelTheme } from './lib/whitelabel';
+import { shouldShowOnboarding } from './components/OnboardingTour';
+import type { PlatformBranding } from '../../shared/whitelabel';
 import { isLandlordSubscriptionActive } from '../../shared/landlordSubscription';
+import { resolveAppScreen } from '../../shared/accountLifecycle';
 import { queryClient, clearQueryCache } from './lib/queryClient';
 import { queryKeys, useSessionProfile, useUnreadCount } from './lib/queries';
 export type UserRole = 'landlord' | 'tenant' | 'hunter' | 'admin' | 'caretaker';
@@ -108,6 +104,7 @@ export interface UserProfile {
   termsAcceptedAt?: string;
   termsVersion?: string;
   privacyVersion?: string;
+  onboardingTourVersion?: string | null;
 }
 
 const VALID_ROLES: UserRole[] = ['landlord', 'tenant', 'hunter', 'admin', 'caretaker'];
@@ -159,10 +156,84 @@ export default function App() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   // Super-admin multi-account filter shared across gated AdminDashboard + LandlordDashboard pages
   const [superAdminAccountIds, setSuperAdminAccountIds] = useState<string[]>([]);
+  // Active whitelabel branding (Super Admin configured per client platform)
+  const [activeBrand, setActiveBrand] = useState<PlatformBranding | null>(null);
+  // Strict account-link guard: when an email opens `/?account=<email>` while another account is
+  // signed in, block any dashboard render until the mismatched session is cleanly signed out.
+  const [switchingAccountEmail, setSwitchingAccountEmail] = useState<string | null>(null);
 
   useEffect(() => {
     setSuperAdminAccountIds([]);
   }, [user?.id]);
+
+  // Strict account-scoped email link handler (`/?account=<email>&tab=<tab>`)
+  useEffect(() => {
+    if (sessionPending) return;
+    const params = new URLSearchParams(window.location.search);
+    const requestedAccount = params.get('account')?.trim().toLowerCase() || '';
+    const requestedTab = params.get('tab')?.trim() || '';
+    if (!requestedAccount) return;
+
+    const cleanAccountParams = () => {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('account');
+      url.searchParams.delete('tab');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    };
+
+    const currentEmail = (user?.email || '').trim().toLowerCase();
+
+    if (user && currentEmail && currentEmail !== requestedAccount) {
+      // Different user currently logged in — NEVER show their dashboard or data.
+      setSwitchingAccountEmail(requestedAccount);
+      try {
+        if (requestedTab) sessionStorage.setItem(`myboma_target_tab_${requestedAccount}`, requestedTab);
+      } catch {
+        /* ignore */
+      }
+      cleanAccountParams();
+      clearQueryCache();
+      clearStoredToken();
+      resetWhitelabelTheme();
+      setActiveBrand(null);
+      setProfile(null);
+      setImpersonatedUser(null);
+      setImpersonatedProfile(null);
+      void authClient
+        .signOut({})
+        .catch(() => undefined)
+        .finally(() => {
+          setSwitchingAccountEmail(null);
+          setPublicAuthIntent({
+            mode: 'signin',
+            emailHint: requestedAccount,
+            notice: `You opened a link for ${requestedAccount}. Sign in with that account to continue.`,
+          });
+          setIsAuthOpen(true);
+        });
+      return;
+    }
+
+    if (!user) {
+      try {
+        if (requestedTab) sessionStorage.setItem(`myboma_target_tab_${requestedAccount}`, requestedTab);
+      } catch {
+        /* ignore */
+      }
+      cleanAccountParams();
+      setPublicAuthIntent({
+        mode: 'signin',
+        emailHint: requestedAccount,
+        notice: `Sign in as ${requestedAccount} to open your account.`,
+      });
+      setIsAuthOpen(true);
+      return;
+    }
+
+    // Matching signed-in account: jump straight to the requested tab and strip URL params.
+    if (requestedTab) setActiveTab(requestedTab);
+    cleanAccountParams();
+  }, [sessionPending, user?.id, user?.email]);
 
   useEffect(() => {
     // Patch history.replaceState to dispatch a custom event
@@ -173,13 +244,30 @@ export default function App() {
     };
   }, []);
 
+  const brandPlatformId = (impersonatedProfile ?? profile)?.platformId ?? null;
   useEffect(() => {
-    if (!profile?.platformId) return;
-    getPlatformBranding(profile.platformId).then((data) => {
-      if (data.brandPrimaryColor) document.documentElement.style.setProperty('--brand-primary', data.brandPrimaryColor);
-      if (data.brandSecondaryColor) document.documentElement.style.setProperty('--brand-secondary', data.brandSecondaryColor);
-    }).catch(() => undefined);
-  }, [profile?.platformId]);
+    if (!user || !brandPlatformId) {
+      setActiveBrand(null);
+      resetWhitelabelTheme();
+      return;
+    }
+    let cancelled = false;
+    getPlatformBranding(brandPlatformId)
+      .then((data) => {
+        if (cancelled) return;
+        setActiveBrand(data);
+        applyWhitelabelTheme(data);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setActiveBrand(null);
+          resetWhitelabelTheme();
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, brandPlatformId]);
 
   // Forced password reset state
   const [newPassword, setNewPassword] = useState('');
@@ -275,7 +363,26 @@ export default function App() {
         const p = normalizeProfile(profileData);
         setProfile(p);
         if (!activeView) setActiveView(p.role);
-        if (shouldShowOnboarding(p.role)) setShowOnboarding(true);
+        try {
+          const emailKey = `myboma_target_tab_${p.email.toLowerCase()}`;
+          const targetTab = sessionStorage.getItem(emailKey);
+          if (targetTab) {
+            sessionStorage.removeItem(emailKey);
+            setActiveTab(targetTab);
+          }
+        } catch {
+          /* ignore */
+        }
+        if (
+          shouldShowOnboarding(p.role, {
+            uid: p.uid,
+            isSuperAdmin: p.isSuperAdmin,
+            isAdmin: p.isAdmin,
+            onboardingTourVersion: p.onboardingTourVersion,
+          })
+        ) {
+          setShowOnboarding(true);
+        }
         setError(null);
       } catch (err: any) {
         console.error('App: Profile handling error:', err);
@@ -437,7 +544,50 @@ export default function App() {
     }
   }, [user?.id, refreshProfile]);
 
-  if (loading && (user || (sessionPending && hadSession))) {
+  const isNative = Capacitor.isNativePlatform();
+  const activeProfile = impersonatedProfile ?? profile;
+  const currentRole: UserRole = normalizeRole(
+    impersonatedProfile
+      ? impersonatedProfile.role
+      : (activeView || profile?.role || 'hunter')
+  );
+  const isAgencyManagerProfile = Boolean(
+    activeProfile && activeProfile.role === 'admin' && !activeProfile.isAdmin && !activeProfile.isSuperAdmin,
+  );
+  const landlordNeedsSubscription = Boolean(
+    activeProfile &&
+      !impersonatedProfile &&
+      !activeProfile.isSuperAdmin &&
+      !activeProfile.isAdmin &&
+      (currentRole === 'landlord' || isAgencyManagerProfile) &&
+      !isLandlordSubscriptionActive(activeProfile),
+  );
+
+  // Explicit top-level screen state machine (shared/accountLifecycle.ts) — replaces
+  // implicit overlapping boolean branches across boot, public routes, paywall, and workspace.
+  const screen = resolveAppScreen({
+    pathname: window.location.pathname,
+    loading,
+    sessionPending,
+    hadSession,
+    hasAuthUser: Boolean(user),
+    hasProfile: Boolean(profile),
+    hasProfileError: Boolean(error),
+    isImpersonating: Boolean(impersonatedProfile),
+    mustChangePassword: Boolean(profile?.mustChangePassword),
+    landlordNeedsSubscription,
+  });
+
+  if (switchingAccountEmail) {
+    return (
+      <div className="flex h-screen w-full flex-col items-center justify-center gap-3 bg-white dark:bg-zinc-950" role="status" aria-label="Switching account">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-900 dark:border-zinc-800 dark:border-t-white" />
+        <p className="text-xs font-medium text-zinc-500">Switching account to {switchingAccountEmail}…</p>
+      </div>
+    );
+  }
+
+  if (screen === 'boot_loading') {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-white dark:bg-zinc-950" role="status" aria-label="Loading">
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-900 dark:border-zinc-800 dark:border-t-white" />
@@ -445,11 +595,7 @@ export default function App() {
     );
   }
 
-  // An invitation must be usable even in a browser that still has somebody else's
-  // session (for example, a landlord inviting a tenant from the same device).
-  // Keep this route ahead of the authenticated dashboard gate so the invitee can
-  // complete setup and replace that session with their own account.
-  if (window.location.pathname === '/invite') {
+  if (screen === 'invite_page') {
     return (
       <div className="db app-shell app-shell-public min-h-screen bg-white">
         <PublicNavbar
@@ -492,7 +638,7 @@ export default function App() {
     );
   }
 
-  if (window.location.pathname === '/contact') {
+  if (screen === 'contact_page') {
     return (
       <div className="db app-shell app-shell-public min-h-screen bg-white">
         <PublicNavbar
@@ -533,7 +679,7 @@ export default function App() {
     );
   }
 
-  if (!user) {
+  if (screen === 'public_page') {
     const legalPageType =
       window.location.pathname === '/terms'
         ? 'terms'
@@ -551,7 +697,10 @@ export default function App() {
 
     return (
       <div className="db app-shell app-shell-public min-h-screen bg-white">
-        <PublicNavbar onLoginClick={() => openAuth({ mode: 'signin' })} overHero={!legalPageType && !isResetPage} />
+        <PublicNavbar
+          onLoginClick={() => openAuth({ mode: 'signin' })}
+          overHero={!legalPageType && !isResetPage && !(isNative && isLanding)}
+        />
         <main>
           <Suspense
             fallback={
@@ -567,7 +716,11 @@ export default function App() {
             ) : isResetPage ? (
               <ResetPasswordPage onSignIn={() => openAuth({ mode: 'signin' })} />
             ) : (
-              <LandingPage isAuthOpen={isAuthOpen} setIsAuthOpen={setIsAuthOpen} />
+              <LandingPage
+                isAuthOpen={isAuthOpen}
+                setIsAuthOpen={setIsAuthOpen}
+                externalAuthIntent={publicAuthIntent}
+              />
             )}
           </Suspense>
         </main>
@@ -595,9 +748,43 @@ export default function App() {
     );
   }
 
-  const isResetRequired = Boolean(profile?.mustChangePassword) && !impersonatedProfile;
+  if (screen === 'profile_loading') {
+    return (
+      <div className="flex min-h-screen w-full flex-col items-center justify-center bg-[#F4F3F8] dark:bg-[#0F1016] text-center gap-4">
+        <div className="relative flex items-center justify-center">
+          <div className="absolute inset-0 rounded-2xl bg-slate-200/60 blur-lg animate-pulse scale-125" />
+          <img
+            src={tenantConfig.logoUrl}
+            alt={tenantConfig.appName}
+            className="relative h-12 w-12 object-contain rounded-xl bg-white p-1 shadow-xs border border-slate-200/80"
+          />
+        </div>
+        <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Authenticating Session...</p>
+        <Toaster />
+      </div>
+    );
+  }
 
-  if (isResetRequired) {
+  if (screen === 'profile_error') {
+    return (
+      <div className="flex min-h-screen w-full flex-col items-center justify-center bg-[#F4F3F8] dark:bg-[#0F1016] p-6 text-center space-y-4">
+        <div className="h-14 w-14 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200/80 flex items-center justify-center">
+          <FontAwesomeIcon icon={faExclamationTriangle} className="h-6 w-6" />
+        </div>
+        <div>
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white">Profile Loading Error</h3>
+          <p className="text-xs text-slate-500 max-w-xs mx-auto mt-1">{error}</p>
+        </div>
+        <Button onClick={() => window.location.reload()} size="sm" className="gap-2">
+          <FontAwesomeIcon icon={faSync} className="h-3.5 w-3.5" />
+          Reload Page
+        </Button>
+        <Toaster />
+      </div>
+    );
+  }
+
+  if (screen === 'force_password_reset') {
     return (
       <div className="flex min-h-screen w-full items-center justify-center bg-slate-50/70 dark:bg-slate-950 p-4 relative overflow-hidden">
         <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-slate-200/40 dark:bg-slate-800/20 blur-[120px] pointer-events-none" />
@@ -664,48 +851,10 @@ export default function App() {
     );
   }
 
-  const activeProfile = impersonatedProfile ?? profile;
-  const currentRole: UserRole = normalizeRole(
-    impersonatedProfile
-      ? impersonatedProfile.role
-      : (activeView || profile?.role || 'hunter')
-  );
-
-  // Never flash any part of the workspace shell (sidebar, bottom nav, footer) before the
-  // user's profile and subscription status have been resolved from the server.
-  if (!profile && !error) {
-    return (
-      <div className="flex min-h-screen w-full flex-col items-center justify-center bg-[#F4F3F8] dark:bg-[#0F1016] text-center gap-4">
-        <div className="relative flex items-center justify-center">
-          <div className="absolute inset-0 rounded-2xl bg-slate-200/60 blur-lg animate-pulse scale-125" />
-          <img
-            src={tenantConfig.logoUrl}
-            alt={tenantConfig.appName}
-            className="relative h-12 w-12 object-contain rounded-xl bg-white p-1 shadow-xs border border-slate-200/80"
-          />
-        </div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Authenticating Session...</p>
-        <Toaster />
-      </div>
-    );
-  }
-
-  const isAgencyManagerProfile = Boolean(
-    activeProfile && activeProfile.role === 'admin' && !activeProfile.isAdmin && !activeProfile.isSuperAdmin,
-  );
-  const landlordNeedsSubscription = Boolean(
-    activeProfile &&
-      !impersonatedProfile &&
-      !activeProfile.isSuperAdmin &&
-      !activeProfile.isAdmin &&
-      (currentRole === 'landlord' || isAgencyManagerProfile) &&
-      !isLandlordSubscriptionActive(activeProfile),
-  );
-
   // Strict pre-app paywall: self-registered landlords & property managers (both Free and
   // Paid tiers) must confirm their plan or complete payment BEFORE seeing any part of the
   // app shell (no sidebar, settings bypass, mobile nav, or dashboard preview).
-  if (landlordNeedsSubscription && activeProfile) {
+  if (screen === 'landlord_plan_gate' && activeProfile) {
     return (
       <div className="db app-shell min-h-screen w-full bg-[#F4F3F8] dark:bg-[#0F1016]">
         <Suspense
@@ -741,6 +890,7 @@ export default function App() {
           setActiveView={(role) => { setActiveView(role); setActiveTab(''); }}
           onHelpClick={() => setShowOnboarding(true)}
           isImpersonating={Boolean(impersonatedProfile)}
+          brand={activeBrand}
         />
       )}
       {activeProfile && (
@@ -1396,6 +1546,7 @@ export default function App() {
       {showOnboarding && !impersonatedProfile && profile && (
         <Suspense fallback={null}>
           <OnboardingTour
+            uid={profile.uid}
             role={currentRole}
             isSuperAdmin={Boolean(profile.isSuperAdmin)}
             isAdmin={Boolean(profile.isAdmin)}
@@ -1404,7 +1555,11 @@ export default function App() {
               setIsMobileMenuOpen(false);
               setActiveTab(tab);
             }}
-            onComplete={() => setShowOnboarding(false)}
+            onComplete={(seenVersion) => {
+              setShowOnboarding(false);
+              setProfile((prev) => (prev ? { ...prev, onboardingTourVersion: seenVersion } : prev));
+              void updateMyProfile({ onboardingTourVersion: seenVersion }).catch(() => undefined);
+            }}
           />
         </Suspense>
       )}

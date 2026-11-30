@@ -34,6 +34,7 @@ import {registerAdminRoutes} from './server/routes/admin.ts';
 import {registerPaymentRoutes} from './server/routes/payments.ts';
 import {registerCaretakerRoutes} from './server/routes/caretaker.ts';
 import {registerFirebaseAuthRoutes} from './server/routes/firebaseAuth.ts';
+import {ensureAccountLifecycleColumns} from './server/services/accountLifecycleSchema.ts';
 
 const app = express();
 // gzip/brotli for text responses (HTML, JS, CSS, JSON); images are skipped by its filter.
@@ -243,6 +244,9 @@ const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
 app.use(errorHandler);
 
 if (process.env.VERCEL !== '1') {
+  void ensureAccountLifecycleColumns().catch((err) => {
+    console.warn('[Startup] Could not verify account lifecycle columns yet:', err?.message || err);
+  });
   app.listen(PORT, () => {
     console.log(`
     MyBoma API Gateway active

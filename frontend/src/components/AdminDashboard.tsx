@@ -83,6 +83,7 @@ import {
   Layers,
   MapPin,
   MoreHorizontal,
+  Palette,
   Pencil,
   Plus,
   Search,
@@ -91,10 +92,15 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { getBrandFontOption } from '../../../shared/whitelabel';
 import { useAdminDashboard, useAdminPendingInvites, useAuditLogs, useSubscriptionPlans, useSuperAdminAccounts } from '../lib/queries';
 import AdminOverview from './admin/AdminOverview';
 import SuperAdminRevenueView from './admin/SuperAdminRevenueView';
 import SuperAdminPlansView from './admin/SuperAdminPlansView';
+import SuperAdminWhitelabelDialog, {
+  type WhitelabelTargetClient,
+  type WhitelabelTargetPlatform,
+} from './admin/SuperAdminWhitelabelDialog';
 import { SuperAdminAccountFilterBar, SuperAdminAccountGate } from './admin/SuperAdminAccountFilter';
 import PhotoCaptureControl from './PhotoCaptureControl';
 import PropertyDescriptionPresets from './PropertyDescriptionPresets';
@@ -122,6 +128,10 @@ interface Platform {
   name: string;
   slug: string;
   ownerEmail: string;
+  brandLogoUrl?: string | null;
+  brandPrimaryColor?: string | null;
+  brandSecondaryColor?: string | null;
+  brandFont?: string | null;
   status: 'active' | 'suspended';
   createdAt: string;
 }
@@ -234,6 +244,9 @@ export default function AdminDashboard({
   const editImageInputRef = useRef<HTMLInputElement>(null);
   const [platformSearch, setPlatformSearch] = useState('');
   const [platformPage, setPlatformPage] = useState(1);
+  const [whitelabelOpen, setWhitelabelOpen] = useState(false);
+  const [whitelabelPlatform, setWhitelabelPlatform] = useState<WhitelabelTargetPlatform | null>(null);
+  const [whitelabelClient, setWhitelabelClient] = useState<WhitelabelTargetClient | null>(null);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditLogPage, setAuditLogPage] = useState(1);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
@@ -1601,6 +1614,25 @@ export default function AdminDashboard({
                                     <FontAwesomeIcon icon={faEye} className="mr-2 h-3.5 w-3.5 text-slate-400" /> View as this user
                                   </DropdownMenuItem>
                                 )}
+                                {profile.isSuperAdmin && !u.isSuperAdmin && (u.role === 'landlord' || u.role === 'admin') && (
+                                  <DropdownMenuItem
+                                    onClick={() => {
+                                      const existingPlat = u.platformId ? platforms.find((pl) => pl.id === u.platformId) ?? null : null;
+                                      setWhitelabelPlatform(existingPlat);
+                                      setWhitelabelClient({
+                                        uid: u.uid,
+                                        displayName: u.displayName,
+                                        email: u.email,
+                                        role: u.role,
+                                        platformId: u.platformId ?? null,
+                                      });
+                                      setWhitelabelOpen(true);
+                                    }}
+                                    className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 text-violet-700 hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-950/30"
+                                  >
+                                    <Palette className="mr-2 h-3.5 w-3.5" /> Whitelabel workspace
+                                  </DropdownMenuItem>
+                                )}
                                 <DropdownMenuItem onClick={() => { setSelectedUserForRole(u); setUpdateRoleForm({ role: u.role }); setIsUpdateRoleOpen(true); }} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
                                   <FontAwesomeIcon icon={faUserShield} className="mr-2 h-3.5 w-3.5 text-slate-400" /> Change Role
                                 </DropdownMenuItem>
@@ -2428,13 +2460,28 @@ export default function AdminDashboard({
           <SuperAdminPlansView />
         )}
 
-        {/* ── NETWORK TAB ── */}
+        {/* ── NETWORK / WHITELABEL PLATFORMS TAB ── */}
         {activeTab === 'platforms' && profile.isSuperAdmin && (
           <Card className="overflow-hidden py-0 gap-0">
             <CardHeader className="p-4 sm:px-5 sm:py-3.5 border-b border-[#1C2B33]/[0.07] dark:border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <span className="hidden text-xs font-semibold text-[#5F6C7B] sm:inline dark:text-slate-400">
-                <strong className="tabular-nums text-[#1C2B33] dark:text-white">{filteredPlats.length}</strong> active agency {filteredPlats.length === 1 ? 'workspace' : 'workspaces'}
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-semibold text-[#5F6C7B] dark:text-slate-400">
+                  <strong className="tabular-nums text-[#1C2B33] dark:text-white">{filteredPlats.length}</strong> whitelabel {filteredPlats.length === 1 ? 'workspace' : 'workspaces'}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setWhitelabelPlatform(null);
+                    setWhitelabelClient(null);
+                    setWhitelabelOpen(true);
+                  }}
+                  className="h-8 gap-1.5 rounded-xl bg-violet-700 text-xs font-semibold text-white hover:bg-violet-800"
+                >
+                  <Palette className="h-3.5 w-3.5" />
+                  Whitelabel a client
+                </Button>
+              </div>
               <div className="relative w-full sm:max-w-xs shrink-0">
                 <FontAwesomeIcon icon={faSearch} className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
                 <Input 
@@ -2450,7 +2497,7 @@ export default function AdminDashboard({
                 <TableHeader>
                   <TableRow className="bg-slate-50/70 dark:bg-slate-800/40">
                     <TableHead className="px-4 py-3">Platform</TableHead>
-                    <TableHead className="hidden px-4 py-3 sm:table-cell">Link name</TableHead>
+                    <TableHead className="hidden px-4 py-3 sm:table-cell">Theme &amp; font</TableHead>
                     <TableHead className="hidden px-4 py-3 md:table-cell">Owner</TableHead>
                     <TableHead className="px-4 py-3">Status</TableHead>
                     <TableHead className="text-right px-4 py-3">Actions</TableHead>
@@ -2459,11 +2506,41 @@ export default function AdminDashboard({
                 <TableBody>
                   {paginatedPlats.map((plat) => (
                     <TableRow key={plat.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
-                      <TableCell className="px-4 py-3 font-semibold text-xs text-slate-900 dark:text-white">{plat.name}</TableCell>
-                      <TableCell className="hidden px-4 py-3 text-xs font-mono text-slate-600 dark:text-slate-300 sm:table-cell">
-                        <span className="bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded text-[11px]">
-                          {plat.slug}
-                        </span>
+                      <TableCell className="px-4 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
+                            {plat.brandLogoUrl ? (
+                              <img src={resolveMediaUrl(plat.brandLogoUrl)} alt="" className="h-full w-full object-contain p-0.5" />
+                            ) : (
+                              <Globe className="h-3.5 w-3.5 text-zinc-400" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-xs text-slate-900 dark:text-white">{plat.name}</p>
+                            <p className="truncate font-mono text-[10px] text-slate-400">{plat.slug}</p>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="hidden px-4 py-3 text-xs sm:table-cell">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {plat.brandPrimaryColor && (
+                            <span
+                              title={`Primary: ${plat.brandPrimaryColor}`}
+                              className="h-4 w-4 rounded-full border border-black/10"
+                              style={{ backgroundColor: plat.brandPrimaryColor }}
+                            />
+                          )}
+                          {plat.brandSecondaryColor && (
+                            <span
+                              title={`Secondary: ${plat.brandSecondaryColor}`}
+                              className="h-4 w-4 rounded-full border border-black/10"
+                              style={{ backgroundColor: plat.brandSecondaryColor }}
+                            />
+                          )}
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                            {getBrandFontOption(plat.brandFont).label}
+                          </span>
+                        </div>
                       </TableCell>
                       <TableCell className="hidden px-4 py-3 text-xs font-normal text-slate-500 md:table-cell">{plat.ownerEmail}</TableCell>
                       <TableCell className="px-4 py-3">
@@ -2472,21 +2549,36 @@ export default function AdminDashboard({
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right px-4 py-3">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs font-semibold rounded-lg"
-                          onClick={() => togglePlatformStatus(plat.id, plat.status)}
-                        >
-                          {plat.status === 'active' ? 'Suspend' : 'Activate'}
-                        </Button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1 text-xs font-semibold rounded-lg"
+                            onClick={() => {
+                              setWhitelabelPlatform(plat);
+                              setWhitelabelClient(null);
+                              setWhitelabelOpen(true);
+                            }}
+                          >
+                            <Palette className="h-3 w-3" />
+                            Branding
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs font-semibold rounded-lg"
+                            onClick={() => togglePlatformStatus(plat.id, plat.status)}
+                          >
+                            {plat.status === 'active' ? 'Suspend' : 'Activate'}
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}
                   {paginatedPlats.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={5} className="h-32 text-center text-slate-400 font-medium text-xs">
-                        No platform lease instances found.
+                        No whitelabeled client workspaces yet. Click &ldquo;Whitelabel a client&rdquo; to customize a client&apos;s logo, colors, and font.
                       </TableCell>
                     </TableRow>
                   )}
@@ -3029,6 +3121,39 @@ export default function AdminDashboard({
           </div>
         </DialogContent>
       </Dialog>
+
+      {profile.isSuperAdmin && (
+        <SuperAdminWhitelabelDialog
+          open={whitelabelOpen}
+          onOpenChange={setWhitelabelOpen}
+          platform={whitelabelPlatform}
+          client={whitelabelClient}
+          eligibleClients={users
+            .filter((u) => !u.isSuperAdmin && (u.role === 'landlord' || u.role === 'admin'))
+            .map((u) => ({
+              uid: u.uid,
+              displayName: u.displayName,
+              email: u.email,
+              role: u.role,
+              platformId: u.platformId ?? null,
+            }))}
+          onSaved={(savedPlat, clientUid) => {
+            setPlatforms((prev) => {
+              const exists = prev.some((p) => p.id === savedPlat.id);
+              if (exists) {
+                return prev.map((p) => (p.id === savedPlat.id ? { ...p, ...savedPlat } : p));
+              }
+              return [{ ...(savedPlat as Platform), createdAt: new Date().toISOString() }, ...prev];
+            });
+            if (clientUid) {
+              setUsers((prev) =>
+                prev.map((u) => (u.uid === clientUid ? { ...u, platformId: savedPlat.id } : u)),
+              );
+            }
+            void queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+          }}
+        />
+      )}
 
     </div>
   );

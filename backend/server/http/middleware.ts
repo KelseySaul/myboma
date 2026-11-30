@@ -192,6 +192,10 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
   req.authUser = {id: session.user.id, email: session.user.email};
   req.profile = profile;
   req.clientKind = getClientKind(req);
+  // Strict per-user cache isolation: never allow browsers or proxies to reuse an
+  // authenticated API response across accounts or sessions.
+  res.setHeader('Cache-Control', 'no-store, private');
+  res.setHeader('Vary', 'Cookie, Authorization');
   Sentry.setUser({id: session.user.id});
 
   // Database-enforced tenant boundary (backend/migrations/08-row-level-security.sql): the rest

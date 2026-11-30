@@ -28,9 +28,10 @@ let _pwaPromptEvent: any = null;
 interface LandingPageProps {
   isAuthOpen: boolean;
   setIsAuthOpen: (open: boolean) => void;
+  externalAuthIntent?: AuthIntent;
 }
 
-export default function LandingPage({ isAuthOpen, setIsAuthOpen }: LandingPageProps) {
+export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthIntent }: LandingPageProps) {
   const isNative = Capacitor.isNativePlatform();
   const [propertyFilter, setPropertyFilter] = useState('all');
   const [listingSearch, setListingSearch] = useState('');
@@ -97,7 +98,11 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen }: LandingPagePr
     if (pwaTimerRef.current) clearTimeout(pwaTimerRef.current);
   };
 
-  const [authIntent, setAuthIntent] = useState<AuthIntent>({ mode: 'signin' });
+  const [authIntent, setAuthIntent] = useState<AuthIntent>(externalAuthIntent ?? { mode: 'signin' });
+
+  useEffect(() => {
+    if (externalAuthIntent) setAuthIntent(externalAuthIntent);
+  }, [externalAuthIntent]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -162,7 +167,28 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen }: LandingPagePr
   return (
     <div className="flex min-h-screen flex-col overflow-x-hidden bg-white selection:bg-violet-200 selection:text-violet-950">
       {isNative ? (
-        <section className="container mx-auto px-2 py-4 pt-safe sm:px-4">
+        <section className="container mx-auto px-3 pb-8 pt-[calc(var(--sat)+5rem)] sm:px-4">
+          <div className="mb-5 overflow-hidden rounded-2xl border border-zinc-200/80 bg-[#14141A] p-5 text-white shadow-sm">
+            <h1 className="text-xl font-extrabold tracking-tight text-white">
+              Find your next home. Manage rentals simply.
+            </h1>
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={openSignIn}
+                className="inline-flex h-10 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-zinc-950 transition active:scale-[0.98]"
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={openLandlordSignup}
+                className="inline-flex h-10 items-center justify-center rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-semibold text-white transition active:scale-[0.98]"
+              >
+                List your property free
+              </button>
+            </div>
+          </div>
           <Suspense fallback={<ListingsSkeleton />}>
             <HunterDashboard
               profile={null}

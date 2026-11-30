@@ -5,8 +5,8 @@ import {z} from 'zod';
 import {db, schema} from '../db/client.ts';
 import {isSuperAdminEmail, SUPER_ADMIN_EMAILS} from '../config/superAdmin.ts';
 import {billingToday, daysUntilDueDate} from '../../shared/rentInvoices.ts';
-import {appBaseUrl} from './http/config.ts';
-import type {SendEmailInput} from './services/email.ts';
+import {appBaseUrl, buildAccountPortalUrl} from './http/config.ts';
+import {buildOfficialReceiptAttachment, type SendEmailInput} from './services/email.ts';
 import type {AuthenticatedRequest} from './types.ts';
 import {
   BILLING_PERIODS,
@@ -255,58 +255,94 @@ export const activateLandlordSubscription = async (
 
   const formattedAmount = `KES ${Number(input.amount).toLocaleString('en-KE')}`;
   const expiresFormatted = periodEnd.toLocaleDateString('en-KE', {day: 'numeric', month: 'long', year: 'numeric'});
+  const periodStartFormatted = periodStart.toLocaleDateString('en-KE', {day: 'numeric', month: 'long', year: 'numeric'});
+  const grantsAgency = Boolean(dbPlan?.agencyAccess || input.tier === 'proplus');
+  const subscriberRoleLabel = grantsAgency ? 'Property Manager' : 'Landlord';
+
+  const officialReceiptAttachment = buildOfficialReceiptAttachment({
+    receiptNumber,
+    title: `${label} Subscription`,
+    recipientName: input.landlordName,
+    recipientEmail: input.landlordEmail,
+    accountType: subscriberRoleLabel,
+    amountFormatted: formattedAmount,
+    paidAt: now,
+    rows: [
+      ['Plan', label],
+      ['Account type', subscriberRoleLabel],
+      ['Payment method', input.paymentChannel],
+      ['Transaction reference', input.paymentReference],
+      ['Billing period', `${periodStartFormatted} – ${expiresFormatted}`],
+      ['Amount paid', formattedAmount],
+    ],
+    footer: 'Prepaid subscription receipt. No automatic charges will occur when this period ends.',
+  });
+
+  // Always send the official client/property manager receipt with printable attachment.
+  await deps.sendEmail({
+    to: input.landlordEmail,
+    subject: `MyBoma payment receipt — ${receiptNumber}`,
+    text: landlordReceipt,
+    attachments: [officialReceiptAttachment],
+    template: {
+      preheader: `Payment confirmed (${formattedAmount}). Receipt ${receiptNumber} attached.`,
+      heading: 'Official subscription receipt',
+      paragraphs: [
+        `Thank you, ${input.landlordName}. Your ${label} (${subscriberRoleLabel}) plan is now active until ${expiresFormatted}.`,
+        'Your official printable receipt is attached to this email and saved under Settings → Payment receipts.',
+      ],
+      callout: {label: 'Amount paid', value: formattedAmount, sublabel: `Receipt ${receiptNumber} · Status: PAID`},
+      details: [
+        ['Receipt number', receiptNumber],
+        ['Billed to', `${input.landlordName} (${input.landlordEmail})`],
+        ['Account type', subscriberRoleLabel],
+        ['Plan', label],
+        ['Payment method', input.paymentChannel],
+        ['Reference', input.paymentReference],
+        ['Billing period', `${periodStartFormatted} to ${expiresFormatted}`],
+      ],
+      button: {
+        label: 'Open your MyBoma account',
+        url: buildAccountPortalUrl(input.landlordEmail, {tab: 'settings'}),
+      },
+      footerNote: 'Sent because you paid for a MyBoma subscription.',
+    },
+  });
 
   for (const adminEmail of SUPER_ADMIN_EMAILS) {
+    if (adminEmail.toLowerCase() === input.landlordEmail.toLowerCase()) continue;
     await deps.insertNotification({
       recipientEmail: adminEmail,
       type: 'receipt',
-      title: 'New landlord subscription',
+      title: 'New subscription payment',
       message: summary,
       read: false,
     });
     await deps.sendEmail({
       to: adminEmail,
-      subject: `Landlord subscription: ${receiptNumber}`,
+      subject: `Subscription revenue: ${receiptNumber} (${formattedAmount})`,
       text: adminReceipt,
+      attachments: [officialReceiptAttachment],
       template: {
         preheader: `${input.landlordName} paid ${formattedAmount} for ${label}.`,
-        heading: 'New landlord subscription',
-        paragraphs: [`${input.landlordName} (${input.landlordEmail}) paid for ${label}.`],
+        heading: `New ${subscriberRoleLabel.toLowerCase()} subscription`,
+        paragraphs: [`${input.landlordName} (${input.landlordEmail}) paid ${formattedAmount} for ${label}.`],
         details: [
           ['Receipt', receiptNumber],
-          ['Landlord', input.landlordName],
+          ['Subscriber', input.landlordName],
           ['Email', input.landlordEmail],
+          ['Account type', subscriberRoleLabel],
           ['Plan', label],
           ['Amount', formattedAmount],
           ['Method', input.paymentChannel],
           ['Reference', input.paymentReference],
           ['Active until', expiresFormatted],
         ],
-        button: {label: 'Open dashboard', url: appBaseUrl},
+        button: {
+          label: 'Open Revenue & accounts',
+          url: buildAccountPortalUrl(adminEmail, {tab: 'revenue'}),
+        },
         footerNote: 'Sent to MyBoma administrators.',
-      },
-    });
-  }
-
-  if (!isSuperAdminEmail(input.landlordEmail)) {
-    await deps.sendEmail({
-      to: input.landlordEmail,
-      subject: `MyBoma subscription receipt — ${receiptNumber}`,
-      text: landlordReceipt,
-      template: {
-        preheader: `Your ${label} plan is active until ${expiresFormatted}.`,
-        heading: 'Subscription receipt',
-        paragraphs: [`Your ${label} plan is now active until ${expiresFormatted}. Keep this email as your receipt.`],
-        details: [
-          ['Receipt', receiptNumber],
-          ['Plan', label],
-          ['Amount', formattedAmount],
-          ['Method', input.paymentChannel],
-          ['Reference', input.paymentReference],
-          ['Active until', expiresFormatted],
-        ],
-        button: {label: 'Open MyBoma', url: appBaseUrl},
-        footerNote: 'Sent because you paid for a MyBoma subscription.',
       },
     });
   }
@@ -465,7 +501,7 @@ export const sendSubscriptionRenewalReminder = async (
     planKey: user.subscriptionPlan,
     expiryDate,
     daysLeft,
-    portalUrl: appBaseUrl,
+    portalUrl: buildAccountPortalUrl(user.email, {tab: 'settings'}),
   });
 
   await Promise.allSettled([
@@ -536,6 +572,7 @@ export const processAutomatedSubscriptionReminders = async (deps: SubscriptionAc
       planKey: user.subscriptionPlan,
       expiryDate,
       daysLeft,
+      portalUrl: buildAccountPortalUrl(user.email, {tab: 'settings'}),
     });
 
     const recent = await db
@@ -586,17 +623,26 @@ export const resendSubscriptionReceipt = async (
   }
   const user = await db.query.users.findFirst({
     where: eq(schema.users.uid, payment.landlordId),
-    columns: {uid: true, email: true, displayName: true, platformId: true},
+    columns: {uid: true, email: true, displayName: true, platformId: true, role: true, isAdmin: true, isSuperAdmin: true},
   });
   if (!user) return {ok: false, status: 404, error: 'Subscriber account not found.'};
 
   const label = formatSubscriptionPlanLabel(payment.plan);
   const formattedAmount = `KES ${Number(payment.amount).toLocaleString('en-KE')}`;
+  const periodStartFormatted = new Date(payment.periodStart).toLocaleDateString('en-KE', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
   const expiresFormatted = new Date(payment.periodEnd).toLocaleDateString('en-KE', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
   });
+  const subscriberRoleLabel =
+    subscriberAccountType({...user, subscriptionPlan: payment.plan}) === 'property_manager'
+      ? 'Property Manager'
+      : 'Landlord';
   const receiptText =
     payment.receiptText ||
     buildSubscriptionReceiptText({
@@ -612,6 +658,25 @@ export const resendSubscriptionReceipt = async (
       audience: 'landlord',
     });
 
+  const officialReceiptAttachment = buildOfficialReceiptAttachment({
+    receiptNumber: payment.receiptNumber,
+    title: `${label} Subscription`,
+    recipientName: user.displayName || user.email,
+    recipientEmail: user.email,
+    accountType: subscriberRoleLabel,
+    amountFormatted: formattedAmount,
+    paidAt: new Date(payment.createdAt),
+    rows: [
+      ['Plan', label],
+      ['Account type', subscriberRoleLabel],
+      ['Payment method', payment.paymentChannel],
+      ['Transaction reference', payment.paymentReference],
+      ['Billing period', `${periodStartFormatted} – ${expiresFormatted}`],
+      ['Amount paid', formattedAmount],
+    ],
+    footer: 'Prepaid subscription receipt. No automatic charges will occur when this period ends.',
+  });
+
   await Promise.allSettled([
     deps.insertNotification({
       recipientEmail: user.email.toLowerCase(),
@@ -623,21 +688,30 @@ export const resendSubscriptionReceipt = async (
     }),
     deps.sendEmail({
       to: user.email,
-      subject: `MyBoma subscription receipt — ${payment.receiptNumber}`,
+      subject: `MyBoma payment receipt — ${payment.receiptNumber}`,
       text: receiptText,
+      attachments: [officialReceiptAttachment],
       template: {
         preheader: `Receipt ${payment.receiptNumber} for ${label} (${formattedAmount}).`,
-        heading: 'Subscription receipt',
-        paragraphs: [`Here is your receipt for ${label}, active until ${expiresFormatted}.`],
+        heading: 'Official subscription receipt',
+        paragraphs: [
+          `Here is your official receipt for ${label} (${subscriberRoleLabel}), active until ${expiresFormatted}.`,
+          'A printable copy is attached to this email and saved in your account under Settings.',
+        ],
+        callout: {label: 'Amount paid', value: formattedAmount, sublabel: `Receipt ${payment.receiptNumber} · Status: PAID`},
         details: [
-          ['Receipt', payment.receiptNumber],
+          ['Receipt number', payment.receiptNumber],
+          ['Billed to', `${user.displayName || user.email} (${user.email})`],
+          ['Account type', subscriberRoleLabel],
           ['Plan', label],
-          ['Amount', formattedAmount],
           ['Method', payment.paymentChannel],
           ['Reference', payment.paymentReference],
-          ['Active until', expiresFormatted],
+          ['Billing period', `${periodStartFormatted} to ${expiresFormatted}`],
         ],
-        button: {label: 'Open MyBoma', url: appBaseUrl},
+        button: {
+          label: 'Open your MyBoma account',
+          url: buildAccountPortalUrl(user.email, {tab: 'settings'}),
+        },
         footerNote: 'Sent because you paid for a MyBoma subscription.',
       },
     }),

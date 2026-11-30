@@ -3,6 +3,7 @@ import {getStoredToken, setStoredToken} from '../lib/auth-client';
 import {resolveMediaUrl} from './fileUrl';
 import {stripImageMetadata} from './imageSanitize';
 import type {DynamicSubscriptionPlan, PlanAudienceType} from '../../../shared/landlordSubscription';
+import type {AccountLifecycleState} from '../../../shared/accountLifecycle';
 
 type ApiOptions = Omit<RequestInit, 'body'> & {
   body?: unknown;
@@ -10,8 +11,14 @@ type ApiOptions = Omit<RequestInit, 'body'> & {
 
 const clientPrefix = () => (Capacitor.isNativePlatform() ? '/api/mobile' : '/api/web');
 
-/** In dev, use same-origin `/api` (Vite proxies to the gateway on :3001). */
-const apiBaseUrl = () => (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const DEFAULT_NATIVE_API_BASE = 'https://myboma.org';
+
+/** In dev, use same-origin `/api` (Vite proxies to the gateway on :3001). Native APK always defaults to myboma.org. */
+const apiBaseUrl = () => {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+  if (configured) return configured;
+  return Capacitor.isNativePlatform() ? DEFAULT_NATIVE_API_BASE : '';
+};
 
 /** For routes mounted directly on the Express app (not under /api/web|mobile), i.e. ones
  * that don't require auth — no bearer/cookie handling needed. */
@@ -430,9 +437,56 @@ export const initPlatform = () => bffRequest<{status: string}>('/admin/init-plat
 
 export const updatePlatformBranding = (
   platformId: string,
-  body: {name: string; brandLogoUrl?: string; brandPrimaryColor?: string; brandSecondaryColor?: string},
+  body: {
+    name?: string;
+    brandLogoUrl?: string | null;
+    brandPrimaryColor?: string | null;
+    brandSecondaryColor?: string | null;
+    brandFont?: string | null;
+  },
 ) =>
-  bffRequest<{updated: boolean}>(`/platforms/${platformId}/branding`, {
+  bffRequest<{
+    updated: boolean;
+    platform: {
+      id: string;
+      name: string;
+      slug: string;
+      ownerEmail: string | null;
+      brandLogoUrl: string | null;
+      brandPrimaryColor: string | null;
+      brandSecondaryColor: string | null;
+      brandFont: string | null;
+      status: 'active' | 'suspended';
+    };
+  }>(`/platforms/${platformId}/branding`, {
+    method: 'PUT',
+    body,
+  });
+
+export const whitelabelClientUser = (
+  uid: string,
+  body: {
+    name?: string;
+    brandLogoUrl?: string | null;
+    brandPrimaryColor?: string | null;
+    brandSecondaryColor?: string | null;
+    brandFont?: string | null;
+  },
+) =>
+  bffRequest<{
+    updated: boolean;
+    platform: {
+      id: string;
+      name: string;
+      slug: string;
+      ownerEmail: string | null;
+      brandLogoUrl: string | null;
+      brandPrimaryColor: string | null;
+      brandSecondaryColor: string | null;
+      brandFont: string | null;
+      status: 'active' | 'suspended';
+    };
+  }>(`/admin/users/${uid}/whitelabel`, {
     method: 'PUT',
     body,
   });
@@ -551,9 +605,13 @@ export const insertAuditLog = (body: {
 }) => bffRequest<{logged: boolean}>('/audit-logs', {method: 'POST', body});
 
 export const getPlatformBranding = (platformId: string) =>
-  bffRequest<{name: string; brandLogoUrl: string | null; brandPrimaryColor: string | null; brandSecondaryColor: string | null}>(
-    `/platforms/${platformId}/branding`,
-  );
+  bffRequest<{
+    name: string;
+    brandLogoUrl: string | null;
+    brandPrimaryColor: string | null;
+    brandSecondaryColor: string | null;
+    brandFont: string | null;
+  }>(`/platforms/${platformId}/branding`);
 
 /** Public details of an invitation link (masked email, role, who sent it). */
 export const getInvite = async (token: string) => {
@@ -616,6 +674,10 @@ export interface SuperAdminRevenueUser {
   source: 'self_registered' | 'created_by_me' | 'invited_by_other';
   createdByName: string | null;
   status: string;
+  emailVerified: boolean;
+  lifecycleState: AccountLifecycleState;
+  lifecycleLabel: string;
+  stoppedStepLabel: string | null;
   subscriptionPlan: string | null;
   subscriptionPlanLabel: string;
   subscriptionStatus: string;
@@ -623,6 +685,24 @@ export interface SuperAdminRevenueUser {
   daysUntilExpiry: number | null;
   totalPaidKes: number;
   paymentCount: number;
+  createdAt: string;
+}
+
+export interface SuperAdminStoppedSignup {
+  id: string;
+  userId: string | null;
+  displayName: string;
+  email: string;
+  phone: string | null;
+  role: string;
+  accountType: 'superadmin' | 'property_manager' | 'landlord' | 'tenant' | 'caretaker' | 'hunter';
+  source: 'self_registered' | 'created_by_me' | 'invited_by_other';
+  createdByName: string | null;
+  lifecycleState: AccountLifecycleState;
+  lifecycleLabel: string;
+  stoppedStepLabel: string;
+  intendedPlanLabel: string | null;
+  emailVerified: boolean;
   createdAt: string;
 }
 
@@ -661,6 +741,11 @@ export interface SuperAdminRevenueResponse {
     selfRegisteredCount: number;
     createdByMeCount: number;
     invitedByOtherCount: number;
+    stoppedAtSignupCount: number;
+    stoppedAtPlanGateCount: number;
+    stoppedAtCheckoutCount: number;
+    unverifiedSignupCount: number;
+    pendingInvitesCount: number;
     roleCounts: {
       landlord: number;
       property_manager: number;
@@ -671,6 +756,7 @@ export interface SuperAdminRevenueResponse {
     };
   };
   users: SuperAdminRevenueUser[];
+  stoppedSignups: SuperAdminStoppedSignup[];
   payments: SuperAdminSubscriptionPayment[];
   dueAccounts: SuperAdminRevenueUser[];
 }
@@ -696,6 +782,22 @@ export const sendSubscriptionReminder = (userId: string) =>
   bffRequest<{ok: true; email: string; message: string}>('/admin/subscriptions/remind', {
     method: 'POST',
     body: {userId},
+  });
+
+export const sendStoppedSignupReminder = (body: {
+  email: string;
+  displayName?: string;
+  lifecycleState:
+    | 'invited_pending'
+    | 'stopped_at_profile'
+    | 'stopped_email_unverified'
+    | 'stopped_at_plan_gate'
+    | 'stopped_at_checkout';
+  userId?: string | null;
+}) =>
+  bffRequest<{ok: true; email: string; message: string}>('/admin/signups/remind', {
+    method: 'POST',
+    body,
   });
 
 export const resendSubscriptionReceipt = (paymentId: string) =>
