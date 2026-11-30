@@ -164,6 +164,41 @@ const receiptReference = (payment: RentPayment) =>
     ? `MANUAL-${payment.providerReference.split('-').pop()}`
     : payment.providerReference || payment.id;
 
+const PROVIDER_LABELS: Record<string, string> = {
+  mpesa: 'M-Pesa prompt',
+  pesapal: 'Pesapal (M-Pesa / card)',
+  stripe: 'Card',
+  manual: 'Recorded by landlord',
+};
+
+/**
+ * How a payment was (or is being) made, from what the tenant submitted or what the
+ * payment provider confirmed. Returns null for invoices nobody has paid yet.
+ */
+export function paymentMethod(payment: RentPayment): { label: string; reference?: string } | null {
+  const meta = (payment.paymentMetadata ?? {}) as Record<string, unknown>;
+  const submitted = typeof meta.submittedReceipt === 'string' ? meta.submittedReceipt.trim() : '';
+  if (submitted) {
+    const mpesa = submitted.match(/^(M-Pesa(?: Till| Paybill)?) code:\s*(.+)$/i);
+    if (mpesa) return { label: mpesa[1], reference: mpesa[2].trim() };
+    const bank = submitted.match(/^Bank transfer ref \(([^)]*)\):\s*(.+)$/i);
+    if (bank) return { label: `Bank transfer (${bank[1]})`, reference: bank[2].trim() };
+    if (/^Cash payment/i.test(submitted)) return { label: 'Cash' };
+    return { label: submitted };
+  }
+  if (payment.paymentProvider) {
+    const receipt = typeof meta.mpesaReceiptNumber === 'string' ? meta.mpesaReceiptNumber : undefined;
+    return { label: PROVIDER_LABELS[payment.paymentProvider] ?? payment.paymentProvider, reference: receipt };
+  }
+  return null;
+}
+
+export const invoiceLabel = (payment: RentPayment) => {
+  if (payment.invoiceType === 'deposit') return 'Security deposit';
+  if (payment.invoiceType === 'move_in') return 'Move-in (rent + deposit)';
+  return `Rent — ${new Date(payment.dueDate).toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}`;
+};
+
 /** Downloads a branded MyBoma PDF receipt itemising what the tenant paid for. */
 export function downloadRentReceipt(payment: RentPayment, tenantName: string, tenantEmail: string, propertyTitle?: string) {
   const home = propertyTitle || 'Your home';
@@ -188,7 +223,7 @@ export function downloadRentReceipt(payment: RentPayment, tenantName: string, te
     meta: [
       ['Due date', formatDate(payment.dueDate)],
       ['Paid on', formatDate(payment.paidAt)],
-      ['Paid with', payment.paymentProvider || 'Not recorded'],
+      ['Paid with', paymentMethod(payment)?.label || 'Not recorded'],
       ['Reference', receiptReference(payment)],
     ],
     fileName: `MyBoma-receipt-${receiptReference(payment)}`,
