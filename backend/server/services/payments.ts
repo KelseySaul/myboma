@@ -1017,6 +1017,12 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
     return;
   }
 
+  // Safaricom's sandbox shortcode only accepts Paybill requests ("Invalid TransactionType" for
+  // Buy Goods), so sandbox testing of a Till sends a Paybill prompt to the test shortcode.
+  const sandbox = process.env.MPESA_ENV !== 'production';
+  const useBuyGoods = Boolean(tillNumber) && !sandbox;
+  const partyB = sandbox ? credentials.shortcode : tillNumber || paybillNumber;
+
   const accessToken = await getDarajaAccessToken(credentials.consumerKey, credentials.consumerSecret);
   const timestamp = mpesaTimestamp();
   const password = Buffer.from(`${credentials.shortcode}${credentials.passkey}${timestamp}`).toString('base64');
@@ -1033,10 +1039,10 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
       BusinessShortCode: credentials.shortcode,
       Password: password,
       Timestamp: timestamp,
-      TransactionType: tillNumber ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline',
+      TransactionType: useBuyGoods ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline',
       Amount: amountInKes(payment.amount),
       PartyA: payerPhone,
-      PartyB: tillNumber || paybillNumber,
+      PartyB: partyB,
       PhoneNumber: payerPhone,
       CallBackURL: mpesaCallbackUrlWithSecret(callbackUrl),
       AccountReference: (tillNumber ? `RENT-${payment.id.slice(0, 8)}` : recipient?.mpesaPaybillAccount || `RENT-${payment.id.slice(0, 8)}`).slice(0, 12),
@@ -1054,6 +1060,15 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
   };
 
   if (!response.ok || body.ResponseCode !== '0') {
+    // Safaricom's reason (never secrets) so failures are diagnosable from the host logs.
+    console.warn('[M-Pesa] Rent STK rejected', {
+      status: response.status,
+      code: (body as {errorCode?: string}).errorCode ?? body.ResponseCode,
+      reason: body.errorMessage || body.ResponseDescription,
+      environment: sandbox ? 'sandbox' : 'production',
+      transactionType: useBuyGoods ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline',
+      rentPaymentId: payment.id,
+    });
     res.status(502).json({
       error: `M-Pesa prompt failed: ${body.errorMessage || body.ResponseDescription || 'request was not accepted'}`,
       message: body.errorMessage || body.ResponseDescription || 'Payment request was not accepted',
@@ -1079,7 +1094,7 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
         clientKind: req.clientKind,
         customerMessage: body.CustomerMessage,
         stkInitiatedAt: new Date().toISOString(),
-        paidTo: tillNumber ? `till:${tillNumber}` : `paybill:${paybillNumber}`,
+        paidTo: sandbox ? `sandbox:${partyB}` : tillNumber ? `till:${tillNumber}` : `paybill:${paybillNumber}`,
       },
     },
     {},
