@@ -21,7 +21,7 @@ interface PayRentProps {
   payment: RentPayment;
   landlord: TenantLandlord | null;
   property?: TenantProperty | null;
-  defaultPhone?: string;
+  defaultPhone?: string | null;
   onSubmitted?: () => void;
 }
 
@@ -224,9 +224,9 @@ function StkDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   payment: RentPayment;
-  defaultPhone: string;
+  defaultPhone?: string | null;
 }) {
-  const [phone, setPhone] = useState(defaultPhone);
+  const [phone, setPhone] = useState(defaultPhone ?? '');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const cleaned = phone.replace(/[\s-]/g, '');
