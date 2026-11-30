@@ -347,6 +347,9 @@ export const updateCaretakerReport = (
   body: {status: 'open' | 'acknowledged' | 'resolved'; landlordNotes?: string | null},
 ) => bffRequest<Record<string, any>>(`/landlord/caretaker-reports/${id}`, {method: 'PATCH', body});
 
+export const updateCaretakerAssignments = (uid: string, propertyIds: string[]) =>
+  bffRequest<{assignedPropertyIds: string[]}>(`/landlord/caretakers/${uid}/assignments`, {method: 'PUT', body: {propertyIds}});
+
 export const removeCaretaker = (uid: string) =>
   bffRequest<{removed: boolean}>(`/landlord/caretakers/${uid}`, {method: 'DELETE'});
 

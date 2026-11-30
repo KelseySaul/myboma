@@ -31,6 +31,7 @@ import {
   settleTenantMoveOut,
   syncRentInvoices,
   updateBuilding,
+  updateCaretakerAssignments,
   updateCaretakerReport,
   updateMaintenanceRequestStatus,
   updateProperty,
@@ -375,6 +376,12 @@ export default function LandlordDashboard({
     if (values.propertyId !== 'none') await assignTenant(values.propertyId, values.email, values.initialPayments);
     await refresh();
     toast.success(result.existing ? `${values.email} already has an account and was added to your tenants` : `Invite sent to ${values.email}`);
+  };
+
+  const updateCaretakerCoverage = async (caretaker: CaretakerMember, propertyIds: string[]) => {
+    await updateCaretakerAssignments(caretaker.uid, propertyIds);
+    await refresh();
+    toast.success(`${caretaker.displayName}'s buildings updated`);
   };
 
   const inviteCaretaker = async (values: { displayName: string; email: string; phone: string; propertyIds: string[] }) => {
@@ -754,6 +761,7 @@ export default function LandlordDashboard({
               buildings={buildings}
               isBusy={isBusy}
               onInviteCaretaker={inviteCaretaker}
+              onUpdateCaretakerCoverage={updateCaretakerCoverage}
               onResendInvite={resendInvite}
               onCancelInvite={cancelInvite}
               onRemoveCaretaker={handleRemoveCaretaker}
