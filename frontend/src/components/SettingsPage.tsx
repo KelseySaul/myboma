@@ -366,7 +366,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
                   <span
                     className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
                       active
-                        ? 'bg-gradient-to-br from-violet-700 via-purple-600 to-fuchsia-600 text-white shadow-xs'
+                        ? 'bg-zinc-900 dark:bg-zinc-700 text-white shadow-xs'
                         : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
                     }`}
                   >
@@ -754,7 +754,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
                 onClick={() => setMethod(option.id)}
                 className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
                   selected
-                    ? 'border-transparent bg-gradient-to-br from-violet-700 via-purple-600 to-fuchsia-600 text-white shadow-sm shadow-violet-700/20'
+                    ? 'border-transparent bg-zinc-900 dark:bg-zinc-700 text-white shadow-sm '
                     : 'border-zinc-200 bg-white hover:border-violet-300 dark:border-zinc-700 dark:bg-zinc-900'
                 }`}
               >

@@ -25,6 +25,21 @@ function PinDropper({ onChange }: { onChange: MapPickerProps['onChange'] }) {
   return null;
 }
 
+/** Maps opened inside a dialog measure their size mid-animation and draw grey tiles; re-measure once settled. */
+function FitContainer() {
+  const map = useMap();
+  useEffect(() => {
+    const timers = [50, 300].map((delay) => window.setTimeout(() => map.invalidateSize(), delay));
+    const observer = new ResizeObserver(() => map.invalidateSize());
+    observer.observe(map.getContainer());
+    return () => {
+      timers.forEach(window.clearTimeout);
+      observer.disconnect();
+    };
+  }, [map]);
+  return null;
+}
+
 function Recenter({ value }: { value: MapCoordinates | null }) {
   const map = useMap();
   useEffect(() => {
@@ -62,8 +77,9 @@ export default function MapPicker({ value, onChange, onClear }: MapPickerProps) 
         >
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
+          <FitContainer />
           <PinDropper onChange={onChange} />
           <Recenter value={value} />
           {value && <CircleMarker center={[value.latitude, value.longitude]} radius={9} pathOptions={{ color: '#18181b', fillColor: '#ffffff', fillOpacity: 1, weight: 3 }} />}

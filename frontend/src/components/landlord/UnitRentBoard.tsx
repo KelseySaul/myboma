@@ -271,11 +271,11 @@ export default function UnitRentBoard({
   return (
     <Panel className="overflow-hidden">
       {/* Header + Month Picker + Bulk Remind CTA */}
-      <div className="border-b border-[#221844]/[0.07] bg-gradient-to-r from-violet-50/80 via-purple-50/40 to-white px-4 py-4 dark:border-white/[0.07] dark:from-violet-950/35 dark:via-purple-950/15 dark:to-[#181922] sm:px-5">
+      <div className="border-b border-[#221844]/[0.07] px-4 py-4 dark:border-white/[0.07] sm:px-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-violet-700 via-purple-600 to-fuchsia-600 text-white shadow-xs">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 dark:bg-zinc-700 text-white shadow-xs">
                 <Wallet className="h-3.5 w-3.5" />
               </span>
               <h2 className="text-base font-bold tracking-tight text-[#161426] dark:text-white">
@@ -345,7 +345,7 @@ export default function UnitRentBoard({
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-violet-200/60 dark:bg-white/10">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-violet-700 via-purple-600 to-fuchsia-500 transition-all duration-500"
+                className="h-full rounded-full bg-emerald-500 transition-all duration-500"
                 style={{ width: `${Math.min(totals.moneyPct, 100)}%` }}
               />
             </div>
@@ -420,7 +420,7 @@ export default function UnitRentBoard({
                 onClick={() => setFilter(chip.id)}
                 className={`h-8 shrink-0 rounded-lg px-2.5 text-xs font-semibold transition ${
                   active
-                    ? 'bg-gradient-to-r from-violet-700 via-purple-600 to-fuchsia-600 text-white shadow-2xs'
+                    ? 'bg-zinc-900 dark:bg-zinc-700 text-white shadow-2xs'
                     : 'border border-[#221844]/[0.09] bg-white text-[#5D5A73] hover:border-violet-300 hover:text-[#161426] dark:border-white/[0.08] dark:bg-[#181922] dark:text-slate-300'
                 }`}
               >

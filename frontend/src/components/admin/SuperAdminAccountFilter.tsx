@@ -201,7 +201,7 @@ export function SuperAdminAccountFilterBar({
                           <span
                             className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
                               checked
-                                ? 'border-transparent bg-gradient-to-br from-violet-700 to-fuchsia-600 text-white'
+                                ? 'border-transparent bg-zinc-900 dark:bg-zinc-700 text-white'
                                 : 'border-[#CBD5E1] bg-white dark:border-white/20 dark:bg-transparent'
                             }`}
                           >
@@ -309,7 +309,7 @@ export function SuperAdminAccountGate({ profile, pageLabel, onSelectIds }: Super
 
   return (
     <div className="rounded-xl border border-[#221844]/[0.09] bg-white px-5 py-10 text-center shadow-[0_1px_2px_rgba(22,20,38,0.05)] dark:border-white/[0.08] dark:bg-[#181922] sm:px-6 sm:py-12">
-      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600/15 to-fuchsia-600/15 text-violet-700 dark:from-violet-500/25 dark:to-fuchsia-500/20 dark:text-violet-300">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 ">
         <ShieldCheck className="h-6 w-6" strokeWidth={1.75} />
       </div>
       <h2 className="mt-4 text-base font-semibold text-[#161426] dark:text-white">
