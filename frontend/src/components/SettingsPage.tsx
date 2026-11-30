@@ -27,12 +27,17 @@ import {
 import { authClient } from '../lib/auth-client';
 import {
   getMySubscriptionReceipts,
+  getMyMpesaStk,
   getPlatformBranding,
+  removeMyMpesaStk,
+  saveMyMpesaStk,
   updateMyProfile,
   uploadFile,
+  type MpesaStkStatus,
   type MySubscriptionReceipt,
 } from '../lib/api';
 import { resolveMediaUrl } from '../lib/fileUrl';
+import { downloadReceiptPdf } from '../lib/receiptPdf';
 import { clearQueryCache } from '../lib/queryClient';
 import { queryKeys } from '../lib/queries';
 import { promptForPush, type UserProfile } from '../App';
@@ -651,7 +656,6 @@ function PasswordSection() {
 function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved: () => void }) {
   const [method, setMethod] = useState<RentPayoutMethod>(profile.rentPayoutMethod || 'mpesa');
   const [mpesaType, setMpesaType] = useState<MpesaAccountType>(profile.mpesaAccountType || 'phone');
-  const [onlineCheckout, setOnlineCheckout] = useState<boolean>(Boolean(profile.rentOnlineCheckoutEnabled));
   const [form, setForm] = useState({
     mpesaSettlementPhone: profile.mpesaSettlementPhone || profile.phone || '',
     mpesaPaybillNumber: profile.mpesaPaybillNumber || '',
@@ -691,7 +695,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
         bankAccountName: method === 'bank' ? form.bankAccountName.trim() : null,
         bankAccountNumber: method === 'bank' ? form.bankAccountNumber.trim() : null,
         cashPayoutNotes: method === 'cash' ? form.cashPayoutNotes.trim() || null : null,
-        rentOnlineCheckoutEnabled: onlineCheckout,
+        rentOnlineCheckoutEnabled: false,
       });
       flash();
       onSaved();
@@ -932,54 +936,172 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
         </div>
       </SectionCard>
 
-      {/* Optional Automated Online Checkout (Pesapal / Daraja STK Push / Card) */}
-      <SectionCard
-        title="Online checkout (automated confirmation)"
-        description="Optional in-app payment gateway using Pesapal, M-Pesa STK Push, or Card."
-        badge={
-          <span
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-              onlineCheckout
-                ? 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-200'
-                : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
-            }`}
-          >
-            <Globe className="h-3 w-3" /> {onlineCheckout ? 'Enabled' : 'Off (Direct only)'}
-          </span>
-        }
-      >
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <p className="text-sm font-semibold text-zinc-950 dark:text-white">
-              Allow tenants to pay online via Pesapal / M-Pesa STK Push / Card
+      {method === 'mpesa' && (mpesaType === 'till' || mpesaType === 'paybill') && (
+        <MpesaStkCard
+          accountLabel={mpesaType === 'till' ? 'Till' : 'Paybill'}
+          accountNumber={mpesaType === 'till' ? profile.mpesaTillNumber : profile.mpesaPaybillNumber}
+        />
+      )}
+    </div>
+  );
+}
+
+/* Landlord-owned M-Pesa prompts (STK Push straight to their Till / Paybill) */
+
+function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; accountNumber?: string | null }) {
+  const [status, setStatus] = useState<MpesaStkStatus | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({ shortcode: '', consumerKey: '', consumerSecret: '', passkey: '' });
+
+  useEffect(() => {
+    getMyMpesaStk()
+      .then(setStatus)
+      .catch(() => setStatus({ configured: false }));
+  }, []);
+
+  const complete =
+    /^\d{5,8}$/.test(form.shortcode.trim()) &&
+    form.consumerKey.trim().length >= 10 &&
+    form.consumerSecret.trim().length >= 10 &&
+    form.passkey.trim().length >= 20;
+
+  const save = async () => {
+    if (!complete) return;
+    setBusy(true);
+    try {
+      setStatus(await saveMyMpesaStk(form));
+      setEditing(false);
+      setForm({ shortcode: '', consumerKey: '', consumerSecret: '', passkey: '' });
+      toast.success(`M-Pesa prompts are on. Tenants can now pay straight to your ${accountLabel}.`);
+    } catch (err: any) {
+      toast.error(err.message || 'Could not verify these M-Pesa keys.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    try {
+      setStatus(await removeMyMpesaStk());
+      toast.success('M-Pesa prompts turned off. Tenants will pay manually and submit their code.');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not remove the keys.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const configured = Boolean(status?.configured);
+  const showForm = editing || (status !== null && !configured);
+
+  return (
+    <SectionCard
+      title="M-Pesa prompts to your own account"
+      description={`Optional: tenants get a PIN prompt on their phone and rent is marked paid automatically. Money goes straight into your ${accountLabel}${accountNumber ? ` ${accountNumber}` : ''} — MyBoma never holds it.`}
+      badge={
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+            configured
+              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30'
+              : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+          }`}
+        >
+          <Smartphone className="h-3 w-3" /> {configured ? 'On' : 'Off (manual code)'}
+        </span>
+      }
+    >
+      {status === null ? (
+        <p className="flex items-center gap-2 text-sm text-zinc-500">
+          <Loader2 className="h-4 w-4 animate-spin" /> Checking…
+        </p>
+      ) : configured && !editing ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-sm">
+            <p className="font-semibold text-zinc-950 dark:text-white">
+              Prompts are sent with your Daraja app ({status.environment === 'production' ? 'live' : 'sandbox'})
             </p>
-            <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">
-              When turned <strong>on</strong>, tenants see an instant online pay button alongside your direct payout details. Completed online payments are confirmed automatically by webhook and settled to your payout account. Leave <strong>off</strong> if you want 100% of rent paid straight into your own M-Pesa, Paybill, Till, or Bank account.
+            <p className="text-xs text-zinc-500">
+              Store / shortcode <span className="font-mono">{status.shortcode}</span> · Consumer key {status.consumerKeyHint}
             </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={onlineCheckout}
-            onClick={() => setOnlineCheckout((prev) => !prev)}
-            className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-              onlineCheckout ? 'bg-violet-700' : 'bg-zinc-300 dark:bg-zinc-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
-                onlineCheckout ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)} disabled={busy}>
+              Replace keys
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={remove} disabled={busy}>
+              Turn off
+            </Button>
+          </div>
         </div>
-        <div className="flex justify-end border-t border-zinc-100 pt-3 dark:border-zinc-800">
-          <SaveButton saving={saving} saved={saved} disabled={Boolean(error)} onClick={save}>
-            Save collection settings
-          </SaveButton>
+      ) : null}
+
+      {showForm && (
+        <div className="space-y-4">
+          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+            Get these from <strong>developer.safaricom.co.ke</strong> after your {accountLabel} is approved for{' '}
+            <strong>M-Pesa Express</strong> (Go Live). Safaricom emails the passkey. Leave this off and tenants can still pay your{' '}
+            {accountLabel} manually and submit their M-Pesa code.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label={accountLabel === 'Till' ? 'Store / Head Office number' : 'Paybill number'}
+              htmlFor="stk-shortcode"
+              hint={accountLabel === 'Till' ? 'The shortcode the passkey was issued for — often different from the Till number.' : undefined}
+            >
+              <Input
+                id="stk-shortcode"
+                inputMode="numeric"
+                value={form.shortcode}
+                placeholder="e.g. 174379"
+                onChange={(e) => setForm((p) => ({ ...p, shortcode: e.target.value }))}
+                className="h-11 bg-white font-mono dark:bg-zinc-900"
+              />
+            </Field>
+            <Field label="Passkey" htmlFor="stk-passkey">
+              <Input
+                id="stk-passkey"
+                type="password"
+                autoComplete="off"
+                value={form.passkey}
+                onChange={(e) => setForm((p) => ({ ...p, passkey: e.target.value }))}
+                className="h-11 bg-white font-mono dark:bg-zinc-900"
+              />
+            </Field>
+            <Field label="Consumer Key" htmlFor="stk-key">
+              <Input
+                id="stk-key"
+                autoComplete="off"
+                value={form.consumerKey}
+                onChange={(e) => setForm((p) => ({ ...p, consumerKey: e.target.value }))}
+                className="h-11 bg-white font-mono dark:bg-zinc-900"
+              />
+            </Field>
+            <Field label="Consumer Secret" htmlFor="stk-secret">
+              <Input
+                id="stk-secret"
+                type="password"
+                autoComplete="off"
+                value={form.consumerSecret}
+                onChange={(e) => setForm((p) => ({ ...p, consumerSecret: e.target.value }))}
+                className="h-11 bg-white font-mono dark:bg-zinc-900"
+              />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">
+            {editing && (
+              <Button type="button" variant="outline" onClick={() => setEditing(false)} disabled={busy}>
+                Cancel
+              </Button>
+            )}
+            <Button type="button" onClick={save} disabled={!complete || busy}>
+              {busy && <Loader2 className="animate-spin" />} Verify & turn on
+            </Button>
+          </div>
         </div>
-      </SectionCard>
-    </div>
+      )}
+    </SectionCard>
   );
 }
 
@@ -1034,26 +1156,38 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
     };
   }, [profile.uid]);
 
-  const downloadReceipt = (r: MySubscriptionReceipt) => {
-    const content =
-      r.receiptText ||
-      [
-        'MYBOMA SUBSCRIPTION RECEIPT',
-        `Receipt: ${r.receiptNumber}`,
-        `Plan: ${r.planLabel}`,
-        `Amount: KES ${Math.round(r.amount).toLocaleString('en-KE')}`,
-        `Channel: ${r.paymentChannel}`,
-        `Reference: ${r.paymentReference}`,
-        `Period: ${new Date(r.periodStart).toLocaleDateString('en-KE')} to ${new Date(r.periodEnd).toLocaleDateString('en-KE')}`,
-      ].join('\n');
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${r.receiptNumber}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const subscriptionItem = (r: MySubscriptionReceipt) => ({
+    description: `MyBoma ${r.planLabel} plan`,
+    detail: `Service period ${new Date(r.periodStart).toLocaleDateString('en-KE')} to ${new Date(r.periodEnd).toLocaleDateString('en-KE')} · Ref ${r.paymentReference}`,
+    amount: r.amount,
+  });
+
+  const downloadReceipt = (r: MySubscriptionReceipt) =>
+    downloadReceiptPdf({
+      title: 'Payment receipt',
+      receiptNumber: r.receiptNumber,
+      issuedAt: r.createdAt,
+      status: r.status === 'confirmed' ? 'Paid' : r.status,
+      billedTo: { name: profile.displayName || profile.email, email: profile.email },
+      items: [subscriptionItem(r)],
+      meta: [
+        ['Payment method', r.paymentChannel],
+        ['Reference', r.paymentReference],
+        ['Plan', r.planLabel],
+      ],
+      fileName: `MyBoma-${r.receiptNumber}`,
+    }).catch(() => toast.error('Could not create the receipt PDF. Please try again.'));
+
+  const downloadAllReceipts = () =>
+    downloadReceiptPdf({
+      title: 'Purchase statement',
+      receiptNumber: `STATEMENT-${new Date().toISOString().slice(0, 10)}`,
+      billedTo: { name: profile.displayName || profile.email, email: profile.email },
+      items: receipts.map((r) => ({ ...subscriptionItem(r), detail: `${r.receiptNumber} · ${subscriptionItem(r).detail}` })),
+      meta: [['Purchases', String(receipts.length)]],
+      footerNote: 'Summary of every MyBoma plan payment on your account. Individual receipts are available in Settings.',
+      fileName: `MyBoma-purchases-${new Date().toISOString().slice(0, 10)}`,
+    }).catch(() => toast.error('Could not create the statement PDF. Please try again.'));
 
   const statusText = !tier
     ? 'No plan yet'
@@ -1138,6 +1272,13 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
           </span>
         }
       >
+        {receipts.length > 1 && (
+          <div className="mb-3 flex justify-end">
+            <Button type="button" size="sm" variant="outline" onClick={downloadAllReceipts} className="h-8 gap-1.5 text-xs">
+              <Download className="h-3.5 w-3.5" /> Download all (PDF)
+            </Button>
+          </div>
+        )}
         {receipts.length === 0 ? (
           <div className="flex items-center gap-3 rounded-xl border border-dashed border-zinc-200 p-4 text-sm text-zinc-500 dark:border-zinc-800">
             <Receipt className="h-4 w-4 shrink-0 text-zinc-400" />

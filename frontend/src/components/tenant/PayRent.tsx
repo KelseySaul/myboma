@@ -63,6 +63,7 @@ export default function PayRent({ payment, landlord, property, defaultPhone = ''
     );
   const hasBankDetails = Boolean(landlord?.bankAccountNumber && landlord?.bankName);
   const onlineCheckoutEnabled = Boolean(landlord?.rentOnlineCheckoutEnabled);
+  const stkEnabled = Boolean(landlord?.mpesaStkEnabled);
 
   const [busy, setBusy] = useState<'card' | 'intl' | null>(null);
   const [stkOpen, setStkOpen] = useState(false);
@@ -134,7 +135,16 @@ export default function PayRent({ payment, landlord, property, defaultPhone = ''
         </>
       ) : (
         <>
-          <Button className="finance-cta h-12 w-full text-base" onClick={openDirectDialog}>
+          {stkEnabled && (
+            <Button className="finance-cta h-12 w-full text-base" onClick={() => setStkOpen(true)}>
+              <Smartphone /> Pay with M-Pesa prompt
+            </Button>
+          )}
+          <Button
+            variant={stkEnabled ? 'outline' : undefined}
+            className={stkEnabled ? 'h-11 w-full' : 'finance-cta h-12 w-full text-base'}
+            onClick={openDirectDialog}
+          >
             {payoutMethod === 'bank' && hasBankDetails ? (
               <Landmark />
             ) : payoutMethod === 'cash' && !hasDirectMpesa ? (
@@ -153,7 +163,7 @@ export default function PayRent({ payment, landlord, property, defaultPhone = ''
       )}
 
       {/* Dialogs */}
-      {onlineCheckoutEnabled && (
+      {(onlineCheckoutEnabled || stkEnabled) && (
         <StkDialog open={stkOpen} onOpenChange={setStkOpen} payment={payment} defaultPhone={defaultPhone} />
       )}
       {hasDirectMpesa && landlord && (

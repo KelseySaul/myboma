@@ -36,6 +36,7 @@ import {
   type SuperAdminSubscriptionPayment,
 } from '../../lib/api';
 import { ACCOUNT_LIFECYCLE_META, type AccountLifecycleState } from '../../../../shared/accountLifecycle';
+import { downloadReceiptPdf } from '../../lib/receiptPdf';
 
 const formatKes = (value: number | null | undefined) =>
   `KES ${Math.round(Number(value) || 0).toLocaleString('en-KE')}`;
@@ -73,26 +74,29 @@ const lifecycleBadgeVariant = (state: AccountLifecycleState): LifecycleBadgeVari
 };
 
 function downloadReceiptText(payment: SuperAdminSubscriptionPayment) {
-  const text =
-    payment.receiptText ||
-    [
-      'MYBOMA SUBSCRIPTION RECEIPT',
-      `Receipt: ${payment.receiptNumber}`,
-      `Subscriber: ${payment.userName} (${payment.userEmail})`,
-      `Account type: ${payment.accountType === 'property_manager' ? 'Property Manager' : 'Landlord'}`,
-      `Plan: ${payment.planLabel}`,
-      `Amount: ${formatKes(payment.amount)}`,
-      `Channel: ${payment.paymentChannel}`,
-      `Reference: ${payment.paymentReference}`,
-      `Period: ${formatDate(payment.periodStart)} to ${formatDate(payment.periodEnd)}`,
-    ].join('\n');
-  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${payment.receiptNumber}.txt`;
-  a.click();
-  URL.revokeObjectURL(url);
+  void downloadReceiptPdf({
+    title: 'Payment receipt',
+    receiptNumber: payment.receiptNumber,
+    issuedAt: payment.createdAt,
+    status: payment.status === 'confirmed' ? 'Paid' : payment.status,
+    billedTo: {
+      name: payment.userName,
+      email: payment.userEmail,
+      extra: [payment.accountType === 'property_manager' ? 'Property Manager' : 'Landlord'],
+    },
+    items: [
+      {
+        description: `MyBoma ${payment.planLabel} plan`,
+        detail: `Service period ${formatDate(payment.periodStart)} to ${formatDate(payment.periodEnd)}`,
+        amount: payment.amount,
+      },
+    ],
+    meta: [
+      ['Payment method', payment.paymentChannel],
+      ['Reference', payment.paymentReference],
+    ],
+    fileName: `MyBoma-${payment.receiptNumber}`,
+  });
 }
 
 type StoppedStageFilter =

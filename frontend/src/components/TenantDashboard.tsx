@@ -30,7 +30,7 @@ import {
   formatMoney,
   isOverdue,
   parseDate,
-  receiptDownload,
+  downloadRentReceipt,
   REPAIR_STATUS_LABELS,
   PRIORITY_LABELS,
   rentState,
@@ -591,7 +591,7 @@ function PaymentRow({
 }) {
   const late = isOverdue(payment);
   const status = late && payment.status !== 'paid' ? 'Overdue' : STATUS_LABELS[payment.status];
-  const receipt = payment.status === 'paid' ? receiptDownload(payment, profile.displayName || profile.email, profile.email, property?.title) : null;
+  const canDownloadReceipt = payment.status === 'paid';
 
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -614,16 +614,18 @@ function PaymentRow({
         >
           {status}
         </span>
-        {!compact && receipt && (
-          <a
-            href={receipt.href}
-            download={receipt.fileName}
-            target={receipt.fileName ? undefined : '_blank'}
-            rel="noreferrer"
+        {!compact && canDownloadReceipt && (
+          <button
+            type="button"
+            onClick={() =>
+              downloadRentReceipt(payment, profile.displayName || profile.email, profile.email, property?.title).catch(() =>
+                toast.error('Could not create the receipt PDF. Please try again.'),
+              )
+            }
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800"
           >
             <Download className="h-3.5 w-3.5" /> Receipt
-          </a>
+          </button>
         )}
         {action}
       </div>

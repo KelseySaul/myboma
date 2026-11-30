@@ -27,6 +27,7 @@ import {
   requireAuth,
   inviteSendLimiter,
   uploadLimiter,
+  paymentLimiter,
   validateBody,
 } from '../http/middleware.ts';
 import {mediaUrlSchema, uuidSchema} from '../http/schemas.ts';
@@ -34,6 +35,12 @@ import {streamStoredObject} from '../services/files.ts';
 import {ImageRejectedError, imageKindForSubpath, MAX_UPLOAD_BYTES, toWebp} from '../services/images.ts';
 import {insertNotification, sendEmail} from '../services/notify.ts';
 import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
+import {
+  deleteLandlordMpesaCredentials,
+  getDarajaAccessToken,
+  getLandlordMpesaStatus,
+  saveLandlordMpesaCredentials,
+} from '../services/landlordMpesa.ts';
 
 // Photos are re-encoded to WebP on the server (services/images.ts), so the stored file is
 // small no matter what the phone sends.
@@ -90,6 +97,15 @@ const selfProfileUpdateSchema = z
     mpesaTillNumber: z.string().max(24).nullable().optional(),
     rentOnlineCheckoutEnabled: z.boolean().optional(),
     onboardingTourVersion: z.string().max(40).nullable().optional(),
+  })
+  .strict();
+
+const mpesaStkCredentialsSchema = z
+  .object({
+    shortcode: z.string().trim().regex(/^\d{5,8}$/, 'Enter the 5–8 digit store / Paybill number.'),
+    consumerKey: z.string().trim().regex(/^[A-Za-z0-9]{10,200}$/, 'The Consumer Key should only contain letters and numbers.'),
+    consumerSecret: z.string().trim().regex(/^[A-Za-z0-9]{10,200}$/, 'The Consumer Secret should only contain letters and numbers.'),
+    passkey: z.string().trim().regex(/^[A-Za-z0-9]{20,200}$/, 'The passkey should only contain letters and numbers.'),
   })
   .strict();
 
@@ -208,6 +224,65 @@ export function registerUserRoutes(bffRouter: Router) {
       const body = getValidatedBody<z.infer<typeof selfProfileUpdateSchema>>(req);
       await db.update(schema.users).set(body).where(eq(schema.users.uid, req.profile!.uid));
       res.json({updated: true});
+    }),
+  );
+
+  /** Landlord's own Daraja keys, so M-Pesa prompts pay straight into their Till / Paybill. */
+  // Only rent recipients (landlords / property managers) may hold Daraja keys. Responses are
+  // never cached and only ever contain the shortcode + last 4 of the consumer key.
+  const requireRentRecipient = asyncHandler(async (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const role = req.profile?.role;
+    if (role !== 'landlord' && role !== 'admin') {
+      res.status(403).json({error: 'Only landlords and property managers can manage M-Pesa keys.'});
+      return;
+    }
+    next();
+  });
+
+  bffRouter.get(
+    '/me/mpesa-stk',
+    requireAuth,
+    requireRentRecipient,
+    asyncHandler(async (req, res) => {
+      res.json(await getLandlordMpesaStatus(req.profile!.uid));
+    }),
+  );
+
+  bffRouter.put(
+    '/me/mpesa-stk',
+    paymentLimiter,
+    requireAuth,
+    requireRentRecipient,
+    validateBody(mpesaStkCredentialsSchema),
+    asyncHandler(async (req, res) => {
+      const body = getValidatedBody<z.infer<typeof mpesaStkCredentialsSchema>>(req);
+      // Prove the keys work before saving, so tenants never see a prompt that fails.
+      try {
+        await getDarajaAccessToken(body.consumerKey, body.consumerSecret);
+      } catch {
+        res.status(400).json({
+          error: `Safaricom rejected these keys. Check the Consumer Key and Secret are from your ${
+            process.env.MPESA_ENV === 'production' ? 'live (production)' : 'sandbox'
+          } Daraja app.`,
+        });
+        return;
+      }
+      await saveLandlordMpesaCredentials({landlordId: req.profile!.uid, ...body});
+      // Audit the change, never the secrets themselves.
+      await recordAudit(req.profile!, 'MPESA_STK_KEYS_SAVED', 'user', req.profile!.uid, {shortcode: body.shortcode});
+      res.json(await getLandlordMpesaStatus(req.profile!.uid));
+    }),
+  );
+
+  bffRouter.delete(
+    '/me/mpesa-stk',
+    requireAuth,
+    requireRentRecipient,
+    asyncHandler(async (req, res) => {
+      await deleteLandlordMpesaCredentials(req.profile!.uid);
+      await recordAudit(req.profile!, 'MPESA_STK_KEYS_REMOVED', 'user', req.profile!.uid);
+      res.json({configured: false});
     }),
   );
 

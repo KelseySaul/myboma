@@ -152,6 +152,21 @@ export const completePasswordReset = (newPassword: string) =>
 export const updateMyProfile = (body: Record<string, unknown>) =>
   bffRequest<{updated: boolean}>('/me', {method: 'PATCH', body});
 
+export interface MpesaStkStatus {
+  configured: boolean;
+  shortcode?: string;
+  consumerKeyHint?: string;
+  verifiedAt?: string | null;
+  environment?: 'sandbox' | 'production';
+}
+
+export const getMyMpesaStk = () => bffRequest<MpesaStkStatus>('/me/mpesa-stk');
+
+export const saveMyMpesaStk = (body: { shortcode: string; consumerKey: string; consumerSecret: string; passkey: string }) =>
+  bffRequest<MpesaStkStatus>('/me/mpesa-stk', { method: 'PUT', body });
+
+export const removeMyMpesaStk = () => bffRequest<MpesaStkStatus>('/me/mpesa-stk', { method: 'DELETE' });
+
 export const markNotificationRead = (id: string) =>
   bffRequest<{updated: boolean}>(`/notifications/${id}/read`, {method: 'PATCH'});
 

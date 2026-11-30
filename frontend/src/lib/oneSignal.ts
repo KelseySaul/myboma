@@ -89,7 +89,7 @@ export async function initializeOneSignal() {
       // never cascade into SDK TypeErrors.
       webInitFailed = true;
       webInitialized = false;
-      if (msg.includes('Can only be used on:')) {
+      if (import.meta.env.DEV && msg.includes('Can only be used on:')) {
         console.info(`[OneSignal] Web push inactive on ${window.location.origin} (${msg}). Using browser notifications instead.`);
       }
       return;

@@ -9,6 +9,7 @@ import {asyncHandler, getValidatedBody, hasActiveSubscription, requireAuth, vali
 import {insertNotification} from '../services/notify.ts';
 import {resolveLivePlanEntitlements} from '../services/subscriptionPlans.ts';
 import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
+import {getLandlordMpesaStatus} from '../services/landlordMpesa.ts';
 
 const createMaintenanceRequestSchema = z
   .object({
@@ -77,6 +78,19 @@ export function registerTenantRoutes(bffRouter: Router) {
         } else {
           landlord = landlordRow ?? null;
         }
+      }
+
+      if (landlord) {
+        const stkCredentials = await getLandlordMpesaStatus(landlord.uid).catch(() => ({configured: false}));
+        landlord = {
+          ...landlord,
+          rentOnlineCheckoutEnabled: process.env.RENT_PLATFORM_CHECKOUT_ENABLED === 'true' && landlord.rentOnlineCheckoutEnabled,
+          mpesaStkEnabled:
+            stkCredentials.configured &&
+            landlord.rentPayoutMethod === 'mpesa' &&
+            ((landlord.mpesaAccountType === 'till' && Boolean(landlord.mpesaTillNumber)) ||
+              (landlord.mpesaAccountType === 'paybill' && Boolean(landlord.mpesaPaybillNumber))),
+        };
       }
 
       const requests = await db.query.maintenanceRequests.findMany({where: eq(schema.maintenanceRequests.tenantId, uid)});
