@@ -686,7 +686,9 @@ export function registerAdminRoutes(bffRouter: Router) {
         return;
       }
 
-      if (!canWriteUser(actor, {uid: target.uid, platformId: target.platformId, isAdmin: nextIsAdmin, isSuperAdmin: isSuper, role: roleValue})) {
+      // Checked against the account as it is today: passing the *new* flags made canWriteUser
+      // treat "promote to super admin" as "edit an existing super admin" and always refuse.
+      if (!canWriteUser(actor, {uid: target.uid, platformId: target.platformId, isAdmin: target.isAdmin, isSuperAdmin: target.isSuperAdmin, role: target.role})) {
         res.status(403).json({error: 'Forbidden'});
         return;
       }

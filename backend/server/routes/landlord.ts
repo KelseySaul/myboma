@@ -156,6 +156,12 @@ const propertyUpdateSchema = propertyInputSchema
     status: z.enum(['available', 'rented', 'booked']).optional(),
     tenantId: z.string().max(320).nullable().optional(),
     price: z.number().min(0).optional(),
+    // No defaults here: zod keeps `.default([])` through `.partial()`, so a status-only PATCH
+    // used to overwrite the unit's photos and amenities with empty arrays.
+    amenities: z.array(z.string()).optional(),
+    images: z.array(z.string()).optional(),
+    // Moving a unit to another owner is a platform-admin action (checked in the handler).
+    landlordId: z.string().uuid().optional(),
   })
   .strict();
 
@@ -783,9 +789,30 @@ export function registerLandlordRoutes(bffRouter: Router) {
         res.status(403).json({error: 'Only the owner or a co-owner can change the rent'});
         return;
       }
+
+      const reassigning = body.landlordId !== undefined && body.landlordId !== property.landlordId;
+      if (!reassigning) delete body.landlordId;
+      if (reassigning) {
+        const platformAdmin = actor.isAdmin && Boolean(actor.platformId) && actor.platformId === property.platformId;
+        if (!actor.isSuperAdmin && !platformAdmin) {
+          res.status(403).json({error: 'Only a platform admin can move a unit to another landlord.'});
+          return;
+        }
+        const newOwner = await db.query.users.findFirst({
+          where: eq(schema.users.uid, body.landlordId!),
+          columns: {uid: true, role: true},
+        });
+        if (!newOwner || (newOwner.role !== 'landlord' && newOwner.role !== 'admin')) {
+          res.status(400).json({error: 'Choose a landlord or property manager account to assign this unit to.'});
+          return;
+        }
+        // The current building belongs to the previous owner, so detach unless one of the new owner's is sent.
+        if (body.buildingId === undefined) body.buildingId = null;
+      }
+
       if (body.buildingId) {
         const building = await db.query.buildings.findFirst({
-          where: and(eq(schema.buildings.id, body.buildingId), eq(schema.buildings.landlordId, property.landlordId)),
+          where: and(eq(schema.buildings.id, body.buildingId), eq(schema.buildings.landlordId, body.landlordId ?? property.landlordId)),
           columns: {id: true},
         });
         if (!building) {
@@ -803,6 +830,22 @@ export function registerLandlordRoutes(bffRouter: Router) {
         .where(eq(schema.properties.id, req.params.id))
         .returning();
       invalidatePublicListings();
+
+      if (reassigning) {
+        // Unpaid invoices and the running lease follow the unit, so the new owner collects them.
+        await db
+          .update(schema.rentPayments)
+          .set({landlordId: updated.landlordId})
+          .where(and(eq(schema.rentPayments.propertyId, updated.id), ne(schema.rentPayments.status, 'paid')));
+        await db
+          .update(schema.leases)
+          .set({landlordId: updated.landlordId})
+          .where(and(eq(schema.leases.propertyId, updated.id), eq(schema.leases.status, 'active')));
+        await recordAudit(req.profile!, 'PROPERTY_REASSIGNED', 'property', updated.id, {
+          from: property.landlordId,
+          to: updated.landlordId,
+        });
+      }
 
       if (body.tenantId !== undefined || body.status !== undefined) {
         if (updated.status === 'rented' && updated.tenantId) await startLease(updated, updated.tenantId);
