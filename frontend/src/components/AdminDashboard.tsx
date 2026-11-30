@@ -1,6 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Pagination, usePagination } from '@/components/ui/pagination';
-import { getSubscriptionFeatures } from '../../../shared/landlordSubscription';
+import {
+  DEFAULT_SUBSCRIPTION_PLANS,
+  formatPlanPrice,
+  formatPlanTagline,
+  getSubscriptionFeatures,
+  type SubscriptionTier,
+} from '../../../shared/landlordSubscription';
+import { resolveMediaUrl } from '../lib/fileUrl';
 import {
   provisionUser,
   resendInvitation,
@@ -63,14 +71,67 @@ import MapPicker from './MapPicker';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useAdminDashboard, useAuditLogs } from '../lib/queries';
+import {
+  BedDouble,
+  Briefcase,
+  Building2,
+  ChevronDown,
+  Eye,
+  Globe,
+  Home,
+  ImagePlus,
+  Layers,
+  MapPin,
+  MoreHorizontal,
+  Palette,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  User,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import { getBrandFontOption } from '../../../shared/whitelabel';
+import { useAdminDashboard, useAdminPendingInvites, useAuditLogs, useSubscriptionPlans, useSuperAdminAccounts } from '../lib/queries';
 import AdminOverview from './admin/AdminOverview';
+import SuperAdminRevenueView from './admin/SuperAdminRevenueView';
+import SuperAdminPlansView from './admin/SuperAdminPlansView';
+import SuperAdminWhitelabelDialog, {
+  type WhitelabelTargetClient,
+  type WhitelabelTargetPlatform,
+} from './admin/SuperAdminWhitelabelDialog';
+import { SuperAdminAccountFilterBar, SuperAdminAccountGate } from './admin/SuperAdminAccountFilter';
+import PhotoCaptureControl from './PhotoCaptureControl';
+import PropertyDescriptionPresets from './PropertyDescriptionPresets';
+
+const formatKes = (amount: number | string | null | undefined) =>
+  `KES ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
+
+const PROPERTY_TYPE_OPTIONS = [
+  { id: 'residential', label: 'Home', suffix: '/mo', icon: Home },
+  { id: 'commercial', label: 'Commercial', suffix: '/mo', icon: Briefcase },
+  { id: 'bnb', label: 'Short stay', suffix: '/night', icon: BedDouble },
+] as const;
+
+const propertyTypeMeta = (type?: string) =>
+  PROPERTY_TYPE_OPTIONS.find((item) => item.id === type) ?? PROPERTY_TYPE_OPTIONS[0];
+
+const parseImageList = (images: unknown): string[] => {
+  if (Array.isArray(images)) return images.filter((u): u is string => typeof u === 'string' && Boolean(u.trim()));
+  if (typeof images === 'string') return images.split(',').map((u) => u.trim()).filter(Boolean);
+  return [];
+};
 
 interface Platform {
   id: string;
   name: string;
   slug: string;
   ownerEmail: string;
+  brandLogoUrl?: string | null;
+  brandPrimaryColor?: string | null;
+  brandSecondaryColor?: string | null;
+  brandFont?: string | null;
   status: 'active' | 'suspended';
   createdAt: string;
 }
@@ -88,7 +149,7 @@ interface AuditLog {
 }
 
 const ACTION_COLORS: Record<string, string> = {
-  LOGIN:                   'bg-emerald-100 text-emerald-700',
+  LOGIN:                   'bg-violet-100 text-violet-700',
   LOGOUT:                  'bg-zinc-100 text-zinc-600',
   PROPERTY_CREATE:         'bg-blue-100 text-blue-700',
   PROPERTY_UPDATE:         'bg-sky-100 text-sky-700',
@@ -98,7 +159,7 @@ const ACTION_COLORS: Record<string, string> = {
   BOOKING_CANCEL:          'bg-orange-100 text-orange-700',
   MAINTENANCE_CREATE:      'bg-amber-100 text-amber-700',
   MAINTENANCE_UPDATE:      'bg-yellow-100 text-yellow-700',
-  PAYMENT_MARK_PAID:       'bg-teal-100 text-teal-700',
+  PAYMENT_MARK_PAID:       'bg-purple-100 text-purple-700',
   TENANT_INVITE:           'bg-pink-100 text-pink-700',
   BUILDING_CREATE:         'bg-cyan-100 text-cyan-700',
   PROFILE_UPDATE:          'bg-purple-100 text-purple-700',
@@ -111,6 +172,8 @@ interface AdminDashboardProps {
   onImpersonate?: (user: UserProfile) => void;
   activeTab: string;
   setActiveTab: (tab: string) => void;
+  superAdminAccountIds?: string[];
+  onChangeSuperAdminAccountIds?: (ids: string[]) => void;
 }
 
 const TAB_TITLES: Record<string, { title: string; description: string }> = {
@@ -118,11 +181,26 @@ const TAB_TITLES: Record<string, { title: string; description: string }> = {
   registered: { title: 'Users', description: 'Everyone with an account. Search, change roles or suspend access.' },
   pending: { title: 'Pending invites', description: "People you've invited who haven't set up their account yet." },
   properties: { title: 'Properties', description: 'Every unit and building, with its landlord and status.' },
+  revenue: { title: 'Revenue & accounts', description: 'Self-registered vs created users, subscription earnings, receipts, and renewal reminders.' },
+  plans: { title: 'Plans & pricing', description: 'Update prepaid prices, unit limits, building limits, and add custom plans for landlords & property managers.' },
   platforms: { title: 'Platforms', description: 'Separate workspaces for agencies and their landlords.' },
   audit: { title: 'Activity log', description: 'A record of important actions, newest first.' },
 };
 
-export default function AdminDashboard({ profile, onImpersonate, activeTab, setActiveTab }: AdminDashboardProps) {
+export default function AdminDashboard({
+  profile,
+  onImpersonate,
+  activeTab,
+  setActiveTab,
+  superAdminAccountIds,
+  onChangeSuperAdminAccountIds,
+}: AdminDashboardProps) {
+  const queryClient = useQueryClient();
+  const { data: livePlans = DEFAULT_SUBSCRIPTION_PLANS } = useSubscriptionPlans();
+  const isSuperAdminScoped = Boolean(profile.isSuperAdmin && onChangeSuperAdminAccountIds);
+  const selectedAccountIds = superAdminAccountIds ?? [];
+  const selectedAccountIdsKey = selectedAccountIds.join(',');
+  const needsAccountSelection = isSuperAdminScoped && selectedAccountIds.length === 0;
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [buildings, setBuildings] = useState<any[]>([]);
   const buildingPager = usePagination(buildings, 10);
@@ -159,9 +237,16 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
   const [inviteSearch, setInviteSearch] = useState('');
   const [invitePage, setInvitePage] = useState(1);
   const [adminPropertySearch, setAdminPropertySearch] = useState('');
+  const [adminPropertyStatusFilter, setAdminPropertyStatusFilter] = useState<'all' | 'available' | 'rented' | 'booked'>('all');
   const [adminPropertyPage, setAdminPropertyPage] = useState(1);
+  const [inspectingProperty, setInspectingProperty] = useState<any | null>(null);
+  const addImageInputRef = useRef<HTMLInputElement>(null);
+  const editImageInputRef = useRef<HTMLInputElement>(null);
   const [platformSearch, setPlatformSearch] = useState('');
   const [platformPage, setPlatformPage] = useState(1);
+  const [whitelabelOpen, setWhitelabelOpen] = useState(false);
+  const [whitelabelPlatform, setWhitelabelPlatform] = useState<WhitelabelTargetPlatform | null>(null);
+  const [whitelabelClient, setWhitelabelClient] = useState<WhitelabelTargetClient | null>(null);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditLogPage, setAuditLogPage] = useState(1);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
@@ -176,6 +261,8 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
     rentRouting?: 'admin' | 'direct';
     rentPayoutMethod?: 'cash' | 'mpesa' | 'bank';
     mpesaSettlementPhone?: string;
+    subscriptionTier?: SubscriptionTier;
+    subscriptionBilling?: 'monthly' | 'quarterly' | 'yearly';
   }>({ 
     email: '', 
     displayName: '', 
@@ -183,7 +270,9 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
     role: profile.role === 'landlord' ? 'tenant' : 'landlord',
     rentRouting: 'admin',
     rentPayoutMethod: 'mpesa',
-    mpesaSettlementPhone: ''
+    mpesaSettlementPhone: '',
+    subscriptionTier: 'pro',
+    subscriptionBilling: 'monthly',
   });
   const [isAddPropertyOpen, setIsAddPropertyOpen] = useState(false);
   const [propertyForm, setPropertyForm] = useState({ title: '', description: '', type: 'residential', price: '', location: '', landlordId: '', images: '' });
@@ -242,6 +331,20 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
   // /admin/dashboard in app.ts. Query data is copied into local state because handlers
   // below update it optimistically.
   const dashboardPlatformId = profile.isSuperAdmin ? (selectedPlatformId === 'all' ? undefined : selectedPlatformId) : undefined;
+  const superAdminAccountsQuery = useSuperAdminAccounts(profile.uid, isSuperAdminScoped);
+  const accountLookup = new Map((superAdminAccountsQuery.data ?? []).map((acc) => [acc.uid, acc]));
+  const pendingInvitesQuery = useAdminPendingInvites(
+    {
+      uid: profile.uid,
+      platformId: dashboardPlatformId,
+      accountIds: isSuperAdminScoped ? selectedAccountIds : undefined,
+    },
+    activeTab === 'pending' && !needsAccountSelection,
+  );
+  useEffect(() => {
+    setInvitePage(1);
+  }, [selectedAccountIdsKey, dashboardPlatformId]);
+
   const {
     data: dashboardData,
     error: dashboardError,
@@ -286,6 +389,10 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
   };
 
   const handlePauseAccountImpl = async (u: any) => {
+    if (u.isSuperAdmin) {
+      toast.error('Super admin accounts cannot be paused.');
+      return;
+    }
     const newStatus = u.status === 'suspended' ? 'active' : 'suspended';
     try {
       await updateUserStatus(u.uid, newStatus);
@@ -296,6 +403,10 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
   };
 
   const handleDeleteAccountImpl = async (u: any) => {
+    if (u.isSuperAdmin) {
+      toast.error('Super admin accounts cannot be deleted.');
+      return;
+    }
     if (!window.confirm(`Are you sure you want to permanently delete ${u.displayName}?`)) return;
     try {
       await deleteUserAccount(u.uid);
@@ -306,10 +417,12 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
   };
 
   const handleBulkDeleteUsersImpl = async () => {
-    if (!window.confirm(`Are you sure you want to permanently delete ${selectedUserIds.length} users?`)) return;
+    const deletableIds = selectedUserIds.filter((uid) => !users.find((u) => u.uid === uid)?.isSuperAdmin);
+    if (deletableIds.length === 0) return;
+    if (!window.confirm(`Are you sure you want to permanently delete ${deletableIds.length} users?`)) return;
     try {
-      await Promise.all(selectedUserIds.map(uid => deleteUserAccount(uid)));
-      toast.success(`${selectedUserIds.length} accounts deleted successfully`);
+      await Promise.all(deletableIds.map(uid => deleteUserAccount(uid)));
+      toast.success(`${deletableIds.length} accounts deleted successfully`);
       setSelectedUserIds([]);
     } catch (err: any) {
       toast.error(err.message);
@@ -317,9 +430,11 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
   };
 
   const handleBulkPauseUsersImpl = async () => {
+    const targetIds = selectedUserIds.filter((uid) => !users.find((u) => u.uid === uid)?.isSuperAdmin);
+    if (targetIds.length === 0) return;
     try {
       await Promise.all(
-        selectedUserIds.map(uid => {
+        targetIds.map(uid => {
           const user = users.find(u => u.uid === uid);
           if (user) {
             const newStatus = user.status === 'suspended' ? 'active' : 'suspended';
@@ -328,7 +443,7 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
           return Promise.resolve();
         })
       );
-      toast.success(`${selectedUserIds.length} accounts paused/unpaused successfully`);
+      toast.success(`${targetIds.length} accounts paused/unpaused successfully`);
       setSelectedUserIds([]);
     } catch (err: any) {
       toast.error(err.message);
@@ -353,14 +468,17 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
   };
 
   const toggleUserSelection = (uid: string) => {
+    const target = users.find((u) => u.uid === uid);
+    if (target?.isSuperAdmin) return;
     setSelectedUserIds(prev => prev.includes(uid) ? prev.filter(id => id !== uid) : [...prev, uid]);
   };
 
   const toggleAllUsers = () => {
-    if (selectedUserIds.length === users.length && users.length > 0) {
+    const selectableUids = users.filter((u) => !u.isSuperAdmin).map((u) => u.uid);
+    if (selectedUserIds.length === selectableUids.length && selectableUids.length > 0) {
       setSelectedUserIds([]);
     } else {
-      setSelectedUserIds(users.map(u => u.uid));
+      setSelectedUserIds(selectableUids);
     }
   };
 
@@ -370,6 +488,7 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
     setResendingEmail(email);
     try {
       await resendInvitation(email);
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'pending-invites'] });
       toast.success(`New invite sent to ${email}. The link expires in 7 days.`);
     } catch (error: any) {
       toast.error(error.message || 'Could not resend the invite.');
@@ -396,6 +515,11 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
         rentRouting: inviteForm.role === 'landlord' ? inviteForm.rentRouting : undefined,
         rentPayoutMethod: inviteForm.role === 'landlord' && inviteForm.rentRouting === 'direct' ? inviteForm.rentPayoutMethod : undefined,
         mpesaSettlementPhone: inviteForm.role === 'landlord' && inviteForm.rentRouting === 'direct' ? inviteForm.mpesaSettlementPhone : undefined,
+        subscriptionTier: profile.isSuperAdmin && inviteForm.role === 'landlord' ? inviteForm.subscriptionTier : undefined,
+        subscriptionBilling:
+          profile.isSuperAdmin && inviteForm.role === 'landlord' && inviteForm.subscriptionTier && inviteForm.subscriptionTier !== 'free'
+            ? inviteForm.subscriptionBilling
+            : undefined,
       });
 
       if (result.invitation) {
@@ -408,9 +532,22 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
         });
       }
 
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'pending-invites'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+
       toast.success(`Invitation sent to ${result.email}`);
       setIsInviteUserOpen(false);
-      setInviteForm({ email: '', displayName: '', password: '', role: 'landlord', rentRouting: 'admin', rentPayoutMethod: 'mpesa', mpesaSettlementPhone: '' });
+      setInviteForm({
+        email: '',
+        displayName: '',
+        password: '',
+        role: 'landlord',
+        rentRouting: 'admin',
+        rentPayoutMethod: 'mpesa',
+        mpesaSettlementPhone: '',
+        subscriptionTier: 'pro',
+        subscriptionBilling: 'monthly',
+      });
     } catch (err: any) {
       toast.error(err.message || "Failed to create user");
     }
@@ -573,43 +710,43 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
     }
   };
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  const handleImageUploadFiles = async (files: File[]) => {
+    if (!files.length) return;
 
     setIsUploading(true);
     const uploadedUrls: string[] = [];
-    
+
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        const { url } = await uploadFile(file, `${Date.now()}-${i}.${file.name.split('.').pop()}`);
+        const ext = file.name.split('.').pop() || 'jpg';
+        const { url } = await uploadFile(file, `${Date.now()}-${i}.${ext}`);
         uploadedUrls.push(url);
       }
 
       setPropertyForm(prev => ({
         ...prev,
-        images: [...(prev.images || '').split(',').filter(x => x), ...uploadedUrls].join(', ')
+        images: [...(prev.images || '').split(',').map((x) => x.trim()).filter(Boolean), ...uploadedUrls].join(', ')
       }));
-      toast.success("Images uploaded successfully!");
-    } catch (error) {
-      toast.error("Upload failed");
+      toast.success(uploadedUrls.length === 1 ? 'Photo uploaded' : `${uploadedUrls.length} photos uploaded`);
+    } catch {
+      toast.error('Upload failed');
     } finally {
       setIsUploading(false);
     }
   };
 
-  const handleEditImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  const handleEditImageUploadFiles = async (files: File[]) => {
+    if (!files.length) return;
 
     setIsUploading(true);
     const uploadedUrls: string[] = [];
-    
+
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        const { url } = await uploadFile(file, `${Date.now()}-${i}.${file.name.split('.').pop()}`);
+        const ext = file.name.split('.').pop() || 'jpg';
+        const { url } = await uploadFile(file, `${Date.now()}-${i}.${ext}`);
         uploadedUrls.push(url);
       }
 
@@ -617,12 +754,12 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
         if (!prev) return null;
         return {
           ...prev,
-          images: [...(prev.images || []), ...uploadedUrls]
+          images: [...parseImageList(prev.images), ...uploadedUrls]
         };
       });
-      toast.success("Images uploaded successfully!");
-    } catch (error) {
-      toast.error("Upload failed");
+      toast.success(uploadedUrls.length === 1 ? 'Photo uploaded' : `${uploadedUrls.length} photos uploaded`);
+    } catch {
+      toast.error('Upload failed');
     } finally {
       setIsUploading(false);
     }
@@ -724,16 +861,16 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
     }
   };
 
-  // File storage is still on Supabase pending the Cloudflare R2 migration (Phase 6).
-  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleAvatarUploadFiles = async (files: File[]) => {
+    const file = files[0];
     if (!file) return;
     setIsUploading(true);
     try {
       const { url } = await uploadFile(file, file.name, 'avatar');
-      setAdminProfile({ ...adminProfile, avatarUrl: url });
-    } catch (error) {
-      toast.error("Failed to upload profile picture");
+      setAdminProfile((prev) => ({ ...prev, avatarUrl: url }));
+      toast.success('Photo ready — save changes to update');
+    } catch {
+      toast.error('Failed to upload profile picture');
     } finally {
       setIsUploading(false);
     }
@@ -819,14 +956,20 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
   const totalUserPages = Math.ceil(filteredUsers.length / usersPerPage);
 
   // Pagination calculations - Invitations (Awaiting Auth)
-  const filteredInvs = invitations.filter(inv => {
+  const pendingSource = isSuperAdminScoped
+    ? (pendingInvitesQuery.data ?? [])
+    : (pendingInvitesQuery.data ?? invitations);
+  const filteredInvs = pendingSource.filter(inv => {
     const search = inviteSearch.toLowerCase();
     const platName = platforms.find(p => p.id === inv.platformId)?.name || 'No platform';
+    const inviter = inv.landlordId ? accountLookup.get(inv.landlordId) : undefined;
+    const inviterLabel = inviter ? `${inviter.displayName} ${inviter.email}` : '';
     return (
       (inv.displayName || '').toLowerCase().includes(search) ||
       (inv.email || '').toLowerCase().includes(search) ||
       (inv.role || '').toLowerCase().includes(search) ||
-      platName.toLowerCase().includes(search)
+      platName.toLowerCase().includes(search) ||
+      inviterLabel.toLowerCase().includes(search)
     );
   });
   const totalInvitePages = Math.ceil(filteredInvs.length / 10);
@@ -836,14 +979,24 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
   );
 
   // Pagination calculations - Properties Assets
+  const propertyStatusCounts = {
+    all: properties.length,
+    available: properties.filter((p) => p.status === 'available').length,
+    rented: properties.filter((p) => p.status === 'rented').length,
+    booked: properties.filter((p) => p.status === 'booked').length,
+  };
   const filteredProps = properties.filter(p => {
+    if (adminPropertyStatusFilter !== 'all' && p.status !== adminPropertyStatusFilter) return false;
     const search = adminPropertySearch.toLowerCase();
-    const platName = platforms.find(plat => plat.id === p.platformId)?.name || 'No platform';
+    if (!search) return true;
+    const platName = platforms.find(plat => plat.id === p.platformId)?.name || '';
+    const landlordName = users.find(u => u.uid === p.landlordId)?.displayName || '';
     return (
       (p.title || '').toLowerCase().includes(search) ||
       (p.location || '').toLowerCase().includes(search) ||
       String(p.price || '').includes(search) ||
       (p.status || '').toLowerCase().includes(search) ||
+      landlordName.toLowerCase().includes(search) ||
       platName.toLowerCase().includes(search)
     );
   });
@@ -887,34 +1040,26 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
 
   return (
     <div className="db w-full min-w-0 pb-12 animate-in fade-in duration-300">
-      {/* ── Page header ─────────────────────────── */}
-      <div className="border-b border-zinc-200/80 bg-white px-4 py-4 dark:border-zinc-800 dark:bg-zinc-950 sm:px-6 sm:py-5 md:px-8">
-        <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center sm:gap-4">
-          <div>
-            <h1 className="text-xl md:text-2xl font-bold tracking-tight text-zinc-950 dark:text-white">
+      {/* ── Workspace Top Bar ── */}
+      <div className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/95 px-3.5 py-2.5 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#1A1D21]/95 sm:px-6 sm:py-3.5 md:px-8">
+        <div className="flex flex-col justify-between gap-2 md:flex-row md:items-center sm:gap-4">
+          <div className="min-w-0">
+            <h1 className="truncate text-base font-semibold tracking-[-0.02em] text-zinc-950 sm:text-xl dark:text-white">
               {TAB_TITLES[activeTab || 'dashboard']?.title ?? 'Overview'}
             </h1>
-            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+            <p className="mt-0.5 truncate text-[11px] text-zinc-500 sm:text-xs dark:text-slate-400">
               {TAB_TITLES[activeTab || 'dashboard']?.description ?? ''}
             </p>
           </div>
 
-          <div className="hidden flex-wrap items-center gap-2.5 sm:flex">
-            <Button
-              variant="outline"
-              size="sm"
-              className="rounded-xl text-xs font-semibold"
-              onClick={() => setIsProfileOpen(true)}
-            >
-              <FontAwesomeIcon icon={faUser} className="mr-1.5 h-3 w-3 text-slate-400" />
-              My profile
-            </Button>
-
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {profile.isSuperAdmin && (
               <>
-                <div className="relative">
+                <div className="relative flex items-center">
+                  <Globe className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#8A86A1]" />
                   <select
-                    className="h-9 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 pl-3 pr-8 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-slate-900/10 cursor-pointer shadow-2xs appearance-none"
+                    aria-label="Filter by platform"
+                    className="h-8.5 cursor-pointer appearance-none rounded-lg border border-[#D5D2E3] bg-white pl-8 pr-7 text-xs font-medium text-[#161426] shadow-2xs outline-none transition hover:border-violet-300 focus:border-violet-600 focus:ring-2 focus:ring-violet-600/15 dark:border-white/12 dark:bg-[#161722] dark:text-slate-200"
                     value={selectedPlatformId}
                     onChange={(e) => setSelectedPlatformId(e.target.value)}
                   >
@@ -923,14 +1068,14 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                       <option key={p.id} value={p.id}>{p.name}</option>
                     ))}
                   </select>
-                  <FontAwesomeIcon icon={faChevronDown} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-[10px]" />
+                  <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[#8A94A6]" />
                 </div>
 
                 {/* Provision New Platform Modal (Section 11) */}
                 <Dialog open={isAddPlatformOpen} onOpenChange={setIsAddPlatformOpen}>
                   <DialogTrigger render={
-                    <Button size="sm" className="rounded-xl font-bold text-xs shadow-xs gap-1.5">
-                      <FontAwesomeIcon icon={faPlus} className="h-3 w-3" />
+                    <Button variant="outline" size="sm" className="gap-1.5">
+                      <Plus className="h-3.5 w-3.5" />
                       Add platform
                     </Button>
                   } />
@@ -1066,7 +1211,7 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                   <DialogContent className="sm:max-w-lg p-0 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
                     <div className="bg-slate-900 text-white p-6 relative">
                       <div className="flex items-center gap-3">
-                        <div className="h-10 w-10 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                        <div className="h-10 w-10 rounded-xl bg-violet-500/20 text-violet-300 border border-violet-500/30 flex items-center justify-center shrink-0">
                           <FontAwesomeIcon icon={faCheckCircle} className="h-5 w-5" />
                         </div>
                         <div>
@@ -1124,42 +1269,68 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                 </Dialog>
               </>
             )}
+
+            <Button
+              variant="ghost"
+              size="sm"
+              className="hidden gap-1.5 text-zinc-500 hover:text-zinc-950 sm:inline-flex"
+              onClick={() => setIsProfileOpen(true)}
+            >
+              <User className="h-3.5 w-3.5" />
+              Profile
+            </Button>
           </div>
         </div>
       </div>
 
       {/* ── Overview (real numbers from /admin/overview) ── */}
       {(activeTab === 'dashboard' || !activeTab) && (
-        <div className="px-4 pt-6 sm:px-6 md:px-8">
-          <AdminOverview
-            firstName={(profile.displayName || 'there').split(' ')[0]}
-            platformId={dashboardPlatformId ?? 'all'}
-            isSuperAdmin={Boolean(profile.isSuperAdmin)}
-            onNavigate={(tab) => setActiveTab(tab)}
-            onInviteUser={() => {
-              setActiveTab('registered');
-              setIsInviteUserOpen(true);
-            }}
-            onAddProperty={() => {
-              setActiveTab('properties');
-              setIsAddPropertyOpen(true);
-            }}
-          />
+        <div className="px-3 pt-3.5 sm:px-6 sm:pt-6 md:px-8">
+          {isSuperAdminScoped && (
+            <SuperAdminAccountFilterBar
+              profile={profile}
+              selectedIds={selectedAccountIds}
+              onChange={onChangeSuperAdminAccountIds!}
+              contextLabel="Overview"
+            />
+          )}
+          {needsAccountSelection ? (
+            <SuperAdminAccountGate
+              profile={profile}
+              pageLabel="the dashboard overview"
+              onSelectIds={onChangeSuperAdminAccountIds!}
+            />
+          ) : (
+            <AdminOverview
+              firstName={(profile.displayName || 'there').split(' ')[0]}
+              platformId={dashboardPlatformId ?? 'all'}
+              accountIds={isSuperAdminScoped ? selectedAccountIds : undefined}
+              isSuperAdmin={Boolean(profile.isSuperAdmin)}
+              onNavigate={(tab) => setActiveTab(tab)}
+              onInviteUser={() => {
+                setActiveTab('registered');
+                setIsInviteUserOpen(true);
+              }}
+              onAddProperty={() => {
+                setActiveTab('properties');
+                setIsAddPropertyOpen(true);
+              }}
+            />
+          )}
         </div>
       )}
 
       {/* Tab Panels */}
-      <div className="mt-3 px-3 sm:mt-4 sm:px-6">
+      <div className="mt-3.5 px-3 sm:mt-5 sm:px-6 md:px-8">
         {/* ── USERS TAB ── */}
         {activeTab === 'registered' && (
-          <Card className="border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-2xl shadow-xs overflow-hidden">
-            <CardHeader className="p-4 sm:p-6 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="max-sm:hidden">
-                  <CardTitle className="text-lg font-bold text-slate-900 dark:text-white">Users</CardTitle>
-                  <CardDescription className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Search by name or email, filter by role, and manage access.
-                  </CardDescription>
+          <Card className="overflow-hidden py-0 gap-0">
+            <CardHeader className="p-4 sm:px-5 sm:py-3.5 border-b border-[#1C2B33]/[0.07] dark:border-white/[0.07]">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="hidden items-center gap-2 md:flex">
+                  <span className="text-xs font-semibold text-[#5F6C7B] dark:text-slate-400">
+                    Showing <strong className="tabular-nums text-[#1C2B33] dark:text-white">{filteredUsers.length}</strong> {filteredUsers.length === 1 ? 'account' : 'accounts'}
+                  </span>
                 </div>
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                   <div className="flex w-full items-stretch gap-2 sm:w-auto sm:items-center">
@@ -1180,6 +1351,7 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                       <option value="all">All Roles</option>
                       <option value="admin">Platform Admins</option>
                       <option value="landlord">Landlords</option>
+                      <option value="caretaker">Caretakers</option>
                       <option value="tenant">Tenants</option>
                       <option value="hunter">Hunters</option>
                     </select>
@@ -1188,9 +1360,9 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                   <div className="flex items-center gap-2">
                     <Dialog open={isInviteUserOpen} onOpenChange={setIsInviteUserOpen}>
                       <DialogTrigger render={
-                        <Button size="sm" className="rounded-xl font-bold text-xs gap-1.5 cursor-pointer">
+                        <Button data-tour="admin-invite-btn" size="sm" className="rounded-xl font-bold text-xs gap-1.5 cursor-pointer">
                           <FontAwesomeIcon icon={faPlus} className="h-3 w-3" />
-                          Invite User
+                          {profile.isSuperAdmin ? 'Invite User' : 'Invite Landlord / User'}
                         </Button>
                       } />
                       <DialogContent className="sm:max-w-md p-0 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
@@ -1228,13 +1400,62 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                             <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Assigned Role</label>
                             <select className="h-10 w-full rounded-xl border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-slate-900/10" value={inviteForm.role} onChange={e => setInviteForm({...inviteForm, role: e.target.value as UserRole})}>
                               <option value="landlord">Landlord</option>
+                              <option value="caretaker">Caretaker</option>
                               <option value="tenant">Tenant</option>
                               <option value="hunter">Hunter</option>
                               {(profile.isSuperAdmin || profile.isAdmin) && <option value="admin">Platform Admin</option>}
                             </select>
                           </div>
 
-                          {inviteForm.role === 'landlord' && profile.isAdmin && (
+                          {inviteForm.role === 'landlord' && profile.isSuperAdmin && (
+                            <div className="rounded-xl border border-violet-200/80 dark:border-violet-500/25 p-3.5 space-y-3 bg-violet-50/40 dark:bg-violet-950/20">
+                              <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">Landlord Subscription Plan</h4>
+                              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                <div className="space-y-1.5">
+                                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Plan Tier</label>
+                                  <select
+                                    className="h-9 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-xs font-semibold outline-none"
+                                    value={inviteForm.subscriptionTier || 'pro'}
+                                    onChange={(e) => setInviteForm({ ...inviteForm, subscriptionTier: e.target.value as SubscriptionTier })}
+                                  >
+                                    {livePlans.map((info) => {
+                                      const priceLabel =
+                                        info.monthlyPriceKes === 0
+                                          ? `KES 0 (${formatPlanTagline(info.maxListings, info.maxBuildings)})`
+                                          : `${formatPlanPrice(info.monthlyPriceKes)}/mo`;
+                                      return (
+                                        <option key={info.id} value={info.id}>
+                                          {info.label} — {priceLabel}
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </div>
+                                {inviteForm.subscriptionTier !== 'free' && (
+                                  <div className="space-y-1.5">
+                                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Duration</label>
+                                    <select
+                                      className="h-9 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-xs font-semibold outline-none"
+                                      value={inviteForm.subscriptionBilling || 'monthly'}
+                                      onChange={(e) => setInviteForm({ ...inviteForm, subscriptionBilling: e.target.value as 'monthly' | 'quarterly' | 'yearly' })}
+                                    >
+                                      <option value="monthly">Monthly (30 days)</option>
+                                      <option value="quarterly">Quarterly (90 days)</option>
+                                      <option value="yearly">Yearly (365 days)</option>
+                                    </select>
+                                  </div>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {(() => {
+                                  const picked = livePlans.find((p) => p.id === (inviteForm.subscriptionTier || 'pro'));
+                                  return picked ? formatPlanTagline(picked.maxListings, picked.maxBuildings) : '';
+                                })()}
+                              </p>
+                            </div>
+                          )}
+
+                          {inviteForm.role === 'landlord' && (profile.isAdmin || profile.role === 'admin') && (
                             <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-3 bg-slate-50 dark:bg-slate-800/40">
                               <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">Rent Payment Routing</h4>
                               <div className="space-y-1.5">
@@ -1294,6 +1515,7 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                             <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Assigned Role Tier</label>
                             <select className="h-10 w-full rounded-xl border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-xs font-semibold outline-none" value={updateRoleForm.role} onChange={e => setUpdateRoleForm({ role: e.target.value })}>
                               <option value="landlord">Landlord</option>
+                              <option value="caretaker">Caretaker</option>
                               <option value="tenant">Tenant</option>
                               <option value="hunter">Hunter</option>
                               {(profile.isSuperAdmin || profile.isAdmin) && <option value="admin">Platform Admin</option>}
@@ -1341,7 +1563,13 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                   <TableBody>
                     {currentUsers.map((u, i) => (
                       <TableRow key={i} className={`hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors ${selectedUserIds.includes(u.uid) ? 'bg-slate-50 dark:bg-slate-800/40' : ''}`}>
-                        <TableCell className="hidden px-4 sm:table-cell"><Checkbox checked={selectedUserIds.includes(u.uid)} onCheckedChange={() => toggleUserSelection(u.uid)} /></TableCell>
+                        <TableCell className="hidden px-4 sm:table-cell">
+                          {u.isSuperAdmin ? (
+                            <span className="inline-block h-4 w-4" aria-hidden />
+                          ) : (
+                            <Checkbox checked={selectedUserIds.includes(u.uid)} onCheckedChange={() => toggleUserSelection(u.uid)} />
+                          )}
+                        </TableCell>
                         <TableCell className="px-4 py-3">
                           <div className="flex items-center gap-2.5">
                             <div className="h-8 w-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center text-xs font-bold shrink-0 border border-slate-200/60 dark:border-slate-700">
@@ -1362,31 +1590,61 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                           </TableCell>
                         )}
                         <TableCell className="px-4 py-3 text-right">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger render={
-                              <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer">
-                                <FontAwesomeIcon icon={faEllipsisVertical} className="h-3.5 w-3.5" />
-                              </Button>
-                            } />
-                            <DropdownMenuContent align="end" className="w-48 rounded-xl p-1 shadow-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
-                              <DropdownMenuLabel className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Actions</DropdownMenuLabel>
-                              <DropdownMenuSeparator className="my-1 bg-slate-100 dark:bg-slate-800" />
-                              {onImpersonate && !u.isSuperAdmin && u.uid !== profile.uid && (
-                                <DropdownMenuItem onClick={() => onImpersonate(u)} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
-                                  <FontAwesomeIcon icon={faEye} className="mr-2 h-3.5 w-3.5 text-slate-400" /> View as this user
+                          {u.isSuperAdmin ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-1 text-[10px] font-semibold text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                              <FontAwesomeIcon icon={faShieldAlt} className="h-2.5 w-2.5" />
+                              Protected
+                            </span>
+                          ) : !profile.isSuperAdmin && u.isAdmin ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-1 text-[10px] font-semibold text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                              Admin
+                            </span>
+                          ) : (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger render={
+                                <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer">
+                                  <FontAwesomeIcon icon={faEllipsisVertical} className="h-3.5 w-3.5" />
+                                </Button>
+                              } />
+                              <DropdownMenuContent align="end" className="w-48 rounded-xl p-1 shadow-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
+                                <DropdownMenuLabel className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Actions</DropdownMenuLabel>
+                                <DropdownMenuSeparator className="my-1 bg-slate-100 dark:bg-slate-800" />
+                                {onImpersonate && profile.isSuperAdmin && !u.isSuperAdmin && u.uid !== profile.uid && (
+                                  <DropdownMenuItem onClick={() => onImpersonate(u)} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
+                                    <FontAwesomeIcon icon={faEye} className="mr-2 h-3.5 w-3.5 text-slate-400" /> View as this user
+                                  </DropdownMenuItem>
+                                )}
+                                {profile.isSuperAdmin && !u.isSuperAdmin && (u.role === 'landlord' || u.role === 'admin') && (
+                                  <DropdownMenuItem
+                                    onClick={() => {
+                                      const existingPlat = u.platformId ? platforms.find((pl) => pl.id === u.platformId) ?? null : null;
+                                      setWhitelabelPlatform(existingPlat);
+                                      setWhitelabelClient({
+                                        uid: u.uid,
+                                        displayName: u.displayName,
+                                        email: u.email,
+                                        role: u.role,
+                                        platformId: u.platformId ?? null,
+                                      });
+                                      setWhitelabelOpen(true);
+                                    }}
+                                    className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 text-violet-700 hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-950/30"
+                                  >
+                                    <Palette className="mr-2 h-3.5 w-3.5" /> Whitelabel workspace
+                                  </DropdownMenuItem>
+                                )}
+                                <DropdownMenuItem onClick={() => { setSelectedUserForRole(u); setUpdateRoleForm({ role: u.role }); setIsUpdateRoleOpen(true); }} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
+                                  <FontAwesomeIcon icon={faUserShield} className="mr-2 h-3.5 w-3.5 text-slate-400" /> Change Role
                                 </DropdownMenuItem>
-                              )}
-                              <DropdownMenuItem onClick={() => { setSelectedUserForRole(u); setUpdateRoleForm({ role: u.role }); setIsUpdateRoleOpen(true); }} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
-                                <FontAwesomeIcon icon={faUserShield} className="mr-2 h-3.5 w-3.5 text-slate-400" /> Change Role
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handlePauseAccount(u)} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20">
-                                <FontAwesomeIcon icon={u.status === 'suspended' ? faCheckCircle : faTimesCircle} className="mr-2 h-3.5 w-3.5" /> {u.status === 'suspended' ? 'Activate Account' : 'Pause Access'}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleDeleteAccount(u)} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20">
-                                <FontAwesomeIcon icon={faTrash} className="mr-2 h-3.5 w-3.5" /> Delete Account
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
+                                <DropdownMenuItem onClick={() => handlePauseAccount(u)} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20">
+                                  <FontAwesomeIcon icon={u.status === 'suspended' ? faCheckCircle : faTimesCircle} className="mr-2 h-3.5 w-3.5" /> {u.status === 'suspended' ? 'Activate Account' : 'Pause Access'}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => handleDeleteAccount(u)} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20">
+                                  <FontAwesomeIcon icon={faTrash} className="mr-2 h-3.5 w-3.5" /> Delete Account
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -1401,172 +1659,207 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                 </Table>
               
               {/* Pagination Controls */}
-              {totalUserPages > 1 && (
-                <div className="flex items-center justify-between p-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/20">
-                  <span className="text-xs text-slate-500 font-medium pl-2">
-                    Showing {indexOfFirstUser + 1} to {Math.min(indexOfLastUser, users.length)} of {users.length} users
-                  </span>
-                  <div className="flex items-center gap-1.5 pr-2">
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="rounded-lg h-7 w-7 p-0"
-                      disabled={userPage === 1}
-                      onClick={() => setUserPage(p => Math.max(1, p - 1))}
-                    >
-                      <FontAwesomeIcon icon={faChevronLeft} className="h-2.5 w-2.5" />
-                    </Button>
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 min-w-[20px] text-center">{userPage}</span>
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="rounded-lg h-7 w-7 p-0"
-                      disabled={userPage === totalUserPages}
-                      onClick={() => setUserPage(p => Math.min(totalUserPages, p + 1))}
-                    >
-                      <FontAwesomeIcon icon={faChevronRight} className="h-2.5 w-2.5" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <div className="px-4 pb-4 sm:px-5">
+                <Pagination
+                  page={userPage}
+                  pageCount={Math.max(1, totalUserPages)}
+                  total={filteredUsers.length}
+                  pageSize={usersPerPage}
+                  onPageChange={setUserPage}
+                  label="users"
+                />
+              </div>
             </CardContent>
           </Card>
         )}
 
         {/* ── PENDING TAB ── */}
         {activeTab === 'pending' && (
-          <Card className="border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-2xl shadow-xs overflow-hidden">
-            <CardHeader className="p-4 sm:p-6 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="max-sm:hidden">
-                <CardTitle className="text-lg font-bold text-slate-900 dark:text-white">Pending invites</CardTitle>
-                <CardDescription className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  They have an invitation email but haven't set up their account. Links expire after 7 days.
-                </CardDescription>
-              </div>
-              <div className="relative w-full sm:max-w-xs shrink-0">
-                <FontAwesomeIcon icon={faSearch} className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
-                <Input 
-                  placeholder="Search invitations..." 
-                  className="h-9 pl-8 text-xs font-semibold rounded-xl" 
-                  value={inviteSearch} 
-                  onChange={(e) => { setInviteSearch(e.target.value); setInvitePage(1); }} 
-                />
-              </div>
-            </CardHeader>
-            <CardContent className="p-0">
-              <Table className="max-sm:[&_td]:px-2.5 max-sm:[&_th]:px-2.5">
-                <TableHeader>
-                  <TableRow className="bg-slate-50/70 dark:bg-slate-800/40">
-                    <TableHead className="px-4 py-3">Name</TableHead>
-                    <TableHead className="hidden px-4 py-3 sm:table-cell">Email</TableHead>
-                    <TableHead className="px-4 py-3">Role</TableHead>
-                    {profile.isSuperAdmin && <TableHead className="hidden px-4 py-3 lg:table-cell">Platform</TableHead>}
-                    <TableHead className="px-4 py-3 text-right"><span className="sr-only">Actions</span></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {paginatedInvs.map((inv, i) => (
-                    <TableRow key={i} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
-                      <TableCell className="px-4 py-3 text-xs font-semibold text-slate-900 dark:text-white">{inv.displayName}</TableCell>
-                      <TableCell className="hidden px-4 py-3 text-xs font-normal text-slate-500 sm:table-cell">{inv.email}</TableCell>
-                      <TableCell className="px-4 py-3"><Badge variant="secondary">{inv.role}</Badge></TableCell>
-                      {profile.isSuperAdmin && (
-                        <TableCell className="hidden px-4 py-3 text-xs font-medium text-slate-500 lg:table-cell">
-                          {platforms.find(p => p.id === inv.platformId)?.name || 'No platform'}
-                        </TableCell>
-                      )}
-                      <TableCell className="px-4 py-3 text-right">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-8 rounded-lg text-xs font-semibold"
-                          disabled={resendingEmail === inv.email}
-                          onClick={() => handleResendInvite(inv.email)}
-                        >
-                          {resendingEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="h-3 w-3 animate-spin" /> : <><span className="sm:hidden">Resend</span><span className="hidden sm:inline">Resend invite</span></>}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {paginatedInvs.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={profile.isSuperAdmin ? 5 : 4} className="h-32 text-center text-slate-400 font-medium text-xs">
-                        No pending invites. Use "Invite user" on the Users page to add someone.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-
-              {totalInvitePages > 1 && (
-                <div className="flex items-center justify-between p-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/20">
-                  <span className="text-xs text-slate-500 font-medium pl-2">
-                    Page {invitePage} of {totalInvitePages}
+          <>
+            {isSuperAdminScoped && (
+              <SuperAdminAccountFilterBar
+                profile={profile}
+                selectedIds={selectedAccountIds}
+                onChange={onChangeSuperAdminAccountIds!}
+                contextLabel="Pending invites"
+              />
+            )}
+            {needsAccountSelection ? (
+              <SuperAdminAccountGate
+                profile={profile}
+                pageLabel="pending invites"
+                onSelectIds={onChangeSuperAdminAccountIds!}
+              />
+            ) : (
+              <Card className="overflow-hidden py-0 gap-0">
+                <CardHeader className="p-4 sm:px-5 sm:py-3.5 border-b border-[#1C2B33]/[0.07] dark:border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <span className="hidden text-xs font-semibold text-[#5F6C7B] sm:inline dark:text-slate-400">
+                    <strong className="tabular-nums text-[#1C2B33] dark:text-white">{filteredInvs.length}</strong> pending {filteredInvs.length === 1 ? 'invitation' : 'invitations'} · links expire after 7 days
                   </span>
-                  <div className="flex items-center gap-1.5 pr-2">
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="rounded-lg h-7 w-7 p-0"
-                      disabled={invitePage === 1}
-                      onClick={() => setInvitePage(p => Math.max(1, p - 1))}
-                    >
-                      <FontAwesomeIcon icon={faChevronLeft} className="h-2.5 w-2.5" />
-                    </Button>
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 min-w-[20px] text-center">{invitePage}</span>
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="rounded-lg h-7 w-7 p-0"
-                      disabled={invitePage === totalInvitePages}
-                      onClick={() => setInvitePage(p => Math.min(totalInvitePages, p + 1))}
-                    >
-                      <FontAwesomeIcon icon={faChevronRight} className="h-2.5 w-2.5" />
-                    </Button>
+                  <div className="relative w-full sm:max-w-xs shrink-0">
+                    <FontAwesomeIcon icon={faSearch} className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
+                    <Input 
+                      placeholder="Search invitations..." 
+                      className="h-9 pl-8 text-xs font-semibold rounded-xl" 
+                      value={inviteSearch} 
+                      onChange={(e) => { setInviteSearch(e.target.value); setInvitePage(1); }} 
+                    />
                   </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <Table className="max-sm:[&_td]:px-2.5 max-sm:[&_th]:px-2.5">
+                    <TableHeader>
+                      <TableRow className="bg-slate-50/70 dark:bg-slate-800/40">
+                        <TableHead className="px-4 py-3">Name</TableHead>
+                        <TableHead className="hidden px-4 py-3 sm:table-cell">Email</TableHead>
+                        <TableHead className="px-4 py-3">Role</TableHead>
+                        {isSuperAdminScoped && <TableHead className="hidden px-4 py-3 md:table-cell">Invited by</TableHead>}
+                        {profile.isSuperAdmin && <TableHead className="hidden px-4 py-3 lg:table-cell">Platform</TableHead>}
+                        <TableHead className="px-4 py-3 text-right"><span className="sr-only">Actions</span></TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {pendingInvitesQuery.isPending && pendingSource.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={isSuperAdminScoped ? 6 : profile.isSuperAdmin ? 5 : 4} className="h-32 text-center text-slate-400 font-medium text-xs">
+                            Loading pending invitations…
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        <>
+                          {paginatedInvs.map((inv, i) => {
+                            const inviter = inv.landlordId ? accountLookup.get(inv.landlordId) : undefined;
+                            const inviterName =
+                              inv.landlordId === profile.uid
+                                ? `${profile.displayName || 'You'} (You)`
+                                : inviter?.displayName || inviter?.email || '—';
+                            return (
+                              <TableRow key={inv.email ?? i} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
+                                <TableCell className="px-4 py-3 text-xs font-semibold text-slate-900 dark:text-white">{inv.displayName}</TableCell>
+                                <TableCell className="hidden px-4 py-3 text-xs font-normal text-slate-500 sm:table-cell">{inv.email}</TableCell>
+                                <TableCell className="px-4 py-3"><Badge variant="secondary">{inv.role}</Badge></TableCell>
+                                {isSuperAdminScoped && (
+                                  <TableCell className="hidden px-4 py-3 text-xs font-medium text-slate-600 dark:text-slate-300 md:table-cell">
+                                    {inviterName}
+                                  </TableCell>
+                                )}
+                                {profile.isSuperAdmin && (
+                                  <TableCell className="hidden px-4 py-3 text-xs font-medium text-slate-500 lg:table-cell">
+                                    {platforms.find(p => p.id === inv.platformId)?.name || 'No platform'}
+                                  </TableCell>
+                                )}
+                                <TableCell className="px-4 py-3 text-right">
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-8 rounded-lg text-xs font-semibold"
+                                    disabled={resendingEmail === inv.email}
+                                    onClick={() => handleResendInvite(inv.email)}
+                                  >
+                                    {resendingEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="h-3 w-3 animate-spin" /> : <><span className="sm:hidden">Resend</span><span className="hidden sm:inline">Resend invite</span></>}
+                                  </Button>
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                          {paginatedInvs.length === 0 && (
+                            <TableRow>
+                              <TableCell colSpan={isSuperAdminScoped ? 6 : profile.isSuperAdmin ? 5 : 4} className="h-32 text-center text-slate-400 font-medium text-xs">
+                                {isSuperAdminScoped
+                                  ? 'No pending invites for the selected account(s).'
+                                  : 'No pending invites. Use "Invite user" on the Users page to add someone.'}
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </>
+                      )}
+                    </TableBody>
+                  </Table>
+
+                  <div className="px-4 pb-4 sm:px-5">
+                    <Pagination
+                      page={invitePage}
+                      pageCount={Math.max(1, totalInvitePages)}
+                      total={filteredInvs.length}
+                      pageSize={10}
+                      onPageChange={setInvitePage}
+                      label="pending invites"
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+          </>
         )}
 
         {/* ── ASSETS TAB ── */}
         {activeTab === 'properties' && (
-          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-          <Card className="border-none shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:bg-zinc-900 rounded-3xl overflow-hidden">
-            <CardHeader className="p-4 sm:p-8 border-b border-zinc-50 dark:border-zinc-800">
-              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-                <div className="max-sm:hidden">
-                  <CardTitle className="text-xl font-black">Properties</CardTitle>
-                  <CardDescription className="font-medium text-zinc-500">Every unit with its landlord, price and status.</CardDescription>
+          <div className="space-y-5 animate-in fade-in duration-300">
+          <Card className="overflow-hidden py-0 gap-0">
+            <CardHeader className="border-b border-[#1C2B33]/[0.07] px-4 py-3.5 dark:border-white/[0.07] sm:px-5">
+              <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+                {/* Status filter pills (Ads Manager style) */}
+                <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter properties by status">
+                  {(
+                    [
+                      { id: 'all', label: 'All', count: propertyStatusCounts.all },
+                      { id: 'available', label: 'Available', count: propertyStatusCounts.available },
+                      { id: 'rented', label: 'Rented', count: propertyStatusCounts.rented },
+                      { id: 'booked', label: 'Booked', count: propertyStatusCounts.booked },
+                    ] as const
+                  ).map((chip) => {
+                    const active = adminPropertyStatusFilter === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setAdminPropertyStatusFilter(chip.id);
+                          setAdminPropertyPage(1);
+                        }}
+                        className={`inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
+                          active
+                            ? 'bg-gradient-to-r from-violet-700 via-purple-600 to-fuchsia-600 text-white shadow-xs shadow-violet-700/20'
+                            : 'text-[#5D5A73] hover:bg-[#F4F3F8] hover:text-[#161426] dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
+                        }`}
+                      >
+                        {chip.label}
+                        <span className="tabular-nums opacity-70">{chip.count}</span>
+                      </button>
+                    );
+                  })}
                 </div>
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-wrap">
-                  <div className="relative w-full sm:max-w-xs shrink-0">
-                    <FontAwesomeIcon icon={faSearch} className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-zinc-400" />
-                    <Input 
-                      placeholder="Search properties..." 
-                      className="h-9 pl-8 text-xs font-bold rounded-xl border-zinc-200" 
-                      value={adminPropertySearch} 
-                      onChange={(e) => { setAdminPropertySearch(e.target.value); setAdminPropertyPage(1); }} 
+
+                {/* Search + Action toolbar */}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="relative w-full sm:w-60">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8A94A6]" />
+                    <Input
+                      placeholder="Search properties, areas…"
+                      className="h-8.5 pl-8.5 text-xs"
+                      value={adminPropertySearch}
+                      onChange={(e) => { setAdminPropertySearch(e.target.value); setAdminPropertyPage(1); }}
                     />
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Dialog open={isBulkAddOpen} onOpenChange={setIsBulkAddOpen}>
-                      <DialogTrigger render={<Button className="gap-1 rounded-xl bg-zinc-100 px-2 font-bold text-zinc-900 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-100 sm:gap-2 sm:px-3" />}>
-                        <FontAwesomeIcon icon={faTools} className="h-3 w-3 sm:mr-2" />
-                        <span className="sm:hidden">Bulk</span><span className="hidden sm:inline">Bulk Add</span>
+                      <DialogTrigger render={<Button variant="outline" size="sm" className="gap-1.5" />}>
+                        <Layers className="h-3.5 w-3.5 text-[#5F6C7B]" />
+                        <span className="sm:hidden">Bulk</span><span className="hidden sm:inline">Bulk add</span>
                       </DialogTrigger>
-                      <DialogContent className="sm:max-w-[700px] p-0 rounded-3xl border-none bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-                        <div className="p-6 border-b border-zinc-100 dark:border-zinc-800">
-                          <DialogTitle className="text-xl font-black">Bulk Add Units</DialogTitle>
-                          <DialogDescription className="font-medium text-zinc-500">Add several units to a building at once.</DialogDescription>
+                      <DialogContent className="sm:max-w-[640px] p-0 gap-0 overflow-hidden flex flex-col max-h-[90vh]">
+                        <div className="px-6 py-4 border-b border-[#1C2B33]/[0.08] dark:border-white/[0.08]">
+                          <DialogTitle className="text-base font-semibold">Bulk add units</DialogTitle>
+                          <DialogDescription className="text-xs text-[#5F6C7B] mt-0.5">Generate multiple numbered units inside an existing building.</DialogDescription>
                         </div>
-                        <div className="p-6 overflow-y-auto space-y-6 flex-1">
+                        <div className="p-6 overflow-y-auto space-y-5 flex-1">
                           <div className="grid sm:grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Landlord *</label>
+                            <div className="space-y-1.5">
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Landlord <span className="text-rose-500">*</span></label>
                               <Select value={bulkAddForm.landlordId} onValueChange={(val) => setBulkAddForm({ ...bulkAddForm, landlordId: val })}>
-                                <SelectTrigger className="h-12 rounded-xl">
+                                <SelectTrigger className="h-9.5 rounded-lg">
                                   <SelectValue placeholder="Select landlord" />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -1577,331 +1870,541 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                                 </SelectContent>
                               </Select>
                             </div>
-                            <div className="space-y-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Building</label>
+                            <div className="space-y-1.5">
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Building</label>
                               <Select value={bulkAddForm.buildingId} onValueChange={(val) => setBulkAddForm({ ...bulkAddForm, buildingId: val })}>
-                                <SelectTrigger className="h-12 rounded-xl">
+                                <SelectTrigger className="h-9.5 rounded-lg">
                                   <SelectValue placeholder="Select building" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="none">No Building (Standalone)</SelectItem>
+                                  <SelectItem value="none">No building (standalone)</SelectItem>
                                   {buildings.map(b => (
                                     <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>
                                   ))}
                                 </SelectContent>
                               </Select>
                             </div>
-                            <div className="space-y-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Unit Type</label>
+                            <div className="space-y-1.5">
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Unit type</label>
                               <Select value={bulkAddForm.type} onValueChange={(val: any) => setBulkAddForm({ ...bulkAddForm, type: val })}>
-                                <SelectTrigger className="h-12 rounded-xl">
+                                <SelectTrigger className="h-9.5 rounded-lg">
                                   <SelectValue placeholder="Type" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="residential">Residential</SelectItem>
-                                  <SelectItem value="commercial">Commercial</SelectItem>
-                                  <SelectItem value="bnb">BNB / Daily</SelectItem>
+                                  <SelectItem value="residential">Home (monthly)</SelectItem>
+                                  <SelectItem value="commercial">Commercial (monthly)</SelectItem>
+                                  <SelectItem value="bnb">Short stay (daily)</SelectItem>
                                 </SelectContent>
                               </Select>
                             </div>
-                            <div className="space-y-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Base Price (Ksh)</label>
-                              <Input type="number" className="h-12 rounded-xl" value={bulkAddForm.price} onChange={e => setBulkAddForm({...bulkAddForm, price: e.target.value})} placeholder="e.g. 50000" />
-                            </div>
-                          </div>
-                          
-                          <div className="grid sm:grid-cols-3 gap-4 p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950">
-                            <div className="space-y-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Prefix</label>
-                              <Input className="h-12 rounded-xl" value={bulkAddForm.prefix} onChange={e => setBulkAddForm({...bulkAddForm, prefix: e.target.value})} placeholder="A-" />
-                            </div>
-                            <div className="space-y-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Start #</label>
-                              <Input type="number" className="h-12 rounded-xl" value={bulkAddForm.startNumber} onChange={e => setBulkAddForm({...bulkAddForm, startNumber: parseInt(e.target.value) || 1})} placeholder="101" />
-                            </div>
-                            <div className="space-y-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Count</label>
-                              <Input type="number" className="h-12 rounded-xl" value={bulkAddForm.count} onChange={e => setBulkAddForm({...bulkAddForm, count: parseInt(e.target.value) || 10})} placeholder="10" />
+                            <div className="space-y-1.5">
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Base rent (KES)</label>
+                              <div className="relative">
+                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KES</span>
+                                <Input type="number" className="pl-11 tabular-nums" value={bulkAddForm.price} onChange={e => setBulkAddForm({...bulkAddForm, price: e.target.value})} placeholder="50,000" />
+                              </div>
                             </div>
                           </div>
 
-                          <div className="space-y-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Shared Amenities (comma separated)</label>
-                            <Input className="h-12 rounded-xl" value={bulkAddForm.amenities} onChange={e => setBulkAddForm({...bulkAddForm, amenities: e.target.value})} placeholder="e.g. WiFi, Desk, AC" />
+                          <div className="grid sm:grid-cols-3 gap-3.5 p-4 rounded-xl bg-[#F7F8FA] border border-[#1C2B33]/[0.06] dark:bg-white/[0.03] dark:border-white/[0.06]">
+                            <div className="space-y-1.5">
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Unit prefix</label>
+                              <Input value={bulkAddForm.prefix} onChange={e => setBulkAddForm({...bulkAddForm, prefix: e.target.value})} placeholder="A-" />
+                            </div>
+                            <div className="space-y-1.5">
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Start number</label>
+                              <Input type="number" className="tabular-nums" value={bulkAddForm.startNumber} onChange={e => setBulkAddForm({...bulkAddForm, startNumber: parseInt(e.target.value) || 1})} placeholder="101" />
+                            </div>
+                            <div className="space-y-1.5">
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Total units</label>
+                              <Input type="number" className="tabular-nums" value={bulkAddForm.count} onChange={e => setBulkAddForm({...bulkAddForm, count: parseInt(e.target.value) || 10})} placeholder="10" />
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Shared amenities</label>
+                            <Input value={bulkAddForm.amenities} onChange={e => setBulkAddForm({...bulkAddForm, amenities: e.target.value})} placeholder="WiFi, Borehole, Backup generator, Parking" />
                           </div>
                         </div>
-                        <div className="p-6 border-t border-zinc-100 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/50 flex justify-end gap-3">
-                          <Button variant="ghost" onClick={() => setIsBulkAddOpen(false)}>Cancel</Button>
-                          <Button onClick={handleBulkAddProperties} disabled={busyAction !== null} className="bg-zinc-950 text-white hover:bg-zinc-800">Generate {bulkAddForm.count} Units</Button>
+                        <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
+                          <Button variant="ghost" size="sm" onClick={() => setIsBulkAddOpen(false)}>Cancel</Button>
+                          <Button size="sm" onClick={handleBulkAddProperties} disabled={busyAction !== null}>Generate {bulkAddForm.count} units</Button>
                         </div>
                       </DialogContent>
                     </Dialog>
 
                     <Dialog open={isAddBuildingOpen} onOpenChange={setIsAddBuildingOpen}>
-                      <DialogTrigger render={<Button className="gap-1 rounded-xl bg-zinc-100 px-2 font-bold text-zinc-900 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-100 sm:gap-2 sm:px-3" />}>
-                        <FontAwesomeIcon icon={faPlus} className="h-3 w-3 sm:mr-2" />
+                      <DialogTrigger render={<Button variant="outline" size="sm" className="gap-1.5" />}>
+                        <Building2 className="h-3.5 w-3.5 text-[#5F6C7B]" />
                         Building
                       </DialogTrigger>
-                      <DialogContent className="rounded-3xl border-none shadow-2xl bg-white dark:bg-zinc-900">
-                        <DialogHeader>
-                          <DialogTitle className="text-xl font-black">Add New Building</DialogTitle>
-                          <DialogDescription className="font-medium text-zinc-500">Group units under one building.</DialogDescription>
-                        </DialogHeader>
-                        <div className="grid gap-4 py-4">
-                          <div className="grid gap-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Building Name</label>
-                            <Input className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800" value={buildingForm.name} onChange={e => setBuildingForm({...buildingForm, name: e.target.value})} placeholder="Sunset Apartments" />
+                      <DialogContent className="sm:max-w-lg p-0 gap-0 overflow-hidden">
+                        <div className="px-6 py-4 border-b border-[#1C2B33]/[0.08] dark:border-white/[0.08]">
+                          <DialogTitle className="text-base font-semibold">Add new building</DialogTitle>
+                          <DialogDescription className="text-xs text-[#5F6C7B] mt-0.5">Group multiple units under one physical building.</DialogDescription>
+                        </div>
+                        <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Building name <span className="text-rose-500">*</span></label>
+                            <Input value={buildingForm.name} onChange={e => setBuildingForm({...buildingForm, name: e.target.value})} placeholder="e.g. Sunset Apartments" />
                           </div>
-                          <div className="grid gap-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Address</label>
-                            <Input className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800" value={buildingForm.address} onChange={e => setBuildingForm({...buildingForm, address: e.target.value})} placeholder="123 Main St" />
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Address / Area</label>
+                            <Input value={buildingForm.address} onChange={e => setBuildingForm({...buildingForm, address: e.target.value})} placeholder="e.g. Kilimani, Nairobi" />
                           </div>
                           <MapPicker
                             value={buildingForm.latitude === null || buildingForm.longitude === null ? null : { latitude: buildingForm.latitude, longitude: buildingForm.longitude }}
                             onChange={({ latitude, longitude }) => setBuildingForm({ ...buildingForm, latitude, longitude })}
                             onClear={() => setBuildingForm({ ...buildingForm, latitude: null, longitude: null })}
                           />
-<div className="grid gap-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Assign Landlord</label>
-                            <select className="h-12 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm font-semibold focus:ring-2 focus:ring-zinc-400 outline-none" value={buildingForm.landlordId} onChange={e => setBuildingForm({...buildingForm, landlordId: e.target.value})}>
-                              <option value="">Select a Landlord...</option>
-                              <option value={profile.uid}>Self ({profile.displayName})</option>
-                              {users.filter(u => u.role === 'landlord').map(u => (
-                                <option key={u.uid} value={u.uid}>{u.displayName} ({u.email})</option>
-                              ))}
-                            </select>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Assign landlord</label>
+                            <Select value={buildingForm.landlordId} onValueChange={(val) => setBuildingForm({ ...buildingForm, landlordId: val })}>
+                              <SelectTrigger className="h-9.5 rounded-lg">
+                                <SelectValue placeholder="Select a landlord…" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value={profile.uid}>Self ({profile.displayName})</SelectItem>
+                                {users.filter(u => u.role === 'landlord').map(u => (
+                                  <SelectItem key={u.uid} value={u.uid}>{u.displayName} ({u.email})</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                           </div>
                         </div>
-                        <DialogFooter>
-                            <Button variant="ghost" className="font-bold rounded-xl h-12" onClick={() => setIsAddBuildingOpen(false)}>Cancel</Button>
-                            <Button className="font-black rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white dark:bg-white dark:text-zinc-900 h-12 px-6" onClick={handleAddBuilding} disabled={busyAction !== null}>Add Building</Button>
-                          </DialogFooter>
-                        </DialogContent>
-                      </Dialog>
+                        <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
+                          <Button variant="ghost" size="sm" onClick={() => setIsAddBuildingOpen(false)}>Cancel</Button>
+                          <Button size="sm" onClick={handleAddBuilding} disabled={busyAction !== null}>Add building</Button>
+                        </div>
+                      </DialogContent>
+                    </Dialog>
 
-                      <Dialog open={isEditBuildingOpen} onOpenChange={setIsEditBuildingOpen}>
-                        <DialogContent className="rounded-3xl border-none shadow-2xl bg-white dark:bg-zinc-900">
-                          <DialogHeader>
-                            <DialogTitle className="text-xl font-black">Edit building</DialogTitle>
-                            <DialogDescription className="font-medium text-zinc-500">Change the building's name or address.</DialogDescription>
-                          </DialogHeader>
-                          <div className="grid gap-4 py-4">
-                            <div className="grid gap-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Building name *</label>
-                              <Input className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800" value={editBuildingForm.name} onChange={e => setEditBuildingForm({...editBuildingForm, name: e.target.value})} placeholder="e.g. Sunset Apartments" />
-                            </div>
-                            <div className="grid gap-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Address / Location</label>
-                              <Input className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800" value={editBuildingForm.address} onChange={e => setEditBuildingForm({...editBuildingForm, address: e.target.value})} placeholder="123 Sunset Blvd" />
-                            </div>
-                            <MapPicker
-                              value={editBuildingForm.latitude === null || editBuildingForm.longitude === null ? null : { latitude: editBuildingForm.latitude, longitude: editBuildingForm.longitude }}
-                              onChange={({ latitude, longitude }) => setEditBuildingForm({ ...editBuildingForm, latitude, longitude })}
-                              onClear={() => setEditBuildingForm({ ...editBuildingForm, latitude: null, longitude: null })}
+                    <Dialog open={isEditBuildingOpen} onOpenChange={setIsEditBuildingOpen}>
+                      <DialogContent className="sm:max-w-lg p-0 gap-0 overflow-hidden">
+                        <div className="px-6 py-4 border-b border-[#1C2B33]/[0.08] dark:border-white/[0.08]">
+                          <DialogTitle className="text-base font-semibold">Edit building</DialogTitle>
+                          <DialogDescription className="text-xs text-[#5F6C7B] mt-0.5">Update the building&apos;s name, address, or map location.</DialogDescription>
+                        </div>
+                        <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Building name <span className="text-rose-500">*</span></label>
+                            <Input value={editBuildingForm.name} onChange={e => setEditBuildingForm({...editBuildingForm, name: e.target.value})} placeholder="e.g. Sunset Apartments" />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Address / Location</label>
+                            <Input value={editBuildingForm.address} onChange={e => setEditBuildingForm({...editBuildingForm, address: e.target.value})} placeholder="123 Sunset Blvd" />
+                          </div>
+                          <MapPicker
+                            value={editBuildingForm.latitude === null || editBuildingForm.longitude === null ? null : { latitude: editBuildingForm.latitude, longitude: editBuildingForm.longitude }}
+                            onChange={({ latitude, longitude }) => setEditBuildingForm({ ...editBuildingForm, latitude, longitude })}
+                            onClear={() => setEditBuildingForm({ ...editBuildingForm, latitude: null, longitude: null })}
+                          />
+                        </div>
+                        <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
+                          <Button variant="ghost" size="sm" onClick={() => setIsEditBuildingOpen(false)}>Cancel</Button>
+                          <Button size="sm" onClick={handleUpdateBuilding} disabled={busyAction !== null}>Save changes</Button>
+                        </div>
+                      </DialogContent>
+                    </Dialog>
+
+                    {/* Meta-Grade Add New Property Dialog */}
+                    <Dialog open={isAddPropertyOpen} onOpenChange={setIsAddPropertyOpen}>
+                      <DialogTrigger render={<Button size="sm" className="gap-1.5" />}>
+                        <Plus className="h-3.5 w-3.5" />
+                        <span className="sm:hidden">Add</span><span className="hidden sm:inline">Add property</span>
+                      </DialogTrigger>
+                      <DialogContent className="sm:max-w-[520px] p-0 gap-0 overflow-hidden flex flex-col max-h-[90vh]">
+                        <div className="px-6 py-4 border-b border-[#1C2B33]/[0.08] dark:border-white/[0.08]">
+                          <DialogTitle className="text-base font-semibold">Add new property</DialogTitle>
+                          <DialogDescription className="text-xs text-[#5F6C7B] mt-0.5">
+                            Create a single rental unit or listing. Vacant units appear automatically on public search.
+                          </DialogDescription>
+                        </div>
+
+                        <div className="p-6 space-y-4 overflow-y-auto flex-1">
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">
+                              Property title <span className="text-rose-500">*</span>
+                            </label>
+                            <Input
+                              value={propertyForm.title}
+                              onChange={e => setPropertyForm({ ...propertyForm, title: e.target.value })}
+                              placeholder="e.g. 2 Bedroom Apartment, Kilimani"
                             />
                           </div>
-                          <DialogFooter>
-                            <Button variant="ghost" className="font-bold rounded-xl h-12" onClick={() => setIsEditBuildingOpen(false)}>Cancel</Button>
-                            <Button className="font-black rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white dark:bg-white dark:text-zinc-900 h-12 px-6" onClick={handleUpdateBuilding} disabled={busyAction !== null}>Save Changes</Button>
-                          </DialogFooter>
-                        </DialogContent>
-                      </Dialog>
 
-                      <Dialog open={isAddPropertyOpen} onOpenChange={setIsAddPropertyOpen}>
-                      <DialogTrigger render={<Button className="gap-1 rounded-xl bg-zinc-950 px-2 font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-955 sm:gap-2 sm:px-3" />}>
-                        <FontAwesomeIcon icon={faPlus} className="h-3 w-3 sm:mr-2" />
-                        <span className="sm:hidden">Add</span><span className="hidden sm:inline">Property</span>
-                      </DialogTrigger>
-                      <DialogContent className="rounded-3xl border-none shadow-2xl bg-white dark:bg-zinc-900 max-w-[500px]">
-                        <DialogHeader>
-                          <DialogTitle className="text-xl font-black">Add New Property</DialogTitle>
-                          <DialogDescription className="font-medium text-zinc-500">Add a single unit.</DialogDescription>
-                        </DialogHeader>
-                        <div className="grid gap-4 py-4 max-h-[60vh] overflow-y-auto pr-2">
-                          <div className="grid gap-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Title</label>
-                            <Input className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800" value={propertyForm.title} onChange={e => setPropertyForm({...propertyForm, title: e.target.value})} placeholder="Cozy 2BHK" />
-                          </div>
-                          <div className="grid gap-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Description</label>
-                            <Input className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800" value={propertyForm.description} onChange={e => setPropertyForm({...propertyForm, description: e.target.value})} placeholder="Spacious and sunny..." />
-                          </div>
-                          <div className="grid gap-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Location</label>
-                            <Input className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800" value={propertyForm.location} onChange={e => setPropertyForm({...propertyForm, location: e.target.value})} placeholder="Nairobi" />
-                          </div>
-                          <div className="grid grid-cols-2 gap-4">
-                            <div className="grid gap-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Type</label>
-                              <select className="h-12 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm font-semibold focus:ring-2 focus:ring-zinc-400 outline-none" value={propertyForm.type} onChange={e => setPropertyForm({...propertyForm, type: e.target.value})}>
-                                <option value="residential">Residential</option>
-                                <option value="commercial">Commercial</option>
-                                <option value="bnb">Airbnb</option>
-                              </select>
-                            </div>
-                            <div className="grid gap-2">
-                              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Price (KES)</label>
-                              <Input className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800" type="number" value={propertyForm.price} onChange={e => setPropertyForm({...propertyForm, price: e.target.value})} placeholder="25000" />
+                          {/* Segmented Property Type Picker */}
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Property type</label>
+                            <div className="grid grid-cols-3 gap-2">
+                              {PROPERTY_TYPE_OPTIONS.map((opt) => {
+                                const Icon = opt.icon;
+                                const selected = propertyForm.type === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => setPropertyForm({ ...propertyForm, type: opt.id })}
+                                    className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                                      selected
+                                        ? 'border-violet-600 bg-violet-600/[0.09] text-violet-800 dark:border-violet-400 dark:bg-violet-500/15 dark:text-violet-300'
+                                        : 'border-[#D5D2E3] bg-white text-[#5D5A73] hover:bg-[#F8F7FC] hover:text-[#161426] dark:border-white/12 dark:bg-[#161722] dark:text-slate-400'
+                                    }`}
+                                  >
+                                    <Icon className="h-3.5 w-3.5" />
+                                    {opt.label}
+                                  </button>
+                                );
+                              })}
                             </div>
                           </div>
-                          <div className="grid gap-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Assign Landlord</label>
-                            <select className="h-12 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm font-semibold focus:ring-2 focus:ring-zinc-400 outline-none" value={propertyForm.landlordId} onChange={e => setPropertyForm({...propertyForm, landlordId: e.target.value})}>
-                              <option value="">Select a Landlord...</option>
-                              <option value={profile.uid}>Self ({profile.displayName})</option>
-                              {users.filter(u => u.role === 'landlord').map(u => (
-                                <option key={u.uid} value={u.uid}>{u.displayName} ({u.email})</option>
-                              ))}
-                            </select>
+
+                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <div className="space-y-1.5">
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">
+                                Location <span className="text-rose-500">*</span>
+                              </label>
+                              <div className="relative">
+                                <MapPin className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8A94A6]" />
+                                <Input
+                                  className="pl-8.5"
+                                  value={propertyForm.location}
+                                  onChange={e => setPropertyForm({ ...propertyForm, location: e.target.value })}
+                                  placeholder="e.g. Westlands, Nairobi"
+                                />
+                              </div>
+                            </div>
+                            <div className="space-y-1.5">
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">
+                                {propertyForm.type === 'bnb' ? 'Nightly rate' : 'Monthly rent'} <span className="text-rose-500">*</span>
+                              </label>
+                              <div className="relative">
+                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KES</span>
+                                <Input
+                                  type="number"
+                                  className="pl-11 pr-14 tabular-nums"
+                                  value={propertyForm.price}
+                                  onChange={e => setPropertyForm({ ...propertyForm, price: e.target.value })}
+                                  placeholder="25,000"
+                                />
+                                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-[#8A94A6]">
+                                  {propertyForm.type === 'bnb' ? '/night' : '/mo'}
+                                </span>
+                              </div>
+                            </div>
                           </div>
-                          <div className="grid gap-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Images</label>
-                            <Input type="file" multiple accept="image/*" onChange={handleImageUpload} disabled={isUploading} className="file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" />
-                            {isUploading && <p className="text-xs text-blue-500 font-bold mt-1 animate-pulse">Uploading images...</p>}
-                            {propertyForm.images && <p className="text-[10px] text-zinc-500 font-bold">{propertyForm.images.split(',').filter(x => x).length} images attached</p>}
+
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Assign landlord</label>
+                            <Select
+                              value={propertyForm.landlordId}
+                              onValueChange={(val) => setPropertyForm({ ...propertyForm, landlordId: val })}
+                            >
+                              <SelectTrigger className="h-9.5 rounded-lg">
+                                <SelectValue placeholder="Select a landlord…" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value={profile.uid}>Self ({profile.displayName})</SelectItem>
+                                {users.filter(u => u.role === 'landlord').map(u => (
+                                  <SelectItem key={u.uid} value={u.uid}>{u.displayName} ({u.email})</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-2">
+                            <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Description</label>
+                            <PropertyDescriptionPresets
+                              type={propertyForm.type as 'residential' | 'commercial' | 'bnb'}
+                              location={propertyForm.location}
+                              description={propertyForm.description}
+                              onChangeDescription={(next) => setPropertyForm((prev) => ({ ...prev, description: next }))}
+                            />
+                            <Textarea
+                              className="min-h-[76px] rounded-lg border-[#D0D5DD] text-sm dark:border-white/12 dark:bg-[#16191D]"
+                              value={propertyForm.description}
+                              onChange={e => setPropertyForm({ ...propertyForm, description: e.target.value })}
+                              placeholder="Spacious, natural light, backup water, parking…"
+                            />
+                          </div>
+
+                          {/* Custom Drag/Click Photo Dropzone with Thumbnails */}
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Photos</label>
+                              {parseImageList(propertyForm.images).length > 0 && (
+                                <span className="text-[11px] font-medium text-[#5F6C7B]">
+                                  {parseImageList(propertyForm.images).length} attached
+                                </span>
+                              )}
+                            </div>
+                            {parseImageList(propertyForm.images).length > 0 && (
+                              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                                {parseImageList(propertyForm.images).map((url, idx) => (
+                                  <div key={`${url}-${idx}`} className="group relative aspect-[4/3] overflow-hidden rounded-lg border border-[#221844]/[0.08] bg-[#F8F7FC] dark:border-white/10 dark:bg-white/5">
+                                    <img src={resolveMediaUrl(url)} alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" />
+                                    <button
+                                      type="button"
+                                      aria-label="Remove photo"
+                                      onClick={() => {
+                                        const next = parseImageList(propertyForm.images).filter((_, i) => i !== idx);
+                                        setPropertyForm({ ...propertyForm, images: next.join(', ') });
+                                      }}
+                                      className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white opacity-90 transition hover:bg-black"
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                    </button>
+                                    {idx === 0 && (
+                                      <span className="absolute bottom-1 left-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                        Cover
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            <PhotoCaptureControl
+                              variant="tile"
+                              multiple
+                              defaultFacingMode="environment"
+                              uploading={isUploading}
+                              uploadLabel={parseImageList(propertyForm.images).length > 0 ? 'Upload more' : 'Upload photos'}
+                              captureLabel="Take photo"
+                              onFiles={handleImageUploadFiles}
+                            />
                           </div>
                         </div>
-                        <DialogFooter className="mt-2">
-                          <Button variant="ghost" className="font-bold rounded-xl h-12" onClick={() => setIsAddPropertyOpen(false)}>Cancel</Button>
-                          <Button className="font-black rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white dark:bg-white dark:text-zinc-900 h-12 px-6" onClick={handleAddProperty} disabled={busyAction !== null}>Add Property</Button>
-                        </DialogFooter>
+
+                        <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex items-center justify-end gap-2">
+                          <Button variant="ghost" size="sm" onClick={() => setIsAddPropertyOpen(false)}>Cancel</Button>
+                          <Button size="sm" onClick={handleAddProperty} disabled={busyAction !== null || isUploading}>
+                            Add property
+                          </Button>
+                        </div>
                       </DialogContent>
                     </Dialog>
                   </div>
                 </div>
               </div>
             </CardHeader>
+
             <CardContent className="p-0">
-              <Table className="max-sm:[&_td]:px-2.5 max-sm:[&_th]:px-2.5">
+              <Table className="max-sm:[&_td]:px-3 max-sm:[&_th]:px-3">
                 <TableHeader>
-                  <TableRow className="bg-zinc-50/50 dark:bg-zinc-800/50 hover:bg-transparent border-none">
-                    <TableHead className="px-3 py-4 font-black text-[10px] uppercase tracking-widest text-zinc-400 sm:px-8">Property</TableHead>
-                    <TableHead className="hidden py-4 font-black text-[10px] uppercase tracking-widest text-zinc-400 md:table-cell">Coordinates</TableHead>
-                    <TableHead className="hidden py-4 font-black text-[10px] uppercase tracking-widest text-zinc-400 md:table-cell">Valuation</TableHead>
-                    <TableHead className="hidden py-4 font-black text-[10px] uppercase tracking-widest text-zinc-400 sm:table-cell">Status</TableHead>
-                    {profile.isSuperAdmin && <TableHead className="hidden py-4 font-black text-[10px] uppercase tracking-widest text-zinc-400 lg:table-cell">Platform</TableHead>}
-                    <TableHead className="px-2 py-4 text-right font-black text-[10px] uppercase tracking-widest text-zinc-400 sm:px-8"><span className="sr-only">Actions</span></TableHead>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="px-4 sm:px-5">Property</TableHead>
+                    <TableHead className="hidden md:table-cell">Landlord</TableHead>
+                    <TableHead className="hidden text-right md:table-cell">Rate</TableHead>
+                    <TableHead className="hidden sm:table-cell">Status</TableHead>
+                    {profile.isSuperAdmin && <TableHead className="hidden lg:table-cell">Platform</TableHead>}
+                    <TableHead className="px-4 text-right sm:px-5"><span className="sr-only">Actions</span></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {paginatedProps.map((p, i) => (
-                    <TableRow key={i} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30 transition-colors border-zinc-50 dark:border-zinc-800">
-                      <TableCell className="max-w-[11rem] whitespace-normal px-3 py-4 text-sm font-bold sm:max-w-none sm:whitespace-nowrap sm:px-8 sm:py-5">{p.title}</TableCell>
-                      <TableCell className="hidden text-xs font-medium md:table-cell">{p.location}</TableCell>
-                      <TableCell className="hidden text-xs font-black text-zinc-700 md:table-cell">KES {p.price?.toLocaleString()}</TableCell>
-                      <TableCell className="hidden sm:table-cell">
-                        <Badge variant="outline" className={`rounded-lg px-2 py-0.5 font-black uppercase text-[9px] border-none ${p.status === 'available' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
-                          {p.status}
-                        </Badge>
-                      </TableCell>
-                      {profile.isSuperAdmin && (
-                        <TableCell className="hidden text-[10px] font-black uppercase tracking-tighter text-zinc-400 lg:table-cell">
-                          {platforms.find(plat => plat.id === p.platformId)?.name || 'No platform'}
+                  {paginatedProps.map((p) => {
+                    const typeInfo = propertyTypeMeta(p.type);
+                    const TypeIcon = typeInfo.icon;
+                    const coverUrl = parseImageList(p.images)[0];
+                    const landlord = users.find((u) => u.uid === p.landlordId);
+                    const platformName = platforms.find((plat) => plat.id === p.platformId)?.name;
+
+                    return (
+                      <TableRow
+                        key={p.id}
+                        onClick={() => setInspectingProperty(p)}
+                        className="group cursor-pointer"
+                      >
+                        <TableCell className="px-4 py-3 sm:px-5">
+                          <div className="flex items-center gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#1C2B33]/[0.08] bg-[#F0F2F5] text-[#5F6C7B] dark:border-white/[0.08] dark:bg-white/[0.06] dark:text-slate-300">
+                              {coverUrl ? (
+                                <img src={resolveMediaUrl(coverUrl)} alt="" className="h-full w-full object-cover" loading="lazy" />
+                              ) : (
+                                <TypeIcon className="h-4 w-4" strokeWidth={1.75} />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="max-w-[12rem] truncate text-[13.5px] font-semibold text-[#161426] group-hover:text-violet-700 sm:max-w-xs dark:text-white dark:group-hover:text-violet-300">
+                                {p.title}
+                              </p>
+                              <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[#5D5A73] dark:text-slate-400">
+                                <span className="truncate">{p.location || 'No area'}</span>
+                                <span className="text-[#CBD5E1] dark:text-slate-600">·</span>
+                                <span className="shrink-0">{typeInfo.label}</span>
+                              </p>
+                              <div className="mt-1 flex items-center gap-2 md:hidden">
+                                <span className="text-xs font-semibold tabular-nums text-[#161426] dark:text-white">
+                                  {formatKes(p.price)}{typeInfo.suffix}
+                                </span>
+                                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.2 text-[10px] font-semibold sm:hidden ${
+                                  p.status === 'available'
+                                    ? 'bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300'
+                                    : p.status === 'rented'
+                                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
+                                      : 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                                }`}>
+                                  {p.status === 'available' ? 'Available' : p.status === 'rented' ? 'Rented' : 'Booked'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
                         </TableCell>
-                      )}
-                      <TableCell className="px-2 py-4 text-right sm:px-8 sm:py-5">
-                        <div className="flex items-center justify-end gap-0 sm:gap-2">
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            title="Edit Property"
-                            onClick={() => { setEditingProperty(p); setIsEditPropertyOpen(true); }}
-                            className="h-8 w-8 rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100"
+                        <TableCell className="hidden md:table-cell">
+                          {landlord ? (
+                            <div className="flex items-center gap-2">
+                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F0F2F5] text-[11px] font-semibold text-[#1C2B33] dark:bg-white/10 dark:text-slate-200">
+                                {landlord.displayName?.charAt(0).toUpperCase() || 'L'}
+                              </span>
+                              <span className="max-w-[9rem] truncate text-[13px] font-medium text-[#1C2B33] dark:text-slate-200">
+                                {landlord.displayName}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-[#8A94A6]">Unassigned</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="hidden text-right md:table-cell">
+                          <span className="font-semibold tabular-nums text-[#1C2B33] dark:text-white">
+                            {formatKes(p.price)}
+                          </span>
+                          <span className="ml-0.5 text-xs font-normal text-[#8A94A6]">{typeInfo.suffix}</span>
+                        </TableCell>
+                        <TableCell className="hidden sm:table-cell">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
+                              p.status === 'available'
+                                ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-600/20 dark:bg-violet-500/15 dark:text-violet-300'
+                                : p.status === 'rented'
+                                  ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-600/20 dark:bg-indigo-500/15 dark:text-indigo-300'
+                                  : 'bg-amber-50 text-amber-700 ring-1 ring-amber-600/15 dark:bg-amber-500/15 dark:text-amber-300'
+                            }`}
                           >
-                            <FontAwesomeIcon icon={faEdit} className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            title="Assign Landlord"
-                            onClick={() => { setSelectedPropertyToAssign(p.id); setAssignLandlordId(p.landlordId || ''); setIsAssignLandlordOpen(true); }}
-                            className="h-8 w-8 rounded-xl text-blue-500 hover:text-blue-600 hover:bg-blue-50"
-                          >
-                            <FontAwesomeIcon icon={faUserShield} className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            title="Delete Property"
-                            onClick={() => handleDeleteProperty(p.id)}
-                            className="h-8 w-8 rounded-xl text-rose-500 hover:text-rose-600 hover:bg-rose-50"
-                          >
-                            <FontAwesomeIcon icon={faTrash} className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                p.status === 'available'
+                                  ? 'bg-violet-600'
+                                  : p.status === 'rented'
+                                    ? 'bg-indigo-500'
+                                    : 'bg-amber-500'
+                              }`}
+                            />
+                            {p.status === 'available' ? 'Available' : p.status === 'rented' ? 'Rented' : 'Booked'}
+                          </span>
+                        </TableCell>
+                        {profile.isSuperAdmin && (
+                          <TableCell className="hidden lg:table-cell">
+                            {platformName ? (
+                              <span className="inline-flex rounded-md bg-[#F0F2F5] px-2 py-0.5 text-xs font-medium text-[#5F6C7B] dark:bg-white/8 dark:text-slate-300">
+                                {platformName}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-[#8A94A6]">—</span>
+                            )}
+                          </TableCell>
+                        )}
+                        <TableCell className="px-4 py-3 text-right sm:px-5" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              title="Edit property"
+                              onClick={() => { setEditingProperty(p); setIsEditPropertyOpen(true); }}
+                              className="text-[#8A94A6] hover:text-[#1C2B33]"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                            <DropdownMenu>
+                              <DropdownMenuTrigger render={
+                                <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${p.title}`} className="text-[#8A94A6] hover:text-[#1C2B33]">
+                                  <MoreHorizontal className="h-4 w-4" />
+                                </Button>
+                              } />
+                              <DropdownMenuContent align="end" className="w-44 rounded-lg border border-[#1C2B33]/[0.10] bg-white p-1 shadow-lg dark:border-white/[0.10] dark:bg-[#1A1D21]">
+                                <DropdownMenuItem onClick={() => setInspectingProperty(p)} className="rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer">
+                                  <Eye className="mr-2 h-3.5 w-3.5 text-[#5F6C7B]" /> Inspect details
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => { setEditingProperty(p); setIsEditPropertyOpen(true); }} className="rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer">
+                                  <Pencil className="mr-2 h-3.5 w-3.5 text-[#5F6C7B]" /> Edit property
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => { setSelectedPropertyToAssign(p.id); setAssignLandlordId(p.landlordId || ''); setIsAssignLandlordOpen(true); }} className="rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer">
+                                  <UserCheck className="mr-2 h-3.5 w-3.5 text-[#5F6C7B]" /> Assign landlord
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator className="my-1" />
+                                <DropdownMenuItem onClick={() => handleDeleteProperty(p.id)} className="rounded-md px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30 cursor-pointer">
+                                  <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete property
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                   {paginatedProps.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={profile.isSuperAdmin ? 6 : 5} className="h-40 text-center text-zinc-400 font-bold uppercase tracking-widest text-xs">
-                        No properties found.
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell colSpan={profile.isSuperAdmin ? 6 : 5} className="h-44 text-center">
+                        <div className="flex flex-col items-center justify-center gap-2">
+                          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F0F2F5] text-[#5F6C7B] dark:bg-white/8 dark:text-slate-400">
+                            <Building2 className="h-4 w-4" />
+                          </span>
+                          <p className="text-sm font-semibold text-[#1C2B33] dark:text-white">No matching properties</p>
+                          <p className="text-xs text-[#5F6C7B] dark:text-slate-400">Try adjusting your status filter or add a new property.</p>
+                        </div>
                       </TableCell>
                     </TableRow>
                   )}
                 </TableBody>
               </Table>
-              
-              {totalAdminPropertyPages > 1 && (
-                <div className="flex items-center justify-between p-4 border-t border-zinc-50 dark:border-zinc-800">
-                  <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest pl-4">
-                    Page {adminPropertyPage} of {totalAdminPropertyPages}
-                  </span>
-                  <div className="flex items-center gap-2 pr-4">
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="rounded-xl h-8 w-8 p-0"
-                      disabled={adminPropertyPage === 1}
-                      onClick={() => setAdminPropertyPage(p => Math.max(1, p - 1))}
-                    >
-                      <FontAwesomeIcon icon={faChevronLeft} className="h-3 w-3" />
-                    </Button>
-                    <span className="text-xs font-black text-zinc-600 min-w-[20px] text-center">{adminPropertyPage}</span>
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="rounded-xl h-8 w-8 p-0"
-                      disabled={adminPropertyPage === totalAdminPropertyPages}
-                      onClick={() => setAdminPropertyPage(p => Math.min(totalAdminPropertyPages, p + 1))}
-                    >
-                      <FontAwesomeIcon icon={faChevronRight} className="h-3 w-3" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+
+              <div className="px-4 pb-4 sm:px-5">
+                <Pagination
+                  page={adminPropertyPage}
+                  pageCount={Math.max(1, totalAdminPropertyPages)}
+                  total={filteredProps.length}
+                  pageSize={10}
+                  onPageChange={setAdminPropertyPage}
+                  label="properties"
+                />
+              </div>
             </CardContent>
           </Card>
 
-          <Card className="border-none shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:bg-zinc-900 rounded-3xl overflow-hidden mt-6">
-            <CardHeader className="p-4 sm:p-8 border-b border-zinc-50 dark:border-zinc-800">
-              <CardTitle className="text-xl font-black">Buildings</CardTitle>
-              <CardDescription className="font-medium text-zinc-500">Buildings and the units inside them.</CardDescription>
+          <Card className="overflow-hidden py-0 gap-0">
+            <CardHeader className="border-b border-[#1C2B33]/[0.07] px-4 py-4 dark:border-white/[0.07] sm:px-5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="text-[15px] font-semibold text-[#1C2B33] dark:text-white">Buildings</CardTitle>
+                  <CardDescription className="text-xs text-[#5F6C7B] mt-0.5">Multi-unit structures and the units grouped inside them.</CardDescription>
+                </div>
+                <span className="rounded-full bg-[#F0F2F5] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#5F6C7B] dark:bg-white/8 dark:text-slate-300">
+                  {buildings.length}
+                </span>
+              </div>
             </CardHeader>
             <CardContent className="p-0">
-              <Table className="max-sm:[&_td]:px-2.5 max-sm:[&_th]:px-2.5">
+              <Table className="max-sm:[&_td]:px-3 max-sm:[&_th]:px-3">
                 <TableHeader>
-                  <TableRow className="bg-zinc-50/50 dark:bg-zinc-800/50 hover:bg-transparent border-none">
-                    <TableHead className="px-3 py-4 font-black text-[10px] uppercase tracking-widest text-zinc-400 sm:px-8">Building</TableHead>
-                    <TableHead className="hidden py-4 font-black text-[10px] uppercase tracking-widest text-zinc-400 sm:table-cell">Location</TableHead>
-                    <TableHead className="hidden py-4 font-black text-[10px] uppercase tracking-widest text-zinc-400 sm:table-cell">Units</TableHead>
-                    <TableHead className="px-2 py-4 text-right font-black text-[10px] uppercase tracking-widest text-zinc-400 sm:px-8"><span className="sr-only">Actions</span></TableHead>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="px-4 sm:px-5">Building</TableHead>
+                    <TableHead className="hidden sm:table-cell">Location</TableHead>
+                    <TableHead className="hidden text-right sm:table-cell">Units</TableHead>
+                    <TableHead className="px-4 text-right sm:px-5"><span className="sr-only">Actions</span></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {buildingPager.pageItems.map((b, i) => {
+                  {buildingPager.pageItems.map((b) => {
                     const unitCount = properties.filter(p => p.buildingId === b.id).length;
                     return (
-                      <TableRow key={i} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30 transition-colors border-zinc-50 dark:border-zinc-800">
-                        <TableCell className="max-w-[13rem] whitespace-normal px-3 py-4 text-sm font-bold sm:max-w-none sm:whitespace-nowrap sm:px-8 sm:py-5">{b.name}</TableCell>
-                        <TableCell className="hidden text-xs font-medium sm:table-cell">{b.address}</TableCell>
-                        <TableCell className="hidden text-xs font-black text-zinc-700 sm:table-cell">{unitCount}</TableCell>
-                        <TableCell className="px-2 py-4 text-right sm:px-8 sm:py-5">
-                          <div className="flex items-center justify-end gap-0 sm:gap-2">
+                      <TableRow key={b.id}>
+                        <TableCell className="px-4 py-3 font-semibold text-[#1C2B33] sm:px-5 dark:text-white">{b.name}</TableCell>
+                        <TableCell className="hidden text-xs text-[#5F6C7B] sm:table-cell dark:text-slate-400">{b.address || '—'}</TableCell>
+                        <TableCell className="hidden text-right text-xs font-semibold tabular-nums text-[#1C2B33] sm:table-cell dark:text-slate-200">{unitCount}</TableCell>
+                        <TableCell className="px-4 py-3 text-right sm:px-5">
+                          <div className="flex items-center justify-end gap-1">
                             <Button
                               variant="ghost"
                               size="icon-sm"
-                              title="Edit Building"
+                              title="Edit building"
                               onClick={() => {
                                 setEditBuildingForm({
                                   id: b.id,
@@ -1912,18 +2415,18 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                                 });
                                 setIsEditBuildingOpen(true);
                               }}
-                              className="h-8 w-8 rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100"
+                              className="text-[#8A94A6] hover:text-[#1C2B33]"
                             >
-                              <FontAwesomeIcon icon={faEdit} className="h-3.5 w-3.5" />
+                              <Pencil className="h-3.5 w-3.5" />
                             </Button>
                             <Button
                               variant="ghost"
                               size="icon-sm"
-                              title="Delete Building"
+                              title="Delete building"
                               onClick={() => handleDeleteBuilding(b.id)}
-                              className="h-8 w-8 rounded-xl text-rose-500 hover:text-rose-600 hover:bg-rose-50"
+                              className="text-[#8A94A6] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
                             >
-                              <FontAwesomeIcon icon={faTrash} className="h-3.5 w-3.5" />
+                              <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           </div>
                         </TableCell>
@@ -1931,15 +2434,15 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                     );
                   })}
                   {buildings.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={4} className="h-40 text-center text-zinc-400 font-bold uppercase tracking-widest text-xs">
-                        No buildings found.
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell colSpan={4} className="h-32 text-center text-xs font-medium text-[#8A94A6]">
+                        No buildings added yet.
                       </TableCell>
                     </TableRow>
                   )}
                 </TableBody>
               </Table>
-              <div className="px-4 pb-4 sm:px-8">
+              <div className="px-4 pb-4 sm:px-5">
                 <Pagination page={buildingPager.page} pageCount={buildingPager.pageCount} total={buildingPager.total} pageSize={buildingPager.pageSize} onPageChange={buildingPager.setPage} label="buildings" />
               </div>
             </CardContent>
@@ -1947,15 +2450,37 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
           </div>
         )}
 
-        {/* ── NETWORK TAB ── */}
+        {/* ── SUPER ADMIN REVENUE & ACCOUNTS TAB ── */}
+        {activeTab === 'revenue' && profile.isSuperAdmin && (
+          <SuperAdminRevenueView />
+        )}
+
+        {/* ── SUPER ADMIN PLANS & PRICING TAB ── */}
+        {activeTab === 'plans' && profile.isSuperAdmin && (
+          <SuperAdminPlansView />
+        )}
+
+        {/* ── NETWORK / WHITELABEL PLATFORMS TAB ── */}
         {activeTab === 'platforms' && profile.isSuperAdmin && (
-          <Card className="border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-2xl shadow-xs overflow-hidden">
-            <CardHeader className="p-4 sm:p-6 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="max-sm:hidden">
-                <CardTitle className="text-lg font-bold text-slate-900 dark:text-white">Platforms</CardTitle>
-                <CardDescription className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Agencies with their own workspace. Suspend or reactivate them here.
-                </CardDescription>
+          <Card className="overflow-hidden py-0 gap-0">
+            <CardHeader className="p-4 sm:px-5 sm:py-3.5 border-b border-[#1C2B33]/[0.07] dark:border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-semibold text-[#5F6C7B] dark:text-slate-400">
+                  <strong className="tabular-nums text-[#1C2B33] dark:text-white">{filteredPlats.length}</strong> whitelabel {filteredPlats.length === 1 ? 'workspace' : 'workspaces'}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setWhitelabelPlatform(null);
+                    setWhitelabelClient(null);
+                    setWhitelabelOpen(true);
+                  }}
+                  className="h-8 gap-1.5 rounded-xl bg-violet-700 text-xs font-semibold text-white hover:bg-violet-800"
+                >
+                  <Palette className="h-3.5 w-3.5" />
+                  Whitelabel a client
+                </Button>
               </div>
               <div className="relative w-full sm:max-w-xs shrink-0">
                 <FontAwesomeIcon icon={faSearch} className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
@@ -1972,7 +2497,7 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                 <TableHeader>
                   <TableRow className="bg-slate-50/70 dark:bg-slate-800/40">
                     <TableHead className="px-4 py-3">Platform</TableHead>
-                    <TableHead className="hidden px-4 py-3 sm:table-cell">Link name</TableHead>
+                    <TableHead className="hidden px-4 py-3 sm:table-cell">Theme &amp; font</TableHead>
                     <TableHead className="hidden px-4 py-3 md:table-cell">Owner</TableHead>
                     <TableHead className="px-4 py-3">Status</TableHead>
                     <TableHead className="text-right px-4 py-3">Actions</TableHead>
@@ -1981,11 +2506,41 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                 <TableBody>
                   {paginatedPlats.map((plat) => (
                     <TableRow key={plat.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
-                      <TableCell className="px-4 py-3 font-semibold text-xs text-slate-900 dark:text-white">{plat.name}</TableCell>
-                      <TableCell className="hidden px-4 py-3 text-xs font-mono text-slate-600 dark:text-slate-300 sm:table-cell">
-                        <span className="bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded text-[11px]">
-                          {plat.slug}
-                        </span>
+                      <TableCell className="px-4 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
+                            {plat.brandLogoUrl ? (
+                              <img src={resolveMediaUrl(plat.brandLogoUrl)} alt="" className="h-full w-full object-contain p-0.5" />
+                            ) : (
+                              <Globe className="h-3.5 w-3.5 text-zinc-400" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-xs text-slate-900 dark:text-white">{plat.name}</p>
+                            <p className="truncate font-mono text-[10px] text-slate-400">{plat.slug}</p>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="hidden px-4 py-3 text-xs sm:table-cell">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {plat.brandPrimaryColor && (
+                            <span
+                              title={`Primary: ${plat.brandPrimaryColor}`}
+                              className="h-4 w-4 rounded-full border border-black/10"
+                              style={{ backgroundColor: plat.brandPrimaryColor }}
+                            />
+                          )}
+                          {plat.brandSecondaryColor && (
+                            <span
+                              title={`Secondary: ${plat.brandSecondaryColor}`}
+                              className="h-4 w-4 rounded-full border border-black/10"
+                              style={{ backgroundColor: plat.brandSecondaryColor }}
+                            />
+                          )}
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                            {getBrandFontOption(plat.brandFont).label}
+                          </span>
+                        </div>
                       </TableCell>
                       <TableCell className="hidden px-4 py-3 text-xs font-normal text-slate-500 md:table-cell">{plat.ownerEmail}</TableCell>
                       <TableCell className="px-4 py-3">
@@ -1994,55 +2549,52 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right px-4 py-3">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs font-semibold rounded-lg"
-                          onClick={() => togglePlatformStatus(plat.id, plat.status)}
-                        >
-                          {plat.status === 'active' ? 'Suspend' : 'Activate'}
-                        </Button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1 text-xs font-semibold rounded-lg"
+                            onClick={() => {
+                              setWhitelabelPlatform(plat);
+                              setWhitelabelClient(null);
+                              setWhitelabelOpen(true);
+                            }}
+                          >
+                            <Palette className="h-3 w-3" />
+                            Branding
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs font-semibold rounded-lg"
+                            onClick={() => togglePlatformStatus(plat.id, plat.status)}
+                          >
+                            {plat.status === 'active' ? 'Suspend' : 'Activate'}
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}
                   {paginatedPlats.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={5} className="h-32 text-center text-slate-400 font-medium text-xs">
-                        No platform lease instances found.
+                        No whitelabeled client workspaces yet. Click &ldquo;Whitelabel a client&rdquo; to customize a client&apos;s logo, colors, and font.
                       </TableCell>
                     </TableRow>
                   )}
                 </TableBody>
               </Table>
 
-              {totalPlatformPages > 1 && (
-                <div className="flex items-center justify-between p-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/20">
-                  <span className="text-xs text-slate-500 font-medium pl-2">
-                    Page {platformPage} of {totalPlatformPages}
-                  </span>
-                  <div className="flex items-center gap-1.5 pr-2">
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="rounded-lg h-7 w-7 p-0"
-                      disabled={platformPage === 1}
-                      onClick={() => setPlatformPage(p => Math.max(1, p - 1))}
-                    >
-                      <FontAwesomeIcon icon={faChevronLeft} className="h-2.5 w-2.5" />
-                    </Button>
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 min-w-[20px] text-center">{platformPage}</span>
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="rounded-lg h-7 w-7 p-0"
-                      disabled={platformPage === totalPlatformPages}
-                      onClick={() => setPlatformPage(p => Math.min(totalPlatformPages, p + 1))}
-                    >
-                      <FontAwesomeIcon icon={faChevronRight} className="h-2.5 w-2.5" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <div className="px-4 pb-4 sm:px-5">
+                <Pagination
+                  page={platformPage}
+                  pageCount={Math.max(1, totalPlatformPages)}
+                  total={filteredPlats.length}
+                  pageSize={10}
+                  onPageChange={setPlatformPage}
+                  label="platforms"
+                />
+              </div>
             </CardContent>
           </Card>
         )}
@@ -2169,205 +2721,439 @@ export default function AdminDashboard({ profile, onImpersonate, activeTab, setA
                   </Table>
               )}
 
-              {totalAuditLogPages > 1 && (
-                <div className="flex items-center justify-between p-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/20">
-                  <span className="text-xs text-slate-500 font-medium pl-2">
-                    Page {auditLogPage} of {totalAuditLogPages}
-                  </span>
-                  <div className="flex items-center gap-1.5 pr-2">
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="rounded-lg h-7 w-7 p-0"
-                      disabled={auditLogPage === 1}
-                      onClick={() => setAuditLogPage(p => Math.max(1, p - 1))}
-                    >
-                      <FontAwesomeIcon icon={faChevronLeft} className="h-2.5 w-2.5" />
-                    </Button>
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 min-w-[20px] text-center">{auditLogPage}</span>
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="rounded-lg h-7 w-7 p-0"
-                      disabled={auditLogPage === totalAuditLogPages}
-                      onClick={() => setAuditLogPage(p => Math.min(totalAuditLogPages, p + 1))}
-                    >
-                      <FontAwesomeIcon icon={faChevronRight} className="h-2.5 w-2.5" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <div className="px-4 pb-4 sm:px-5">
+                <Pagination
+                  page={auditLogPage}
+                  pageCount={Math.max(1, totalAuditLogPages)}
+                  total={filteredAudits.length}
+                  pageSize={15}
+                  onPageChange={setAuditLogPage}
+                  label="events"
+                />
+              </div>
             </CardContent>
           </Card>
         )}
       </div>
 
+      {/* Slide-Over Property Inspector Drawer (Meta Business Suite style) */}
+      {inspectingProperty && (() => {
+        const p = inspectingProperty;
+        const typeInfo = propertyTypeMeta(p.type);
+        const TypeIcon = typeInfo.icon;
+        const photos = parseImageList(p.images);
+        const landlord = users.find((u) => u.uid === p.landlordId);
+        const platformName = platforms.find((plat) => plat.id === p.platformId)?.name;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex justify-end bg-[#0F172A]/45 backdrop-blur-[2px] animate-in fade-in duration-150"
+            onClick={() => setInspectingProperty(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Inspect ${p.title}`}
+          >
+            <div
+              className="flex h-full w-full max-w-md flex-col border-l border-[#1C2B33]/[0.10] bg-white shadow-2xl animate-in slide-in-from-right duration-200 dark:border-white/[0.10] dark:bg-[#1A1D21]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-[#1C2B33]/[0.08] px-5 py-4 dark:border-white/[0.08]">
+                <div className="min-w-0 pr-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[#8A94A6]">Property inspector</p>
+                  <h3 className="truncate text-base font-semibold text-[#1C2B33] dark:text-white">{p.title}</h3>
+                </div>
+                <Button variant="ghost" size="icon-sm" onClick={() => setInspectingProperty(null)} aria-label="Close inspector">
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+
+              <div className="flex-1 space-y-5 overflow-y-auto p-5">
+                {/* Cover Preview */}
+                <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-[#1C2B33]/[0.08] bg-[#F0F2F5] dark:border-white/[0.08] dark:bg-white/[0.04]">
+                  {photos[0] ? (
+                    <img src={resolveMediaUrl(photos[0])} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <div className="flex h-full flex-col items-center justify-center gap-1.5 text-[#8A94A6]">
+                      <TypeIcon className="h-7 w-7" strokeWidth={1.5} />
+                      <span className="text-xs font-medium">No cover photo</span>
+                    </div>
+                  )}
+                  <span
+                    className={`absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold shadow-sm backdrop-blur-md ${
+                      p.status === 'available'
+                        ? 'bg-white/95 text-violet-700'
+                        : p.status === 'rented'
+                          ? 'bg-white/95 text-indigo-700'
+                          : 'bg-white/95 text-amber-700'
+                    }`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${p.status === 'available' ? 'bg-violet-600' : p.status === 'rented' ? 'bg-indigo-500' : 'bg-amber-500'}`} />
+                    {p.status === 'available' ? 'Available' : p.status === 'rented' ? 'Rented' : 'Booked'}
+                  </span>
+                </div>
+
+                {photos.length > 1 && (
+                  <div className="grid grid-cols-4 gap-2">
+                    {photos.slice(1, 5).map((url, idx) => (
+                      <div key={idx} className="aspect-square overflow-hidden rounded-lg border border-[#1C2B33]/[0.08] bg-[#F7F8FA]">
+                        <img src={resolveMediaUrl(url)} alt="" className="h-full w-full object-cover" loading="lazy" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Key Metrics Grid */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-[#1C2B33]/[0.08] bg-[#F7F8FA] p-3.5 dark:border-white/[0.08] dark:bg-white/[0.03]">
+                    <p className="text-[11px] font-medium text-[#5F6C7B] dark:text-slate-400">Rate</p>
+                    <p className="mt-1 text-lg font-semibold tabular-nums text-[#1C2B33] dark:text-white">
+                      {formatKes(p.price)}
+                      <span className="text-xs font-normal text-[#8A94A6]">{typeInfo.suffix}</span>
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#1C2B33]/[0.08] bg-[#F7F8FA] p-3.5 dark:border-white/[0.08] dark:bg-white/[0.03]">
+                    <p className="text-[11px] font-medium text-[#5F6C7B] dark:text-slate-400">Category</p>
+                    <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-[#161426] dark:text-white">
+                      <TypeIcon className="h-4 w-4 text-violet-700 dark:text-violet-400" />
+                      {typeInfo.label}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Metadata rows */}
+                <div className="divide-y divide-[#1C2B33]/[0.07] rounded-xl border border-[#1C2B33]/[0.08] dark:divide-white/[0.07] dark:border-white/[0.08]">
+                  <div className="flex items-center justify-between px-4 py-3 text-xs">
+                    <span className="text-[#5F6C7B] dark:text-slate-400">Location</span>
+                    <span className="font-medium text-[#1C2B33] dark:text-slate-100">{p.location || '—'}</span>
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-3 text-xs">
+                    <span className="text-[#5F6C7B] dark:text-slate-400">Landlord</span>
+                    <span className="font-medium text-[#1C2B33] dark:text-slate-100">{landlord ? landlord.displayName : 'Unassigned'}</span>
+                  </div>
+                  {profile.isSuperAdmin && (
+                    <div className="flex items-center justify-between px-4 py-3 text-xs">
+                      <span className="text-[#5F6C7B] dark:text-slate-400">Platform</span>
+                      <span className="font-medium text-[#1C2B33] dark:text-slate-100">{platformName || 'Root'}</span>
+                    </div>
+                  )}
+                </div>
+
+                {p.description && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold text-[#1C2B33] dark:text-white">Description</p>
+                    <p className="text-xs leading-relaxed text-[#5F6C7B] dark:text-slate-400">{p.description}</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] px-5 py-3.5 dark:border-white/[0.08] dark:bg-[#16191D]">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                  onClick={() => {
+                    const id = p.id;
+                    setInspectingProperty(null);
+                    handleDeleteProperty(id);
+                  }}
+                >
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  Delete
+                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedPropertyToAssign(p.id);
+                      setAssignLandlordId(p.landlordId || '');
+                      setInspectingProperty(null);
+                      setIsAssignLandlordOpen(true);
+                    }}
+                  >
+                    Assign landlord
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setEditingProperty(p);
+                      setInspectingProperty(null);
+                      setIsEditPropertyOpen(true);
+                    }}
+                  >
+                    Edit unit
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Profile Settings Dialog */}
       <Dialog open={isProfileOpen} onOpenChange={setIsProfileOpen}>
-        <DialogContent className="sm:max-w-[450px] p-6 rounded-3xl border-none bg-white dark:bg-zinc-900 shadow-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-black text-zinc-900 dark:text-white uppercase tracking-tight">Account Settings</DialogTitle>
-          </DialogHeader>
-          <div className="grid gap-6 py-2">
-            <div className="flex flex-col items-center gap-4">
-              <div className="relative h-24 w-24 rounded-full overflow-hidden bg-zinc-100 dark:bg-zinc-800 border-4 border-white dark:border-zinc-900 shadow-lg">
-                <img src={adminProfile.avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${profile.uid}`} alt="Profile" className="h-full w-full object-cover" />
-                <label className="absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 hover:opacity-100 cursor-pointer transition-opacity">
-                  <FontAwesomeIcon icon={faEdit} />
-                  <input type="file" className="hidden" accept="image/*" onChange={handleAvatarUpload} disabled={isUploading} />
-                </label>
+        <DialogContent className="sm:max-w-[440px] p-0 gap-0 overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#1C2B33]/[0.08] dark:border-white/[0.08]">
+            <DialogTitle className="text-base font-semibold">Account settings</DialogTitle>
+            <DialogDescription className="text-xs text-[#5F6C7B] mt-0.5">Update your personal details and profile photo.</DialogDescription>
+          </div>
+          <div className="p-6 space-y-4">
+            <div className="flex flex-col items-center gap-3">
+              <div className="relative h-20 w-20 rounded-full overflow-hidden bg-violet-50 dark:bg-white/10 ring-2 ring-violet-500/20">
+                <img src={resolveMediaUrl(adminProfile.avatarUrl) || `https://api.dicebear.com/7.x/avataaars/svg?seed=${profile.uid}`} alt="Profile" className="h-full w-full object-cover" />
               </div>
-              {isUploading && <p className="text-[10px] font-black uppercase tracking-widest text-blue-500 animate-pulse">Uploading...</p>}
+              <PhotoCaptureControl
+                defaultFacingMode="user"
+                uploading={isUploading}
+                uploadLabel="Upload photo"
+                captureLabel="Take photo"
+                onFiles={handleAvatarUploadFiles}
+              />
+              {isUploading && <p className="text-xs font-medium text-violet-700 animate-pulse">Uploading photo…</p>}
             </div>
-            <div className="grid gap-2">
-              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Display Name</label>
-              <Input className="h-12 rounded-xl" value={adminProfile.displayName} onChange={e => setAdminProfile({...adminProfile, displayName: e.target.value})} />
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Display name</label>
+              <Input value={adminProfile.displayName} onChange={e => setAdminProfile({...adminProfile, displayName: e.target.value})} />
             </div>
-            <div className="grid gap-2">
-              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Phone</label>
-              <Input className="h-12 rounded-xl" value={adminProfile.phone} onChange={e => setAdminProfile({...adminProfile, phone: e.target.value})} />
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Phone</label>
+              <Input value={adminProfile.phone} onChange={e => setAdminProfile({...adminProfile, phone: e.target.value})} />
             </div>
-            <div className="grid gap-2">
-              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Address</label>
-              <Textarea className="rounded-xl" value={adminProfile.address} onChange={e => setAdminProfile({...adminProfile, address: e.target.value})} />
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Address</label>
+              <Textarea className="rounded-lg border-[#D0D5DD] dark:border-white/12 dark:bg-[#16191D]" value={adminProfile.address} onChange={e => setAdminProfile({...adminProfile, address: e.target.value})} />
             </div>
           </div>
-          <DialogFooter>
-            <Button variant="ghost" className="rounded-xl font-bold" onClick={() => setIsProfileOpen(false)}>Cancel</Button>
-            <Button className="h-10 px-8 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white font-black" onClick={handleUpdateProfile} disabled={busyAction !== null}>Save Changes</Button>
-          </DialogFooter>
+          <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setIsProfileOpen(false)}>Cancel</Button>
+            <Button size="sm" onClick={handleUpdateProfile} disabled={busyAction !== null}>Save changes</Button>
+          </div>
         </DialogContent>
       </Dialog>
+
       {/* Assign Landlord Dialog */}
       <Dialog open={isAssignLandlordOpen} onOpenChange={setIsAssignLandlordOpen}>
-        <DialogContent className="sm:max-w-[450px] p-6 rounded-3xl border-none bg-white dark:bg-zinc-900 shadow-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-black">Assign Landlord</DialogTitle>
-            <DialogDescription className="font-medium text-zinc-500">
-              Transfer ownership of this property to another landlord.
+        <DialogContent className="sm:max-w-[440px] p-0 gap-0 overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#1C2B33]/[0.08] dark:border-white/[0.08]">
+            <DialogTitle className="text-base font-semibold">Assign landlord</DialogTitle>
+            <DialogDescription className="text-xs text-[#5F6C7B] mt-0.5">
+              Transfer management ownership of this unit to a landlord account.
             </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4 py-4">
-            <div className="grid gap-2">
-              <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Select Landlord</label>
-              <select
-                className="h-12 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm font-semibold focus:ring-2 focus:ring-zinc-400 outline-none"
-                value={assignLandlordId}
-                onChange={e => setAssignLandlordId(e.target.value)}
-              >
-                <option value="">Choose Landlord...</option>
-                <option value={profile.uid}>Self ({profile.displayName})</option>
-                {users.filter(u => u.role === 'landlord').map(u => (
-                  <option key={u.uid} value={u.uid}>{u.displayName} ({u.email})</option>
-                ))}
-              </select>
+          </div>
+          <div className="p-6 space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Landlord</label>
+              <Select value={assignLandlordId} onValueChange={setAssignLandlordId}>
+                <SelectTrigger className="h-9.5 rounded-lg">
+                  <SelectValue placeholder="Choose a landlord…" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={profile.uid}>Self ({profile.displayName})</SelectItem>
+                  {users.filter(u => u.role === 'landlord').map(u => (
+                    <SelectItem key={u.uid} value={u.uid}>{u.displayName} ({u.email})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
-          <DialogFooter>
-            <Button variant="ghost" className="rounded-xl font-bold" onClick={() => setIsAssignLandlordOpen(false)}>Cancel</Button>
-            <Button className="h-10 px-8 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white font-black" onClick={handleAssignPropertyLandlord} disabled={busyAction !== null}>Save Assignment</Button>
-          </DialogFooter>
+          <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setIsAssignLandlordOpen(false)}>Cancel</Button>
+            <Button size="sm" onClick={handleAssignPropertyLandlord} disabled={busyAction !== null || !assignLandlordId}>Save assignment</Button>
+          </div>
         </DialogContent>
       </Dialog>
 
       {/* Edit Property Dialog */}
       <Dialog open={isEditPropertyOpen} onOpenChange={setIsEditPropertyOpen}>
-        <DialogContent className="sm:max-w-[500px] max-h-[80vh] overflow-y-auto p-6 rounded-3xl border-none bg-white dark:bg-zinc-900 shadow-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-black">Edit Property</DialogTitle>
-            <DialogDescription className="font-medium text-zinc-500">Change the details shown to tenants and house hunters.</DialogDescription>
-          </DialogHeader>
+        <DialogContent className="sm:max-w-[520px] p-0 gap-0 overflow-hidden flex flex-col max-h-[90vh]">
+          <div className="px-6 py-4 border-b border-[#1C2B33]/[0.08] dark:border-white/[0.08]">
+            <DialogTitle className="text-base font-semibold">Edit property</DialogTitle>
+            <DialogDescription className="text-xs text-[#5F6C7B] mt-0.5">Changes update live for tenants and house hunters.</DialogDescription>
+          </div>
           {editingProperty && (
-            <div className="grid gap-4 py-4">
-              <div className="grid gap-2">
-                <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Title</label>
+            <div className="p-6 space-y-4 overflow-y-auto flex-1">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Property title</label>
                 <Input
-                  className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800"
                   value={editingProperty.title}
                   onChange={e => setEditingProperty({ ...editingProperty, title: e.target.value })}
                 />
               </div>
-              <div className="grid gap-2">
-                <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Description</label>
-                <Input
-                  className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800"
-                  value={editingProperty.description}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Property type</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {PROPERTY_TYPE_OPTIONS.map((opt) => {
+                    const Icon = opt.icon;
+                    const selected = editingProperty.type === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setEditingProperty({ ...editingProperty, type: opt.id })}
+                        className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                          selected
+                            ? 'border-violet-600 bg-violet-600/[0.09] text-violet-800 dark:border-violet-400 dark:bg-violet-500/15 dark:text-violet-300'
+                            : 'border-[#D5D2E3] bg-white text-[#5D5A73] hover:bg-[#F8F7FC] hover:text-[#161426] dark:border-white/12 dark:bg-[#161722] dark:text-slate-400'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Location</label>
+                  <div className="relative">
+                    <MapPin className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8A94A6]" />
+                    <Input
+                      className="pl-8.5"
+                      value={editingProperty.location}
+                      onChange={e => setEditingProperty({ ...editingProperty, location: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">
+                    {editingProperty.type === 'bnb' ? 'Nightly rate' : 'Monthly rent'}
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KES</span>
+                    <Input
+                      type="number"
+                      className="pl-11 pr-14 tabular-nums"
+                      value={editingProperty.price}
+                      onChange={e => setEditingProperty({ ...editingProperty, price: parseFloat(e.target.value) || 0 })}
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-[#8A94A6]">
+                      {editingProperty.type === 'bnb' ? '/night' : '/mo'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Landlord</label>
+                <Select
+                  value={editingProperty.landlordId || ''}
+                  onValueChange={(val) => setEditingProperty({ ...editingProperty, landlordId: val })}
+                >
+                  <SelectTrigger className="h-9.5 rounded-lg">
+                    <SelectValue placeholder="Choose a landlord…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={profile.uid}>Self ({profile.displayName})</SelectItem>
+                    {users.filter(u => u.role === 'landlord').map(u => (
+                      <SelectItem key={u.uid} value={u.uid}>{u.displayName} ({u.email})</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Description</label>
+                <PropertyDescriptionPresets
+                  type={(editingProperty.type || 'residential') as 'residential' | 'commercial' | 'bnb'}
+                  location={editingProperty.location}
+                  description={editingProperty.description || ''}
+                  onChangeDescription={(next) => setEditingProperty({ ...editingProperty, description: next })}
+                />
+                <Textarea
+                  className="min-h-[76px] rounded-lg border-[#D0D5DD] text-sm dark:border-white/12 dark:bg-[#16191D]"
+                  value={editingProperty.description || ''}
                   onChange={e => setEditingProperty({ ...editingProperty, description: e.target.value })}
                 />
               </div>
-              <div className="grid gap-2">
-                <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Location</label>
-                <Input
-                  className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800"
-                  value={editingProperty.location}
-                  onChange={e => setEditingProperty({ ...editingProperty, location: e.target.value })}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="grid gap-2">
-                  <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Type</label>
-                  <select
-                    className="h-12 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm font-semibold focus:ring-2 focus:ring-zinc-400 outline-none"
-                    value={editingProperty.type}
-                    onChange={e => setEditingProperty({ ...editingProperty, type: e.target.value })}
-                  >
-                    <option value="residential">Residential</option>
-                    <option value="commercial">Commercial</option>
-                    <option value="bnb">Airbnb</option>
-                  </select>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Photos</label>
+                  {parseImageList(editingProperty.images).length > 0 && (
+                    <span className="text-[11px] font-medium text-[#5F6C7B]">
+                      {parseImageList(editingProperty.images).length} attached
+                    </span>
+                  )}
                 </div>
-                <div className="grid gap-2">
-                  <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Price (KES)</label>
-                  <Input
-                    type="number"
-                    className="h-12 rounded-xl border-zinc-200 dark:border-zinc-800"
-                    value={editingProperty.price}
-                    onChange={e => setEditingProperty({ ...editingProperty, price: parseFloat(e.target.value) || 0 })}
-                  />
-                </div>
-              </div>
-              <div className="grid gap-2">
-                <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Landlord</label>
-                <select
-                  className="h-12 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm font-semibold focus:ring-2 focus:ring-zinc-400 outline-none"
-                  value={editingProperty.landlordId}
-                  onChange={e => setEditingProperty({ ...editingProperty, landlordId: e.target.value })}
-                >
-                  <option value="">Choose Landlord...</option>
-                  <option value={profile.uid}>Self ({profile.displayName})</option>
-                  {users.filter(u => u.role === 'landlord').map(u => (
-                    <option key={u.uid} value={u.uid}>{u.displayName} ({u.email})</option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid gap-2">
-                <label className="text-xs font-black uppercase tracking-widest text-zinc-400">Images</label>
-                <Input
-                  type="file"
-                  multiple
-                  accept="image/*"
-                  onChange={handleEditImageUpload}
-                  disabled={isUploading}
-                  className="file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
-                />
-                {isUploading && <p className="text-xs text-blue-500 font-bold mt-1 animate-pulse">Uploading images...</p>}
-                {editingProperty?.images && (
-                  <p className="text-[10px] text-zinc-500 font-bold">
-                    {Array.isArray(editingProperty?.images)
-                      ? editingProperty.images.length
-                      : (editingProperty.images || '').split(',').filter((x: any) => x).length
-                    } images attached
-                  </p>
+                {parseImageList(editingProperty.images).length > 0 && (
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                    {parseImageList(editingProperty.images).map((url, idx) => (
+                      <div key={`${url}-${idx}`} className="group relative aspect-[4/3] overflow-hidden rounded-lg border border-[#221844]/[0.08] bg-[#F8F7FC] dark:border-white/10 dark:bg-white/5">
+                        <img src={resolveMediaUrl(url)} alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" />
+                        <button
+                          type="button"
+                          aria-label="Remove photo"
+                          onClick={() => {
+                            const next = parseImageList(editingProperty.images).filter((_, i) => i !== idx);
+                            setEditingProperty({ ...editingProperty, images: next });
+                          }}
+                          className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white opacity-90 transition hover:bg-black"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                        {idx === 0 && (
+                          <span className="absolute bottom-1 left-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            Cover
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 )}
+                <PhotoCaptureControl
+                  variant="tile"
+                  multiple
+                  defaultFacingMode="environment"
+                  uploading={isUploading}
+                  uploadLabel={parseImageList(editingProperty.images).length > 0 ? 'Upload more' : 'Upload photos'}
+                  captureLabel="Take photo"
+                  onFiles={handleEditImageUploadFiles}
+                />
               </div>
             </div>
           )}
-          <DialogFooter>
-            <Button variant="ghost" className="rounded-xl font-bold" onClick={() => setIsEditPropertyOpen(false)}>Cancel</Button>
-            <Button className="h-10 px-8 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white font-black" onClick={handleUpdateProperty} disabled={busyAction !== null}>Save Changes</Button>
-          </DialogFooter>
+          <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setIsEditPropertyOpen(false)}>Cancel</Button>
+            <Button size="sm" onClick={handleUpdateProperty} disabled={busyAction !== null || isUploading}>Save changes</Button>
+          </div>
         </DialogContent>
       </Dialog>
+
+      {profile.isSuperAdmin && (
+        <SuperAdminWhitelabelDialog
+          open={whitelabelOpen}
+          onOpenChange={setWhitelabelOpen}
+          platform={whitelabelPlatform}
+          client={whitelabelClient}
+          eligibleClients={users
+            .filter((u) => !u.isSuperAdmin && (u.role === 'landlord' || u.role === 'admin'))
+            .map((u) => ({
+              uid: u.uid,
+              displayName: u.displayName,
+              email: u.email,
+              role: u.role,
+              platformId: u.platformId ?? null,
+            }))}
+          onSaved={(savedPlat, clientUid) => {
+            setPlatforms((prev) => {
+              const exists = prev.some((p) => p.id === savedPlat.id);
+              if (exists) {
+                return prev.map((p) => (p.id === savedPlat.id ? { ...p, ...savedPlat } : p));
+              }
+              return [{ ...(savedPlat as Platform), createdAt: new Date().toISOString() }, ...prev];
+            });
+            if (clientUid) {
+              setUsers((prev) =>
+                prev.map((u) => (u.uid === clientUid ? { ...u, platformId: savedPlat.id } : u)),
+              );
+            }
+            void queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+          }}
+        />
+      )}
 
     </div>
   );

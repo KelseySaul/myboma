@@ -39,7 +39,39 @@ export interface MaintenanceRequest {
   description: string;
   status: RequestStatus;
   priority: 'low' | 'medium' | 'high' | 'urgent';
+  resolutionNotes?: string | null;
+  updatedAt?: string | null;
   createdAt: string;
+}
+
+export interface CaretakerMember {
+  uid: string;
+  email: string;
+  displayName: string;
+  phone?: string | null;
+  avatarUrl?: string | null;
+  status: 'active' | 'suspended';
+  createdAt: string;
+}
+
+export interface CaretakerReport {
+  id: string;
+  landlordId: string;
+  caretakerId: string;
+  propertyId?: string | null;
+  buildingId?: string | null;
+  category: 'maintenance' | 'security' | 'cleanliness' | 'utility' | 'tenant_issue' | 'inspection' | 'other';
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  title: string;
+  description: string;
+  images: string[];
+  status: 'open' | 'acknowledged' | 'resolved';
+  landlordNotes?: string | null;
+  caretakerName?: string | null;
+  caretakerEmail?: string | null;
+  caretakerPhone?: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface RentPayment {
@@ -48,10 +80,14 @@ export interface RentPayment {
   propertyId: string;
   landlordId: string;
   amount: number;
+  invoiceType?: 'rent' | 'deposit' | 'move_in';
+  depositPortion?: number;
   status: 'paid' | 'pending' | 'overdue' | 'verifying';
   dueDate: string;
   paidAt?: string | null;
+  createdAt?: string | null;
   paymentProvider?: string | null;
+  paymentMetadata?: Record<string, unknown> | null;
 }
 
 export interface Booking {
@@ -85,11 +121,26 @@ export interface Lease {
   id: string;
   propertyId: string;
   tenantEmail: string;
+  status?: 'active' | 'ended';
   startDate: string;
   endDate?: string | null;
+  endedAt?: string | null;
   rentAmount: number;
   dueDay: number;
   depositAmount: number;
+  depositStatus?: 'none' | 'unpaid' | 'held' | 'partially_refunded' | 'refunded' | 'forfeited';
+  depositPaidAt?: string | null;
+  depositPaymentMethod?: string | null;
+  depositPaymentReference?: string | null;
+  moveOutDeductions?: Array<{ id: string; category: string; description: string; amount: number }>;
+  depositDeductionsTotal?: number;
+  depositRefundAmount?: number;
+  depositBalanceOwed?: number;
+  depositRefundStatus?: 'none' | 'pending' | 'refunded' | 'settled';
+  depositRefundMethod?: 'mpesa' | 'bank' | 'cash' | null;
+  depositRefundReference?: string | null;
+  depositRefundedAt?: string | null;
+  moveOutNotes?: string | null;
 }
 
 export interface Notification {
@@ -114,4 +165,4 @@ export interface Tenant {
   invitedAt: string;
 }
 
-export type LandlordTab = 'dashboard' | 'properties' | 'tenants' | 'finances' | 'maintenance' | 'automations';
+export type LandlordTab = 'dashboard' | 'properties' | 'tenants' | 'caretakers' | 'pending' | 'finances' | 'maintenance' | 'automations';

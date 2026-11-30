@@ -11,7 +11,16 @@ import {toNodeHandler} from 'better-auth/node';
 import cron from 'node-cron';
 import {auth} from './server/auth.ts';
 import {PORT, deploymentOrigins, isProduction, nonSecretConfigStatus} from './server/http/config.ts';
-import {apiLimiter, authLimiter, credentialLimiter, webhookLimiter, writeLimiter} from './server/http/middleware.ts';
+import {
+  apiLimiter,
+  authLimiter,
+  codeResendHourlyLimiter,
+  codeResendLimiter,
+  credentialLimiter,
+  signInBurstLimiter,
+  webhookLimiter,
+  writeLimiter,
+} from './server/http/middleware.ts';
 import {runDailyJobs} from './server/services/dailyJobs.ts';
 import {staticCacheControl} from './server/http/cache.ts';
 import {stripeWebhookHandler} from './server/services/payments.ts';
@@ -23,6 +32,9 @@ import {registerHunterRoutes} from './server/routes/hunter.ts';
 import {registerLandlordRoutes} from './server/routes/landlord.ts';
 import {registerAdminRoutes} from './server/routes/admin.ts';
 import {registerPaymentRoutes} from './server/routes/payments.ts';
+import {registerCaretakerRoutes} from './server/routes/caretaker.ts';
+import {registerFirebaseAuthRoutes} from './server/routes/firebaseAuth.ts';
+import {ensureAccountLifecycleColumns} from './server/services/accountLifecycleSchema.ts';
 
 const app = express();
 // gzip/brotli for text responses (HTML, JS, CSS, JSON); images are skipped by its filter.
@@ -63,10 +75,25 @@ app.use(
         baseUri: ["'self'"],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
-        imgSrc: ["'self'", 'data:', 'https:'],
-        // cdn.onesignal.com: the web push SDK, also importScripts()-ed by /OneSignalSDKWorker.js,
-        // which is served with this same policy.
-        scriptSrc: ["'self'", 'https://cdn.onesignal.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        // cdn.onesignal.com: web push SDK; google.com / gstatic.com: Firebase Phone Auth reCAPTCHA.
+        scriptSrc: [
+          "'self'",
+          'https://cdn.onesignal.com',
+          'https://api.onesignal.com',
+          'https://www.google.com',
+          'https://www.gstatic.com',
+          'https://www.recaptcha.net',
+          'https://apis.google.com',
+        ],
+        frameSrc: [
+          "'self'",
+          'https://www.google.com',
+          'https://accounts.google.com',
+          'https://apis.google.com',
+          'https://www.recaptcha.net',
+          'https://*.firebaseapp.com',
+        ],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdn.jsdelivr.net', 'https://onesignal.com'],
         fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com', 'https://cdn.jsdelivr.net'],
         connectSrc: [
@@ -79,11 +106,19 @@ app.use(
           'https://cybqa.pesapal.com',
           'https://pay.pesapal.com',
           'https://onesignal.com',
+          'https://cdn.onesignal.com',
           'https://api.onesignal.com',
+          'https://identitytoolkit.googleapis.com',
+          'https://securetoken.googleapis.com',
+          'https://www.googleapis.com',
+          'https://*.firebaseapp.com',
         ].filter(Boolean),
       },
     },
     crossOriginEmbedderPolicy: false,
+    // Disable COOP so Firebase signInWithPopup (Google OAuth popup) can poll popup.closed
+    // without Chrome logging "Cross-Origin-Opener-Policy policy would block the window.closed call".
+    crossOriginOpenerPolicy: false,
   }),
 );
 
@@ -105,11 +140,29 @@ app.use(
 // webhooks are exempt here and keep their own webhookLimiter.
 app.use('/api', apiLimiter);
 
+// Firebase Phone OTP & Google token exchanges (parse JSON before Better-Auth's wildcard handler).
+app.post(['/api/auth/firebase-phone', '/api/auth/google'], express.json({limit: '32kb'}));
+registerFirebaseAuthRoutes(app);
+
 // Better-Auth parses its own request body, so it's mounted before express.json() too.
-// Credential endpoints get a tight brute-force budget before anything else runs.
+// Sign-in / sign-up endpoints get both a failed-attempt lockout and a total burst ceiling.
 app.use(
-  ['/api/auth/sign-in', '/api/auth/sign-up', '/api/auth/forget-password', '/api/auth/reset-password', '/api/auth/send-verification-email'],
+  ['/api/auth/sign-in', '/api/auth/sign-up'],
+  signInBurstLimiter,
   credentialLimiter,
+);
+// Resend / reset / verification code routes MUST count 200 responses so attackers cannot
+// spam inboxes or burn email/SMS quota.
+app.use(
+  [
+    '/api/auth/forget-password',
+    '/api/auth/request-password-reset',
+    '/api/auth/reset-password',
+    '/api/auth/send-verification-email',
+    '/api/auth/verify-email',
+  ],
+  codeResendLimiter,
+  codeResendHourlyLimiter,
 );
 app.all('/api/auth/*', toNodeHandler(auth));
 
@@ -133,6 +186,7 @@ registerHunterRoutes(bffRouter);
 registerLandlordRoutes(bffRouter);
 registerAdminRoutes(bffRouter);
 registerPaymentRoutes(bffRouter);
+registerCaretakerRoutes(bffRouter);
 
 app.use('/api/web', bffRouter);
 app.use('/api/mobile', bffRouter);
@@ -153,6 +207,11 @@ if (process.env.VERCEL !== '1') {
   app.get('*', (req, res) => {
     if (req.path.startsWith('/api/')) {
       return res.status(404).json({error: 'API route not found'});
+    }
+    // Missing static assets (e.g. a stale JS/CSS hash from an older deploy) must return
+    // 404 instead of index.html, otherwise browsers reject the response as text/html MIME.
+    if (req.path.startsWith('/assets/') || /\.[a-z0-9]{1,8}$/i.test(req.path)) {
+      return res.status(404).type('text/plain').send('Asset not found');
     }
     // The SPA shell must always revalidate so a new deploy's asset hashes are picked up.
     res.setHeader('Cache-Control', 'no-cache');
@@ -185,6 +244,9 @@ const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
 app.use(errorHandler);
 
 if (process.env.VERCEL !== '1') {
+  void ensureAccountLifecycleColumns().catch((err) => {
+    console.warn('[Startup] Could not verify account lifecycle columns yet:', err?.message || err);
+  });
   app.listen(PORT, () => {
     console.log(`
     MyBoma API Gateway active

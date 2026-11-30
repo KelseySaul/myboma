@@ -1,6 +1,9 @@
 import {Capacitor} from '@capacitor/core';
-import {getStoredToken} from '../lib/auth-client';
+import {getStoredToken, setStoredToken} from '../lib/auth-client';
+import {resolveMediaUrl} from './fileUrl';
 import {stripImageMetadata} from './imageSanitize';
+import type {DynamicSubscriptionPlan, PlanAudienceType} from '../../../shared/landlordSubscription';
+import type {AccountLifecycleState} from '../../../shared/accountLifecycle';
 
 type ApiOptions = Omit<RequestInit, 'body'> & {
   body?: unknown;
@@ -8,8 +11,14 @@ type ApiOptions = Omit<RequestInit, 'body'> & {
 
 const clientPrefix = () => (Capacitor.isNativePlatform() ? '/api/mobile' : '/api/web');
 
-/** In dev, use same-origin `/api` (Vite proxies to the gateway on :3001). */
-const apiBaseUrl = () => (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const DEFAULT_NATIVE_API_BASE = 'https://myboma.org';
+
+/** In dev, use same-origin `/api` (Vite proxies to the gateway on :3001). Native APK always defaults to myboma.org. */
+const apiBaseUrl = () => {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+  if (configured) return configured;
+  return Capacitor.isNativePlatform() ? DEFAULT_NATIVE_API_BASE : '';
+};
 
 /** For routes mounted directly on the Express app (not under /api/web|mobile), i.e. ones
  * that don't require auth — no bearer/cookie handling needed. */
@@ -97,7 +106,34 @@ export const uploadFile = async (file: File | Blob, fileName: string, subpath?: 
   if (!response.ok) {
     throw new Error(payload?.error || `Upload failed with status ${response.status}`);
   }
-  return payload as {url: string};
+  return {url: resolveMediaUrl(payload.url)};
+};
+
+/** Exchanges a verified Firebase Phone OTP ID token for a MyBoma Better-Auth session. */
+export const exchangeFirebasePhoneToken = async (body: {
+  idToken: string;
+  mode?: 'signin' | 'signup' | 'auto';
+  displayName?: string;
+  email?: string;
+  intendedRole?: 'hunter' | 'landlord' | 'tenant';
+  rememberMe?: boolean;
+}) => {
+  const isNative = Capacitor.isNativePlatform();
+  const response = await fetch(`${apiBaseUrl()}/api/auth/firebase-phone`, {
+    method: 'POST',
+    credentials: isNative ? undefined : 'include',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof payload.error === 'string' ? payload.error : 'Phone sign-in failed. Please try again.');
+  }
+  const token = response.headers.get('set-auth-token') || payload.token;
+  if (isNative && token) {
+    setStoredToken(String(token));
+  }
+  return payload as {ok: true; isNewUser: boolean; token?: string; user: {id: string; email: string; phone: string}};
 };
 
 export const getUnreadNotificationCount = () => bffRequest<{count: number}>('/notifications/unread-count');
@@ -115,6 +151,21 @@ export const completePasswordReset = (newPassword: string) =>
 
 export const updateMyProfile = (body: Record<string, unknown>) =>
   bffRequest<{updated: boolean}>('/me', {method: 'PATCH', body});
+
+export interface MpesaStkStatus {
+  configured: boolean;
+  shortcode?: string;
+  consumerKeyHint?: string;
+  verifiedAt?: string | null;
+  environment?: 'sandbox' | 'production';
+}
+
+export const getMyMpesaStk = () => bffRequest<MpesaStkStatus>('/me/mpesa-stk');
+
+export const saveMyMpesaStk = (body: { shortcode: string; consumerKey: string; consumerSecret: string; passkey: string }) =>
+  bffRequest<MpesaStkStatus>('/me/mpesa-stk', { method: 'PUT', body });
+
+export const removeMyMpesaStk = () => bffRequest<MpesaStkStatus>('/me/mpesa-stk', { method: 'DELETE' });
 
 export const markNotificationRead = (id: string) =>
   bffRequest<{updated: boolean}>(`/notifications/${id}/read`, {method: 'PATCH'});
@@ -141,8 +192,9 @@ export const markAllNotificationsRead = () =>
 
 export const deleteNotification = (id: string) => bffRequest<{deleted: boolean}>(`/notifications/${id}`, {method: 'DELETE'});
 
-export const getLandlordDashboard = () =>
-  bffRequest<{
+export const getLandlordDashboard = (accountIds?: string[]) => {
+  const qs = accountIds !== undefined ? `?accountIds=${encodeURIComponent(accountIds.join(','))}` : '';
+  return bffRequest<{
     buildings: Record<string, any>[];
     properties: Record<string, any>[];
     requests: Record<string, any>[];
@@ -151,7 +203,21 @@ export const getLandlordDashboard = () =>
     expenses: Record<string, any>[];
     invitations: Record<string, any>[];
     notifications: Record<string, any>[];
-  }>('/landlord/dashboard');
+    leases?: Record<string, any>[];
+    endedLeases?: Record<string, any>[];
+    registeredEmails?: string[];
+    caretakers?: Record<string, any>[];
+    caretakerReports?: Record<string, any>[];
+  }>(`/landlord/dashboard${qs}`);
+};
+
+/** Emails a fresh 7-day setup link for a pending tenant invitation created by this landlord. */
+export const resendLandlordInvitation = (email: string) =>
+  bffRequest<{ok: true; expiresAt: string}>('/landlord/invitations/resend', {method: 'POST', body: {email}});
+
+/** Cancels a pending invitation created by this landlord. */
+export const cancelLandlordInvitation = (email: string) =>
+  bffRequest<{deleted: boolean}>(`/landlord/invitations/${encodeURIComponent(email)}`, {method: 'DELETE'});
 
 export const syncRentInvoices = () => bffRequest<{created: number; overdueUpdated: number}>('/landlord/rent-invoices/sync', {method: 'POST'});
 
@@ -191,20 +257,123 @@ export const deleteProperty = (id: string) => bffRequest<{deleted: boolean}>(`/l
 export const addPropertyManager = (propertyId: string, email: string, role: 'manager' | 'co-owner' = 'manager') =>
   bffRequest<{added: boolean}>(`/landlord/properties/${propertyId}/managers`, {method: 'POST', body: {email, role}});
 
-export const assignTenant = (propertyId: string, email: string) =>
-  bffRequest<{assigned: boolean; property: Record<string, any>}>('/landlord/tenants/assign', {
-    method: 'POST',
-    body: {propertyId, email},
-  });
+export interface AssignTenantOptions {
+  depositPaid?: boolean;
+  requireDeposit?: boolean;
+  billDepositWithFirstRent?: boolean;
+  depositAmount?: number;
+  prepaidMonths?: number;
+  paymentMethod?: 'mpesa' | 'cash' | 'bank';
+  paymentReference?: string;
+}
+
+export const assignTenant = (propertyId: string, email: string, options: AssignTenantOptions = {}) =>
+  bffRequest<{assigned: boolean; property: Record<string, any>; paidRecorded?: number; nextDueDate?: string | null}>(
+    '/landlord/tenants/assign',
+    {
+      method: 'POST',
+      body: {
+        propertyId,
+        email,
+        ...(options.depositPaid !== undefined ? {depositPaid: options.depositPaid} : {}),
+        ...(options.requireDeposit !== undefined ? {requireDeposit: options.requireDeposit} : {}),
+        ...(options.billDepositWithFirstRent !== undefined ? {billDepositWithFirstRent: options.billDepositWithFirstRent} : {}),
+        ...(options.depositAmount !== undefined ? {depositAmount: options.depositAmount} : {}),
+        ...(options.prepaidMonths !== undefined ? {prepaidMonths: options.prepaidMonths} : {}),
+        ...(options.paymentMethod ? {paymentMethod: options.paymentMethod} : {}),
+        ...(options.paymentReference?.trim() ? {paymentReference: options.paymentReference.trim()} : {}),
+      },
+    },
+  );
 
 export const unassignTenant = (email: string) =>
   bffRequest<{unassigned: boolean}>(`/landlord/tenants/${encodeURIComponent(email)}/unassign`, {method: 'POST'});
 
+export interface MoveOutSettlementPayload {
+  propertyId?: string;
+  deductions: Array<{
+    id?: string;
+    category: 'damages' | 'repairs' | 'cleaning' | 'utilities' | 'unpaid_rent' | 'other';
+    description: string;
+    amount: number;
+  }>;
+  refundStatus: 'pending' | 'refunded';
+  refundMethod?: 'mpesa' | 'bank' | 'cash' | null;
+  refundReference?: string | null;
+  moveOutNotes?: string | null;
+}
+
+export const settleTenantMoveOut = (email: string, body: MoveOutSettlementPayload) =>
+  bffRequest<{
+    movedOut: boolean;
+    lease: Record<string, any> | null;
+    summary: {
+      depositHeld: number;
+      totalDeductions: number;
+      refundDue: number;
+      tenantOwes: number;
+      resultingDepositStatus: string;
+    } | null;
+    refundStatus: string;
+  }>(`/landlord/tenants/${encodeURIComponent(email)}/move-out`, {
+    method: 'POST',
+    body,
+  });
+
+export const completeLeaseDepositRefund = (
+  leaseId: string,
+  body: {refundMethod: 'mpesa' | 'bank' | 'cash'; refundReference?: string | null},
+) =>
+  bffRequest<{refunded: boolean; lease: Record<string, any>}>(`/landlord/leases/${leaseId}/deposit-refund`, {
+    method: 'PATCH',
+    body,
+  });
+
 export const deleteTenant = (email: string) =>
   bffRequest<{deleted: boolean}>(`/landlord/tenants/${encodeURIComponent(email)}`, {method: 'DELETE'});
 
-export const updateMaintenanceRequestStatus = (id: string, status: 'pending' | 'in-progress' | 'resolved') =>
-  bffRequest<Record<string, any>>(`/landlord/maintenance-requests/${id}`, {method: 'PATCH', body: {status}});
+export const updateMaintenanceRequestStatus = (
+  id: string,
+  status: 'pending' | 'in-progress' | 'resolved',
+  resolutionNotes?: string | null,
+) =>
+  bffRequest<Record<string, any>>(`/landlord/maintenance-requests/${id}`, {
+    method: 'PATCH',
+    body: resolutionNotes !== undefined ? {status, resolutionNotes} : {status},
+  });
+
+export const updateCaretakerReport = (
+  id: string,
+  body: {status: 'open' | 'acknowledged' | 'resolved'; landlordNotes?: string | null},
+) => bffRequest<Record<string, any>>(`/landlord/caretaker-reports/${id}`, {method: 'PATCH', body});
+
+export const removeCaretaker = (uid: string) =>
+  bffRequest<{removed: boolean}>(`/landlord/caretakers/${uid}`, {method: 'DELETE'});
+
+export const getCaretakerDashboard = () =>
+  bffRequest<{
+    landlord: {uid: string; displayName: string; email: string; phone?: string | null; avatarUrl?: string | null} | null;
+    buildings: Record<string, any>[];
+    properties: Record<string, any>[];
+    requests: Record<string, any>[];
+    reports: Record<string, any>[];
+    notifications: Record<string, any>[];
+  }>('/caretaker/dashboard');
+
+export const respondCaretakerMaintenance = (
+  id: string,
+  body: {status: 'pending' | 'in-progress' | 'resolved'; resolutionNotes?: string | null},
+) => bffRequest<Record<string, any>>(`/caretaker/maintenance-requests/${id}`, {method: 'PATCH', body});
+
+export const createCaretakerReport = (body: {
+  propertyId?: string | null;
+  buildingId?: string | null;
+  category: 'maintenance' | 'security' | 'cleanliness' | 'utility' | 'tenant_issue' | 'inspection' | 'other';
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  title: string;
+  description: string;
+  images?: string[];
+}) => bffRequest<Record<string, any>>('/caretaker/reports', {method: 'POST', body});
 
 export const getAvailableProperties = () => publicRequest<Record<string, any>[]>('/api/public/properties/available');
 
@@ -275,7 +444,7 @@ export const provisionUser = (body: {
   password?: string;
   displayName: string;
   phone?: string;
-  role: 'tenant' | 'landlord' | 'hunter' | 'admin';
+  role: 'tenant' | 'landlord' | 'hunter' | 'admin' | 'caretaker';
   platformId?: string | null;
   landlordId?: string;
   mustChangePassword?: boolean;
@@ -286,6 +455,9 @@ export const provisionUser = (body: {
   bankName?: string;
   bankAccountNumber?: string;
   bankAccountName?: string;
+  subscriptionTier?: string;
+  subscriptionBilling?: 'monthly' | 'quarterly' | 'yearly';
+  propertyIds?: string[];
 }) =>
   bffRequest<{uid: string | null; email: string; invitation: any; existing?: boolean; invited?: boolean}>('/users/provision', {
     method: 'POST',
@@ -310,30 +482,84 @@ export const markRentPaymentManual = (paymentId: string, note?: string) =>
   });
 
 export const sendRentReminder = (rentPaymentId: string) =>
-  bffRequest<{status: string}>('/notifications/remind-rent', {
+  bffRequest<{status?: string; success?: boolean; message?: string}>('/notifications/remind-rent', {
     method: 'POST',
     body: {rentPaymentId},
+  });
+
+export const sendBulkRentReminders = (rentPaymentIds: string[]) =>
+  bffRequest<{success: boolean; sent: number; skipped: number; failed: number; message: string}>('/notifications/remind-rent/bulk', {
+    method: 'POST',
+    body: {rentPaymentIds},
   });
 
 export const initPlatform = () => bffRequest<{status: string}>('/admin/init-platform', {method: 'POST'});
 
 export const updatePlatformBranding = (
   platformId: string,
-  body: {name: string; brandLogoUrl?: string; brandPrimaryColor?: string; brandSecondaryColor?: string},
+  body: {
+    name?: string;
+    brandLogoUrl?: string | null;
+    brandPrimaryColor?: string | null;
+    brandSecondaryColor?: string | null;
+    brandFont?: string | null;
+  },
 ) =>
-  bffRequest<{updated: boolean}>(`/platforms/${platformId}/branding`, {
+  bffRequest<{
+    updated: boolean;
+    platform: {
+      id: string;
+      name: string;
+      slug: string;
+      ownerEmail: string | null;
+      brandLogoUrl: string | null;
+      brandPrimaryColor: string | null;
+      brandSecondaryColor: string | null;
+      brandFont: string | null;
+      status: 'active' | 'suspended';
+    };
+  }>(`/platforms/${platformId}/branding`, {
+    method: 'PUT',
+    body,
+  });
+
+export const whitelabelClientUser = (
+  uid: string,
+  body: {
+    name?: string;
+    brandLogoUrl?: string | null;
+    brandPrimaryColor?: string | null;
+    brandSecondaryColor?: string | null;
+    brandFont?: string | null;
+  },
+) =>
+  bffRequest<{
+    updated: boolean;
+    platform: {
+      id: string;
+      name: string;
+      slug: string;
+      ownerEmail: string | null;
+      brandLogoUrl: string | null;
+      brandPrimaryColor: string | null;
+      brandSecondaryColor: string | null;
+      brandFont: string | null;
+      status: 'active' | 'suspended';
+    };
+  }>(`/admin/users/${uid}/whitelabel`, {
     method: 'PUT',
     body,
   });
 
 export const startLandlordSubscriptionCheckout = (body: {
-  tier: 'basic' | 'test' | 'starter' | 'growth' | 'pro' | 'proplus';
+  tier: string;
   billing: 'monthly' | 'quarterly' | 'yearly';
   paymentMethod: 'stripe' | 'mpesa' | 'pesapal';
   phone?: string;
   successUrl?: string;
   cancelUrl?: string;
-  rentPayoutMethod: 'cash' | 'mpesa' | 'bank';
+  preserveExistingDetails?: boolean;
+  rentPayoutMethod?: 'cash' | 'mpesa' | 'bank';
   mpesaSettlementPhone?: string;
   bankName?: string;
   bankAccountNumber?: string;
@@ -375,13 +601,40 @@ export type AdminOverview = {
   activity: {id: string; action: string; userEmail: string | null; resource: string | null; createdAt: string}[];
 };
 
+export type SuperAdminAccountOption = {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: 'landlord' | 'tenant' | 'hunter' | 'admin' | 'caretaker';
+  platformId: string | null;
+  avatarUrl: string | null;
+  isAdmin: boolean;
+  isSuperAdmin: boolean;
+  status: 'active' | 'suspended';
+};
+
+export const getSuperAdminAccounts = () => bffRequest<SuperAdminAccountOption[]>('/admin/accounts');
+
+export const getAdminPendingInvites = (params: {platformId?: string; accountIds?: string[]} = {}) => {
+  const qs = new URLSearchParams();
+  if (params.platformId && params.platformId !== 'all') qs.set('platformId', params.platformId);
+  if (params.accountIds !== undefined) qs.set('accountIds', params.accountIds.join(','));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return bffRequest<Record<string, any>[]>(`/admin/pending-invites${suffix}`);
+};
+
 /** Emails a fresh 7-day setup link to someone who hasn't accepted their invitation. */
 export const resendInvitation = (email: string) =>
   bffRequest<{ok: true; expiresAt: string}>('/admin/invitations/resend', {method: 'POST', body: {email}});
 
 /** Real counts and trends for the admin overview (see GET /admin/overview). */
-export const getAdminOverview = (platformId?: string) =>
-  bffRequest<AdminOverview>(`/admin/overview${platformId && platformId !== 'all' ? `?platformId=${encodeURIComponent(platformId)}` : ''}`);
+export const getAdminOverview = (platformId?: string, accountIds?: string[]) => {
+  const qs = new URLSearchParams();
+  if (platformId && platformId !== 'all') qs.set('platformId', platformId);
+  if (accountIds !== undefined) qs.set('accountIds', accountIds.join(','));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return bffRequest<AdminOverview>(`/admin/overview${suffix}`);
+};
 
 export const getAdminDashboard = (platformId?: string) =>
   bffRequest<{
@@ -396,7 +649,7 @@ export const getAdminDashboard = (platformId?: string) =>
 export const getAuditLogs = (userId?: string) =>
   bffRequest<Record<string, any>[]>(`/admin/audit-logs${userId && userId !== 'all' ? `?userId=${encodeURIComponent(userId)}` : ''}`);
 
-export const updateUserRole = (uid: string, role: 'landlord' | 'tenant' | 'hunter' | 'admin' | 'superadmin') =>
+export const updateUserRole = (uid: string, role: 'landlord' | 'tenant' | 'hunter' | 'caretaker' | 'admin' | 'superadmin') =>
   bffRequest<Record<string, any>>(`/admin/users/${uid}/role`, {method: 'PATCH', body: {role}});
 
 export const createPlatform = (body: {name: string; slug: string; ownerEmail: string}) =>
@@ -413,9 +666,13 @@ export const insertAuditLog = (body: {
 }) => bffRequest<{logged: boolean}>('/audit-logs', {method: 'POST', body});
 
 export const getPlatformBranding = (platformId: string) =>
-  bffRequest<{name: string; brandLogoUrl: string | null; brandPrimaryColor: string | null; brandSecondaryColor: string | null}>(
-    `/platforms/${platformId}/branding`,
-  );
+  bffRequest<{
+    name: string;
+    brandLogoUrl: string | null;
+    brandPrimaryColor: string | null;
+    brandSecondaryColor: string | null;
+    brandFont: string | null;
+  }>(`/platforms/${platformId}/branding`);
 
 /** Public details of an invitation link (masked email, role, who sent it). */
 export const getInvite = async (token: string) => {
@@ -426,7 +683,7 @@ export const getInvite = async (token: string) => {
     (error as Error & {status?: number}).status = response.status;
     throw error;
   }
-  return payload as {email: string; role: 'tenant' | 'landlord' | 'hunter' | 'admin'; invitedByName: string; displayName: string | null};
+  return payload as {email: string; role: 'tenant' | 'landlord' | 'hunter' | 'admin' | 'caretaker'; invitedByName: string; displayName: string | null};
 };
 
 /** Creates the invited account and signs it in (the server sets the session cookie). */
@@ -444,4 +701,229 @@ export const acceptInvite = async (body: {token: string; name: string; phone?: s
     throw error;
   }
   return payload as {ok: true; role: string};
+};
+
+/** Exchanges a Firebase Google signInWithPopup ID token for a MyBoma session cookie + bearer token. */
+export const exchangeFirebaseGoogleToken = async (body: {
+  idToken: string;
+  mode?: 'signin' | 'signup' | 'auto';
+  intendedRole?: 'hunter' | 'landlord' | 'tenant';
+  rememberMe?: boolean;
+}) => {
+  const response = await fetch(`${apiBaseUrl()}/api/auth/google`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof payload.error === 'string' ? payload.error : 'Google sign-in failed.');
+  }
+  const bearer = response.headers.get('set-auth-token') || (typeof payload.token === 'string' ? payload.token : null);
+  if (bearer) setStoredToken(bearer);
+  return payload as {ok: true; isNewUser: boolean; token?: string; user: {id: string; email: string; name?: string}};
+};
+
+export interface SuperAdminRevenueUser {
+  uid: string;
+  displayName: string;
+  email: string;
+  phone: string | null;
+  role: string;
+  accountType: 'superadmin' | 'property_manager' | 'landlord' | 'tenant' | 'caretaker' | 'hunter';
+  source: 'self_registered' | 'created_by_me' | 'invited_by_other';
+  createdByName: string | null;
+  status: string;
+  emailVerified: boolean;
+  lifecycleState: AccountLifecycleState;
+  lifecycleLabel: string;
+  stoppedStepLabel: string | null;
+  subscriptionPlan: string | null;
+  subscriptionPlanLabel: string;
+  subscriptionStatus: string;
+  subscriptionExpiresAt: string | null;
+  daysUntilExpiry: number | null;
+  totalPaidKes: number;
+  paymentCount: number;
+  createdAt: string;
+}
+
+export interface SuperAdminStoppedSignup {
+  id: string;
+  userId: string | null;
+  displayName: string;
+  email: string;
+  phone: string | null;
+  role: string;
+  accountType: 'superadmin' | 'property_manager' | 'landlord' | 'tenant' | 'caretaker' | 'hunter';
+  source: 'self_registered' | 'created_by_me' | 'invited_by_other';
+  createdByName: string | null;
+  lifecycleState: AccountLifecycleState;
+  lifecycleLabel: string;
+  stoppedStepLabel: string;
+  intendedPlanLabel: string | null;
+  emailVerified: boolean;
+  createdAt: string;
+}
+
+export interface SuperAdminSubscriptionPayment {
+  id: string;
+  landlordId: string;
+  userName: string;
+  userEmail: string;
+  accountType: 'property_manager' | 'landlord';
+  plan: string;
+  planLabel: string;
+  amount: number;
+  paymentChannel: string;
+  paymentReference: string;
+  status: 'pending' | 'confirmed' | 'rejected';
+  receiptNumber: string;
+  receiptText: string | null;
+  periodStart: string;
+  periodEnd: string;
+  createdAt: string;
+}
+
+export interface SuperAdminRevenueResponse {
+  summary: {
+    totalRevenueKes: number;
+    landlordRevenueKes: number;
+    propertyManagerRevenueKes: number;
+    thisMonthKes: number;
+    lastMonthKes: number;
+    totalConfirmedPayments: number;
+    activePaidLandlords: number;
+    activePaidPropertyManagers: number;
+    expiringSoonCount: number;
+    expiredCount: number;
+    totalUsers: number;
+    selfRegisteredCount: number;
+    createdByMeCount: number;
+    invitedByOtherCount: number;
+    stoppedAtSignupCount: number;
+    stoppedAtPlanGateCount: number;
+    stoppedAtCheckoutCount: number;
+    unverifiedSignupCount: number;
+    pendingInvitesCount: number;
+    roleCounts: {
+      landlord: number;
+      property_manager: number;
+      tenant: number;
+      caretaker: number;
+      hunter: number;
+      superadmin: number;
+    };
+  };
+  users: SuperAdminRevenueUser[];
+  stoppedSignups: SuperAdminStoppedSignup[];
+  payments: SuperAdminSubscriptionPayment[];
+  dueAccounts: SuperAdminRevenueUser[];
+}
+
+export interface MySubscriptionReceipt {
+  id: string;
+  plan: string;
+  planLabel: string;
+  amount: number;
+  paymentChannel: string;
+  paymentReference: string;
+  status: string;
+  receiptNumber: string;
+  receiptText: string | null;
+  periodStart: string;
+  periodEnd: string;
+  createdAt: string;
+}
+
+export const getSuperAdminRevenue = () => bffRequest<SuperAdminRevenueResponse>('/admin/superadmin/revenue');
+
+export const sendSubscriptionReminder = (userId: string) =>
+  bffRequest<{ok: true; email: string; message: string}>('/admin/subscriptions/remind', {
+    method: 'POST',
+    body: {userId},
+  });
+
+export const sendStoppedSignupReminder = (body: {
+  email: string;
+  displayName?: string;
+  lifecycleState:
+    | 'invited_pending'
+    | 'stopped_at_profile'
+    | 'stopped_email_unverified'
+    | 'stopped_at_plan_gate'
+    | 'stopped_at_checkout';
+  userId?: string | null;
+}) =>
+  bffRequest<{ok: true; email: string; message: string}>('/admin/signups/remind', {
+    method: 'POST',
+    body,
+  });
+
+export const resendSubscriptionReceipt = (paymentId: string) =>
+  bffRequest<{ok: true; email: string; receiptNumber: string; message: string}>(
+    `/admin/subscriptions/${paymentId}/resend-receipt`,
+    {method: 'POST'},
+  );
+
+export const getMySubscriptionReceipts = () =>
+  bffRequest<MySubscriptionReceipt[]>('/landlord/subscription/receipts');
+
+/** Public active prepaid subscription plans (live DB pricing, unit limits, building limits). */
+export const getPublicSubscriptionPlans = () => publicRequest<DynamicSubscriptionPlan[]>('/api/public/plans');
+
+export interface SubscriptionPlanWritePayload {
+  id?: string;
+  label: string;
+  badge?: string | null;
+  audienceType: PlanAudienceType;
+  description?: string;
+  monthlyPriceKes: number;
+  quarterlyPriceKes?: number | null;
+  yearlyPriceKes?: number | null;
+  maxListings: number | null;
+  maxBuildings: number | null;
+  maintenanceHub: boolean;
+  caretakerAccess: boolean;
+  agencyAccess: boolean;
+  highlights: string[];
+  sortOrder?: number;
+  isActive: boolean;
+}
+
+export const getAdminSubscriptionPlans = () => bffRequest<DynamicSubscriptionPlan[]>('/admin/plans');
+
+export const createAdminSubscriptionPlan = (body: SubscriptionPlanWritePayload) =>
+  bffRequest<DynamicSubscriptionPlan>('/admin/plans', {method: 'POST', body});
+
+export const updateAdminSubscriptionPlan = (id: string, body: Partial<Omit<SubscriptionPlanWritePayload, 'id'>>) =>
+  bffRequest<DynamicSubscriptionPlan>(`/admin/plans/${encodeURIComponent(id)}`, {method: 'PATCH', body});
+
+export const deleteAdminSubscriptionPlan = (id: string) =>
+  bffRequest<{deleted: true}>(`/admin/plans/${encodeURIComponent(id)}`, {method: 'DELETE'});
+
+export interface PublicContactPayload {
+  role: string;
+  topic: string;
+  detail: string;
+  urgency: string;
+  preferredContact: 'Email' | 'Email & Phone call';
+  name: string;
+  email: string;
+  phone?: string;
+  note?: string;
+}
+
+export const submitPublicContact = async (body: PublicContactPayload) => {
+  const response = await fetch(`${apiBaseUrl()}/api/public/contact`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof payload.error === 'string' ? payload.error : 'Could not send your message. Please try again.');
+  }
+  return payload as {ok: true; ticketRef: string; supportEmail: string};
 };

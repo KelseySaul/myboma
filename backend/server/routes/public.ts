@@ -18,10 +18,19 @@ import {
 } from '../http/middleware.ts';
 import {uuidSchema} from '../http/schemas.ts';
 import {publicListingsCache, weakEtag} from '../http/cache.ts';
+import {normalizeStoredFileUrl} from '../http/fileUrls.ts';
 import {runDailyJobs} from '../services/dailyJobs.ts';
 import {streamStoredObject} from '../services/files.ts';
 import {sendEmail} from '../services/notify.ts';
+import {
+  buildContactEmails,
+  DEFAULT_SUPPORT_EMAIL,
+  generateSupportTicketRef,
+  publicContactSchema,
+  type PublicContactInput,
+} from '../contactPolicy.ts';
 import {handleMpesaB2cResult, handleMpesaCallback, handlePesapalCallback, handlePesapalIpn} from '../services/payments.ts';
+import {listSubscriptionPlans} from '../services/subscriptionPlans.ts';
 
 const waitlistSignupSchema = z
   .object({
@@ -61,16 +70,8 @@ const healthHandler = (_req: Request, res: Response) => {
   });
 };
 
-/** Routes stored legacy Render file URLs through the current public API origin. */
-const publicImageUrl = (request: Request, value: string) => {
-  try {
-    const parsed = new URL(value);
-    if (!parsed.pathname.startsWith('/api/files/')) return value;
-    return `${request.protocol}://${request.get('host')}${parsed.pathname}${parsed.search}`;
-  } catch {
-    return value;
-  }
-};
+/** Routes stored legacy Render / localhost file URLs cleanly for the current origin. */
+const publicImageUrl = (request: Request, value: string) => normalizeStoredFileUrl(request, value);
 
 /** Public (unauthenticated) routes and provider webhooks, registered after express.json(). */
 /** Public feed: never expose tenant references or internal fields. */
@@ -108,6 +109,17 @@ export function registerPublicRoutes(app: Express) {
     }),
   );
   app.get('/api/legal', publicLimiter, (_req, res) => res.json(LEGAL_DOCUMENTS));
+
+  /** Public catalog of active prepaid plans (prices, unit limits, building limits, features). */
+  app.get(
+    '/api/public/plans',
+    publicLimiter,
+    asyncHandler(async (_req, res) => {
+      const plans = await listSubscriptionPlans({includeInactive: false});
+      res.setHeader('Cache-Control', 'public, max-age=30');
+      res.json(plans);
+    }),
+  );
 
   /**
    * Lets a visitor ask about an available listing without creating an account.
@@ -158,42 +170,42 @@ export function registerPublicRoutes(app: Express) {
             replyTo: enquiry.email,
             subject: `New enquiry: ${property.title}`,
             template: {
-              preheader: `${enquiry.name} is interested in ${property.title}.`,
-              heading: 'You have a new listing enquiry',
+              preheader: `${enquiry.name} asked about ${property.title}.`,
+              heading: `New enquiry for ${property.title}`,
               paragraphs: [
-                `${enquiry.name} is interested in ${property.title}. Reply to this email to contact them directly.`,
+                `${enquiry.name} asked about ${property.title}. Reply directly to this email or call them on ${enquiry.phone}.`,
               ],
               details: [
                 ['Listing', property.title],
                 ['Location', property.location],
-                ['Price', `KES ${price} per ${property.type === 'bnb' ? 'night' : 'month'}`],
+                ['Price', `KES ${price} / ${property.type === 'bnb' ? 'night' : 'month'}`],
                 ['Name', enquiry.name],
                 ['Email', enquiry.email],
                 ['Phone', enquiry.phone],
-                ...(dates ? [['Requested dates', dates] as [string, string]] : []),
+                ...(dates ? [['Dates', dates] as [string, string]] : []),
                 ...(enquiry.message ? [['Message', enquiry.message] as [string, string]] : []),
               ],
-              button: {label: 'View MyBoma', url: listingUrl},
-              footerNote: 'You received this because you manage this listing on MyBoma.',
+              button: {label: 'Open MyBoma', url: appBaseUrl},
+              footerNote: 'Sent because you manage this listing on MyBoma.',
             },
           }),
           sendEmail({
             to: enquiry.email,
             subject: `Your enquiry about ${property.title}`,
             template: {
-              preheader: `We sent your enquiry about ${property.title}.`,
-              heading: 'Your enquiry is on its way',
+              preheader: `We passed your enquiry on to ${landlord.displayName || 'the landlord'}.`,
+              heading: 'Enquiry sent',
               paragraphs: [
-                `We sent your enquiry about ${property.title} to ${landlord.displayName || 'the landlord or agent'}.`,
-                'They can reply by email or contact you using the details you supplied. An enquiry is not a booking or reservation.',
+                `We sent your enquiry about ${property.title} to ${landlord.displayName || 'the landlord or agent'}. They can reply by email or call you directly.`,
               ],
               details: [
                 ['Listing', property.title],
                 ['Location', property.location],
-                ...(dates ? [['Requested dates', dates] as [string, string]] : []),
+                ...(dates ? [['Dates', dates] as [string, string]] : []),
               ],
-              button: {label: 'Browse MyBoma', url: listingUrl},
-              footerNote: 'You received this because you submitted a MyBoma listing enquiry.',
+              button: {label: 'Browse listings', url: listingUrl},
+              closing: ['An enquiry is not a confirmed booking.'],
+              footerNote: 'Sent because you submitted an enquiry on MyBoma.',
             },
           }),
         ]);
@@ -204,6 +216,37 @@ export function registerPublicRoutes(app: Express) {
       }
 
       res.status(201).json({ok: true});
+    }),
+  );
+
+  /**
+   * Interactive Contact Us submission: sends the structured enquiry to our support email
+   * (with Reply-To set to the visitor) and sends the visitor an automated confirmation email.
+   */
+  app.post(
+    '/api/public/contact',
+    enquiryLimiter,
+    validateBody(publicContactSchema),
+    asyncHandler(async (req, res) => {
+      const input = getValidatedBody<PublicContactInput>(req);
+      const supportEmail = (process.env.SUPPORT_EMAIL || DEFAULT_SUPPORT_EMAIL).trim();
+      const ticketRef = generateSupportTicketRef();
+      const {toSupport, toSender} = buildContactEmails({
+        input,
+        ticketRef,
+        supportEmail,
+        appUrl: appBaseUrl,
+      });
+
+      try {
+        await Promise.all([sendEmail(toSupport), sendEmail(toSender)]);
+      } catch (error) {
+        console.error('[Contact] Email delivery failed:', error);
+        res.status(503).json({error: 'We could not send your message right now. Please try again shortly or email support@myboma.org.'});
+        return;
+      }
+
+      res.status(201).json({ok: true, ticketRef, supportEmail});
     }),
   );
 
@@ -284,12 +327,14 @@ export function registerPublicRoutes(app: Express) {
         await sendEmail({
           to: data.email,
           subject: 'You are on the MyBoma waitlist',
-          text: [
-            'Thanks for joining the MyBoma waitlist.',
-            '',
-            'We will email you about launch updates and important product news.',
-            `Unsubscribe any time: ${unsubscribeUrl}`,
-          ].join('\n'),
+          template: {
+            preheader: 'We will email you with product updates.',
+            heading: "You're on the waitlist",
+            paragraphs: ['Thanks for signing up. We will email you about major updates and launches.'],
+            button: {label: 'Open MyBoma', url: appBaseUrl},
+            closing: [`Unsubscribe any time: ${unsubscribeUrl}`],
+            footerNote: 'Sent because you joined the MyBoma waitlist.',
+          },
         });
       } catch (error) {
         console.error(`[Waitlist] Confirmation email failed for ${email}:`, error);
@@ -316,7 +361,14 @@ export function registerPublicRoutes(app: Express) {
           await sendEmail({
             to: signup.email,
             subject: 'Unsubscribe from MyBoma updates',
-            text: `Open this link to unsubscribe: ${appBaseUrl}/?unsubscribe=${signup.unsubscribeToken}`,
+            template: {
+              preheader: 'Confirm you want to unsubscribe.',
+              heading: 'Unsubscribe from MyBoma updates',
+              paragraphs: ['Use the button below to stop receiving MyBoma waitlist emails.'],
+              button: {label: 'Unsubscribe', url: `${appBaseUrl}/?unsubscribe=${signup.unsubscribeToken}`},
+              closing: ['If you did not ask for this, ignore this email.'],
+              footerNote: 'Sent because an unsubscribe was requested for this address.',
+            },
           }).catch((error) => console.error('[Waitlist] Unsubscribe email failed:', error));
         }
         res.json({status: 'link_sent'});

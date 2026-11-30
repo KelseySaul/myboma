@@ -8,6 +8,7 @@ import {and, eq, lt} from 'drizzle-orm';
 import {db, schema} from '../db/client.ts';
 import {activeLeaseIdsByProperty} from './leases.ts';
 import {
+  addMonthsToBillingDate,
   billingDateInDays,
   billingMonthKey,
   billingToday,
@@ -50,6 +51,198 @@ export const refreshAllOverdueStatuses = async () => {
     .where(and(eq(schema.rentPayments.status, 'pending'), lt(schema.rentPayments.dueDate, billingToday())))
     .returning({id: schema.rentPayments.id});
   return updated.length;
+};
+
+export interface InitialAssignmentPaymentOptions {
+  depositPaid?: boolean;
+  requireDeposit?: boolean;
+  billDepositWithFirstRent?: boolean;
+  depositAmount?: number | null;
+  prepaidMonths?: number;
+  paymentMethod?: 'mpesa' | 'cash' | 'bank';
+  paymentReference?: string;
+}
+
+/**
+ * Pure planner for initial rent invoices when assigning a tenant to a unit.
+ * Supports:
+ *  1) Already paid advance rent & deposit -> marks paid month(s) immediately, schedules next month.
+ *  2) Unpaid Kenyan move-in (deposit + 1st month rent, e.g. 10k + 10k = 20k) -> creates a single
+ *     `move_in` invoice due immediately with `depositPortion` tracked separately.
+ *  3) Standard first-month rent invoice due in 1 month.
+ */
+export const planInitialAssignmentInvoices = (
+  property: RentableProperty,
+  tenantId: string,
+  options: InitialAssignmentPaymentOptions = {},
+  todayIso = billingToday(),
+) => {
+  const prepaidMonths = Math.max(0, Math.min(24, Math.floor(options.prepaidMonths ?? 0)));
+  const normalizedTenant = tenantId.trim().toLowerCase();
+  const amount = Number(property.price || 0);
+  const depositAmount = Math.max(0, Number(options.depositAmount ?? 0) || 0);
+  const methodLabel =
+    options.paymentMethod === 'mpesa' ? 'M-Pesa' : options.paymentMethod === 'bank' ? 'Bank transfer' : 'Cash';
+  const refSuffix = options.paymentReference?.trim() ? ` · Ref: ${options.paymentReference.trim()}` : '';
+  const depositSuffix =
+    options.depositPaid && depositAmount > 0
+      ? ` · Deposit KES ${depositAmount.toLocaleString('en-KE')} paid`
+      : options.depositPaid
+        ? ' · Deposit paid'
+        : '';
+
+  // Kenyan move-in billing: tenant still needs to pay Security Deposit + 1st Month Rent (e.g. 10k + 10k = 20k).
+  const shouldBillMoveInCombined =
+    prepaidMonths === 0 && !options.depositPaid && Boolean(options.requireDeposit || options.billDepositWithFirstRent) && depositAmount > 0;
+
+  if (shouldBillMoveInCombined) {
+    return {
+      paidRows: [] as Array<{dueDate: string; amount: number; manualNote: string}>,
+      nextPendingDueDate: todayIso,
+      pendingMoveInInvoice: {
+        dueDate: todayIso,
+        amount: amount + depositAmount,
+        depositPortion: depositAmount,
+        invoiceType: 'move_in' as const,
+        note: `Move-in invoice: KES ${depositAmount.toLocaleString('en-KE')} refundable security deposit + KES ${amount.toLocaleString('en-KE')} first month rent`,
+      },
+      tenantId: normalizedTenant,
+      amount,
+    };
+  }
+
+  if (prepaidMonths === 0) {
+    const dueDate = addMonthsToBillingDate(todayIso, 1);
+    return {
+      paidRows: [] as Array<{dueDate: string; amount: number; manualNote: string}>,
+      nextPendingDueDate: dueDate,
+      pendingMoveInInvoice: null,
+      tenantId: normalizedTenant,
+      amount,
+    };
+  }
+
+  const paidRows: Array<{dueDate: string; amount: number; manualNote: string}> = [];
+  for (let i = 0; i < prepaidMonths; i += 1) {
+    const dueDate = addMonthsToBillingDate(todayIso, i);
+    const monthTag = prepaidMonths === 1 ? 'First month rent paid on move-in' : `Advance rent paid on move-in (month ${i + 1} of ${prepaidMonths})`;
+    paidRows.push({
+      dueDate,
+      amount,
+      manualNote: `${monthTag} · ${methodLabel}${refSuffix}${i === 0 ? depositSuffix : ''}`,
+    });
+  }
+
+  const nextPendingDueDate = addMonthsToBillingDate(todayIso, prepaidMonths);
+  return {
+    paidRows,
+    nextPendingDueDate,
+    pendingMoveInInvoice: null,
+    tenantId: normalizedTenant,
+    amount,
+  };
+};
+
+/**
+ * Records any move-in prepaid rent months (marked `paid`), or creates a combined unpaid
+ * Kenyan move-in invoice (deposit + 1st month rent), and schedules the next unpaid invoice.
+ */
+export const recordInitialAssignmentInvoices = async (
+  property: RentableProperty,
+  tenantId: string,
+  leaseId: string | null,
+  existingPayments: RentPaymentRow[],
+  options: InitialAssignmentPaymentOptions = {},
+) => {
+  if (!isRentableUnit({...property, tenantId})) {
+    return {paidCreated: 0, nextDueDate: null as string | null};
+  }
+
+  const plan = planInitialAssignmentInvoices(property, tenantId, options);
+  const now = new Date();
+  let paidCreated = 0;
+
+  if (plan.pendingMoveInInvoice) {
+    const inv = plan.pendingMoveInInvoice;
+    const monthKey = billingMonthKey(inv.dueDate);
+    if (!propertyHasInvoiceForMonth(existingPayments, property.id, monthKey)) {
+      await db
+        .insert(schema.rentPayments)
+        .values({
+          landlordId: property.landlordId,
+          platformId: property.platformId ?? null,
+          leaseId,
+          tenantId: plan.tenantId,
+          propertyId: property.id,
+          amount: String(inv.amount),
+          invoiceType: inv.invoiceType,
+          depositPortion: String(inv.depositPortion),
+          dueDate: inv.dueDate,
+          status: 'pending',
+          paymentMetadata: {
+            note: inv.note,
+            rentPortion: plan.amount,
+            depositPortion: inv.depositPortion,
+          },
+          createdAt: now,
+        })
+        .onConflictDoNothing();
+    }
+    return {paidCreated: 0, nextDueDate: inv.dueDate};
+  }
+
+  for (let idx = 0; idx < plan.paidRows.length; idx += 1) {
+    const row = plan.paidRows[idx];
+    const monthKey = billingMonthKey(row.dueDate);
+    if (propertyHasInvoiceForMonth(existingPayments, property.id, monthKey)) continue;
+    const hasDepositOnRow = idx === 0 && Boolean(options.depositPaid) && (options.depositAmount ?? 0) > 0;
+    const inserted = await db
+      .insert(schema.rentPayments)
+      .values({
+        landlordId: property.landlordId,
+        platformId: property.platformId ?? null,
+        leaseId,
+        tenantId: plan.tenantId,
+        propertyId: property.id,
+        amount: String(row.amount),
+        invoiceType: hasDepositOnRow ? 'move_in' : 'rent',
+        depositPortion: hasDepositOnRow ? String(options.depositAmount ?? 0) : '0',
+        dueDate: row.dueDate,
+        status: 'paid',
+        paidAt: now,
+        paymentProvider: 'manual',
+        providerReference: options.paymentReference?.trim() || 'MOVE-IN-PREPAID',
+        paymentMetadata: {
+          note: row.manualNote,
+          moveInPrepaid: true,
+          paymentMethod: options.paymentMethod ?? 'cash',
+          depositPaid: Boolean(options.depositPaid),
+          depositAmount: options.depositPaid ? (options.depositAmount ?? null) : null,
+        },
+        createdAt: now,
+      })
+      .onConflictDoNothing()
+      .returning({id: schema.rentPayments.id});
+    if (inserted.length > 0) {
+      paidCreated += 1;
+      existingPayments.push({
+        id: inserted[0].id,
+        propertyId: property.id,
+        tenantId: plan.tenantId,
+        dueDate: row.dueDate,
+        status: 'paid',
+      });
+    }
+  }
+
+  const nextMonthKey = billingMonthKey(plan.nextPendingDueDate);
+  if (!propertyHasInvoiceForMonth(existingPayments, property.id, nextMonthKey)) {
+    const payload = buildRentInvoicePayload(property, plan.tenantId, plan.nextPendingDueDate);
+    payload.status = 'pending';
+    await insertInvoices([payload]);
+  }
+
+  return {paidCreated, nextDueDate: plan.nextPendingDueDate};
 };
 
 export const ensureRentInvoiceForProperty = async (

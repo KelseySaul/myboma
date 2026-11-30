@@ -1,30 +1,44 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
-import { authClient } from './lib/auth-client';
-import { getSession, completePasswordReset, bffRequest, setImpersonatedUser, activateFreeLandlordPlan } from './lib/api';
+import { Capacitor } from '@capacitor/core';
+import { authClient, clearStoredToken } from './lib/auth-client';
+import { getSession, completePasswordReset, bffRequest, setImpersonatedUser, getPlatformBranding, updateMyProfile } from './lib/api';
 import LandingPage from './components/LandingPage';
-import Navbar from './components/Navbar';
+import AccountMenu from './components/AccountMenu';
 import PublicNavbar from './components/PublicNavbar';
 import Sidebar from './components/Sidebar';
+import CommandPalette from './components/CommandPalette';
 import Footer from './components/Footer';
 import ImpersonationBanner from './components/ImpersonationBanner';
-import PublicLegalPage from './components/PublicLegalPage';
-import AboutPage from './components/AboutPage';
-import InvitePage from './components/InvitePage';
-import ResetPasswordPage from './components/ResetPasswordPage';
 import AuthDialog, { type AuthIntent } from './components/auth/AuthDialog';
 import { tenantConfig } from './config/tenant';
 
-// Role dashboards are code-split: a tenant never downloads the 2,500-line admin/landlord
-// bundles, and the landing page loads without any dashboard code at all.
+// Role dashboards and secondary routes are code-split so initial load stays fast and lean.
 const LandlordDashboard = lazy(() => import('./components/LandlordDashboard'));
 const TenantDashboard = lazy(() => import('./components/TenantDashboard'));
+const CaretakerDashboard = lazy(() => import('./components/CaretakerDashboard'));
 const HunterDashboard = lazy(() => import('./components/HunterDashboard'));
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 const SettingsPage = lazy(() => import('./components/SettingsPage'));
+const AboutPage = lazy(() => import('./components/AboutPage'));
+const ContactPage = lazy(() => import('./components/ContactPage'));
+const PublicLegalPage = lazy(() => import('./components/PublicLegalPage'));
+const InvitePage = lazy(() => import('./components/InvitePage'));
+const ResetPasswordPage = lazy(() => import('./components/ResetPasswordPage'));
+const OnboardingTour = lazy(() => import('./components/OnboardingTour'));
+const LandlordSubscriptionGate = lazy(() => import('./components/LandlordSubscriptionGate'));
 
 const DashboardFallback = () => (
-  <div className="flex items-center justify-center py-24" role="status" aria-live="polite">
-    <p className="text-xs font-bold uppercase tracking-widest text-slate-500">Loading…</p>
+  <div className="space-y-6 p-6 md:p-8" role="status" aria-live="polite" aria-label="Loading workspace">
+    <div className="h-8 w-56 animate-pulse rounded-lg bg-[#1C2B33]/[0.07] dark:bg-white/[0.07]" />
+    <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="h-28 animate-pulse rounded-xl bg-white shadow-2xs dark:bg-[#1A1D21]" />
+      ))}
+    </div>
+    <div className="grid gap-4 lg:grid-cols-[1.6fr_1fr]">
+      <div className="h-64 animate-pulse rounded-xl bg-white shadow-2xs dark:bg-[#1A1D21]" />
+      <div className="h-64 animate-pulse rounded-xl bg-white shadow-2xs dark:bg-[#1A1D21]" />
+    </div>
   </div>
 );
 
@@ -52,18 +66,16 @@ import {
 import { Toaster, toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import OnboardingTour, { shouldShowOnboarding } from './components/OnboardingTour';
-import LandlordSubscriptionGate from './components/LandlordSubscriptionGate';
-import { initializeOneSignal, onPushSubscriptionReady, promptForPush, syncOneSignalIdentity } from './lib/oneSignal';
-import {
-  isLandlordSubscriptionActive,
-  PENDING_LANDLORD_SUBSCRIPTION_KEY,
-  type PendingLandlordSubscription,
-} from '../../shared/landlordSubscription';
+import { initializeOneSignal, promptForPush, showBrowserPushNotification, syncOneSignalIdentity } from './lib/oneSignal';
+import { resolveMediaUrl } from './lib/fileUrl';
+import { applyWhitelabelTheme, resetWhitelabelTheme } from './lib/whitelabel';
+import { shouldShowOnboarding } from './components/OnboardingTour';
+import type { PlatformBranding } from '../../shared/whitelabel';
+import { isLandlordSubscriptionActive } from '../../shared/landlordSubscription';
+import { resolveAppScreen } from '../../shared/accountLifecycle';
 import { queryClient, clearQueryCache } from './lib/queryClient';
-import { queryKeys, useSessionProfile } from './lib/queries';
-export type UserRole = 'landlord' | 'tenant' | 'hunter' | 'admin';
+import { queryKeys, useSessionProfile, useUnreadCount } from './lib/queries';
+export type UserRole = 'landlord' | 'tenant' | 'hunter' | 'admin' | 'caretaker';
 
 export { promptForPush } from './lib/oneSignal';
 
@@ -83,6 +95,12 @@ export interface UserProfile {
   bankAccountName?: string;
   rentPayoutMethod?: 'cash' | 'mpesa' | 'bank';
   cashPayoutNotes?: string;
+  mpesaSettlementPhone?: string | null;
+  mpesaAccountType?: 'phone' | 'paybill' | 'till' | null;
+  mpesaPaybillNumber?: string | null;
+  mpesaPaybillAccount?: string | null;
+  mpesaTillNumber?: string | null;
+  rentOnlineCheckoutEnabled?: boolean;
   subscriptionPlan?: 'monthly' | 'quarterly' | 'yearly';
   subscriptionStatus?: string;
   subscriptionExpiresAt?: string;
@@ -92,9 +110,10 @@ export interface UserProfile {
   termsAcceptedAt?: string;
   termsVersion?: string;
   privacyVersion?: string;
+  onboardingTourVersion?: string | null;
 }
 
-const VALID_ROLES: UserRole[] = ['landlord', 'tenant', 'hunter', 'admin'];
+const VALID_ROLES: UserRole[] = ['landlord', 'tenant', 'hunter', 'admin', 'caretaker'];
 
 const normalizeRole = (role?: string | null): UserRole => (
   VALID_ROLES.includes(role as UserRole) ? role as UserRole : 'hunter'
@@ -141,14 +160,88 @@ export default function App() {
   // Lifted tab state — shared between Sidebar and the active dashboard
   const [activeTab, setActiveTab] = useState<string>('');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [contentScroller, setContentScroller] = useState<HTMLElement | null>(null);
-  const [mobileNavbarVisible, setMobileNavbarVisible] = useState(true);
-  const [showPushConfirmation, setShowPushConfirmation] = useState(false);
-  const [requestingPushPermission, setRequestingPushPermission] = useState(false);
+  // Super-admin multi-account filter shared across gated AdminDashboard + LandlordDashboard pages
+  const [superAdminAccountIds, setSuperAdminAccountIds] = useState<string[]>([]);
+  // Active whitelabel branding (Super Admin configured per client platform)
+  const [activeBrand, setActiveBrand] = useState<PlatformBranding | null>(null);
+  // Strict account-link guard: when an email opens `/?account=<email>` while another account is
+  // signed in, block any dashboard render until the mismatched session is cleanly signed out.
+  const [switchingAccountEmail, setSwitchingAccountEmail] = useState<string | null>(null);
 
   useEffect(() => {
-    initializeOneSignal().catch((error) => console.error('OneSignal initialization error:', error));
+    setSuperAdminAccountIds([]);
+  }, [user?.id]);
 
+  // Strict account-scoped email link handler (`/?account=<email>&tab=<tab>`)
+  useEffect(() => {
+    if (sessionPending) return;
+    const params = new URLSearchParams(window.location.search);
+    const requestedAccount = params.get('account')?.trim().toLowerCase() || '';
+    const requestedTab = params.get('tab')?.trim() || '';
+    if (!requestedAccount) return;
+
+    const cleanAccountParams = () => {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('account');
+      url.searchParams.delete('tab');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    };
+
+    const currentEmail = (user?.email || '').trim().toLowerCase();
+
+    if (user && currentEmail && currentEmail !== requestedAccount) {
+      // Different user currently logged in — NEVER show their dashboard or data.
+      setSwitchingAccountEmail(requestedAccount);
+      try {
+        if (requestedTab) sessionStorage.setItem(`myboma_target_tab_${requestedAccount}`, requestedTab);
+      } catch {
+        /* ignore */
+      }
+      cleanAccountParams();
+      clearQueryCache();
+      clearStoredToken();
+      resetWhitelabelTheme();
+      setActiveBrand(null);
+      setProfile(null);
+      setImpersonatedUser(null);
+      setImpersonatedProfile(null);
+      void authClient
+        .signOut({})
+        .catch(() => undefined)
+        .finally(() => {
+          setSwitchingAccountEmail(null);
+          setPublicAuthIntent({
+            mode: 'signin',
+            emailHint: requestedAccount,
+            notice: `You opened a link for ${requestedAccount}. Sign in with that account to continue.`,
+          });
+          setIsAuthOpen(true);
+        });
+      return;
+    }
+
+    if (!user) {
+      try {
+        if (requestedTab) sessionStorage.setItem(`myboma_target_tab_${requestedAccount}`, requestedTab);
+      } catch {
+        /* ignore */
+      }
+      cleanAccountParams();
+      setPublicAuthIntent({
+        mode: 'signin',
+        emailHint: requestedAccount,
+        notice: `Sign in as ${requestedAccount} to open your account.`,
+      });
+      setIsAuthOpen(true);
+      return;
+    }
+
+    // Matching signed-in account: jump straight to the requested tab and strip URL params.
+    if (requestedTab) setActiveTab(requestedTab);
+    cleanAccountParams();
+  }, [sessionPending, user?.id, user?.email]);
+
+  useEffect(() => {
     // Patch history.replaceState to dispatch a custom event
     const originalReplaceState = history.replaceState;
     history.replaceState = function(...args) {
@@ -157,63 +250,30 @@ export default function App() {
     };
   }, []);
 
-  // The dashboard scrolls inside <main>, rather than on window. Hide the phone header on
-  // intentional downward movement and bring it straight back when the user reverses direction.
+  const brandPlatformId = (impersonatedProfile ?? profile)?.platformId ?? null;
   useEffect(() => {
-    if (!contentScroller) return;
-    let previousTop = contentScroller.scrollTop;
-    let frame = 0;
-    setMobileNavbarVisible(true);
-
-    const onScroll = () => {
-      if (frame) return;
-      frame = window.requestAnimationFrame(() => {
-        const currentTop = contentScroller.scrollTop;
-        const difference = currentTop - previousTop;
-        if (currentTop < 24) {
-          setMobileNavbarVisible(true);
-          previousTop = currentTop;
-        } else if (Math.abs(difference) >= 8) {
-          setMobileNavbarVisible(difference < 0);
-          previousTop = currentTop;
-        }
-        frame = 0;
-      });
-    };
-
-    contentScroller.addEventListener('scroll', onScroll, {passive: true});
-    return () => {
-      contentScroller.removeEventListener('scroll', onScroll);
-      if (frame) window.cancelAnimationFrame(frame);
-    };
-  }, [contentScroller]);
-
-  useEffect(() => {
-    const unsubscribe = onPushSubscriptionReady((subscriptionId) => {
-      const noticeKey = `myboma_onesignal_confirmed_${subscriptionId}`;
-      try {
-        if (localStorage.getItem(noticeKey)) return;
-        localStorage.setItem(noticeKey, '1');
-      } catch {
-        // If storage is unavailable, showing the confirmation is harmless.
-      }
-      setShowPushConfirmation(true);
-    });
-    return () => { unsubscribe(); };
-  }, []);
-
-  const confirmPushPermission = async () => {
-    setRequestingPushPermission(true);
-    try {
-      await promptForPush();
-    } catch (error) {
-      console.error('Push permission request failed:', error);
-      toast.error('We could not open the notification permission prompt.');
-    } finally {
-      setRequestingPushPermission(false);
-      setShowPushConfirmation(false);
+    if (!user || !brandPlatformId) {
+      setActiveBrand(null);
+      resetWhitelabelTheme();
+      return;
     }
-  };
+    let cancelled = false;
+    getPlatformBranding(brandPlatformId)
+      .then((data) => {
+        if (cancelled) return;
+        setActiveBrand(data);
+        applyWhitelabelTheme(data);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setActiveBrand(null);
+          resetWhitelabelTheme();
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, brandPlatformId]);
 
   // Forced password reset state
   const [newPassword, setNewPassword] = useState('');
@@ -309,7 +369,26 @@ export default function App() {
         const p = normalizeProfile(profileData);
         setProfile(p);
         if (!activeView) setActiveView(p.role);
-        if (shouldShowOnboarding(p.role)) setShowOnboarding(true);
+        try {
+          const emailKey = `myboma_target_tab_${p.email.toLowerCase()}`;
+          const targetTab = sessionStorage.getItem(emailKey);
+          if (targetTab) {
+            sessionStorage.removeItem(emailKey);
+            setActiveTab(targetTab);
+          }
+        } catch {
+          /* ignore */
+        }
+        if (
+          shouldShowOnboarding(p.role, {
+            uid: p.uid,
+            isSuperAdmin: p.isSuperAdmin,
+            isAdmin: p.isAdmin,
+            onboardingTourVersion: p.onboardingTourVersion,
+          })
+        ) {
+          setShowOnboarding(true);
+        }
         setError(null);
       } catch (err: any) {
         console.error('App: Profile handling error:', err);
@@ -332,7 +411,10 @@ export default function App() {
     if (user) {
       const pref = localStorage.getItem(`myboma_default_page_${user.id}`);
       if (pref) setActiveTab(pref);
-      syncOneSignalIdentity(user.id).catch((error) => console.error('OneSignal identity sync failed:', error));
+      initializeOneSignal().then(async () => {
+        await syncOneSignalIdentity(user.id);
+        await promptForPush();
+      }).catch(() => undefined);
       loadProfile().finally(() => {
         if (isMounted) {
           setLoading(false);
@@ -345,7 +427,7 @@ export default function App() {
       setError(null);
       // Signed out (by any path): drop every cached query so nothing leaks to the next user.
       clearQueryCache();
-      syncOneSignalIdentity(null).catch((error) => console.error('OneSignal identity sync failed:', error));
+      syncOneSignalIdentity(null).catch(() => undefined);
       setLoading(false);
       clearTimeout(safetyTimeout);
     }
@@ -366,52 +448,39 @@ export default function App() {
     setActiveView(prev => (!p.isAdmin ? p.role : prev || p.role));
   }, [sessionData]);
 
+  // Live push bridge: whenever unread notifications increase while signed in, fire a
+  // native browser push notification (when permitted) and an in-app toast alert.
+  const isPaywallPending = Boolean(
+    user &&
+      profile &&
+      !impersonatedProfile &&
+      !profile.isSuperAdmin &&
+      !profile.isAdmin &&
+      (profile.role === 'landlord' || profile.role === 'admin') &&
+      !isLandlordSubscriptionActive(profile),
+  );
+  const { data: liveUnreadCount } = useUnreadCount(user && profile && !isPaywallPending ? profile.email : undefined);
+  const prevUnreadRef = useRef<number | null>(null);
+  useEffect(() => {
+    prevUnreadRef.current = null;
+  }, [profile?.email]);
+  useEffect(() => {
+    if (typeof liveUnreadCount !== 'number') return;
+    if (prevUnreadRef.current !== null && liveUnreadCount > prevUnreadRef.current) {
+      const diff = liveUnreadCount - prevUnreadRef.current;
+      const title = diff === 1 ? 'New MyBoma notification' : `${diff} new MyBoma notifications`;
+      const body = 'Open Notifications to read your rent reminder or update.';
+      showBrowserPushNotification(title, body);
+      toast.info(title, { description: body });
+    }
+    prevUnreadRef.current = liveUnreadCount;
+  }, [liveUnreadCount]);
+
   const refreshProfile = useCallback(async () => {
     if (!user?.id) return;
     const { profile: profileData } = await getSession();
     setProfile(normalizeProfile(profileData));
   }, [user?.id]);
-
-  // A landlord who picked the free plan at signup (email or Google) has nothing to pay, so
-  // the plan is activated as soon as their profile exists. Paid choices go through the gate.
-  const freePlanActivationStarted = useRef(false);
-  useEffect(() => {
-    if (!user?.id || !profile || impersonatedProfile || freePlanActivationStarted.current) return;
-    let pending: PendingLandlordSubscription | null = null;
-    try {
-      pending = JSON.parse(localStorage.getItem(PENDING_LANDLORD_SUBSCRIPTION_KEY) || 'null');
-    } catch {
-      pending = null;
-    }
-    if (pending?.tier !== 'free') return;
-    if (profile.role !== 'hunter' && isLandlordSubscriptionActive(profile)) {
-      localStorage.removeItem(PENDING_LANDLORD_SUBSCRIPTION_KEY);
-      return;
-    }
-
-    freePlanActivationStarted.current = true;
-    const payout = pending;
-    void (async () => {
-      try {
-        const result = await activateFreeLandlordPlan({
-          rentPayoutMethod: payout.rentPayoutMethod,
-          mpesaSettlementPhone: payout.mpesaSettlementPhone,
-          bankName: payout.bankName,
-          bankAccountNumber: payout.bankAccountNumber,
-          bankAccountName: payout.bankAccountName,
-          cashPayoutNotes: payout.cashPayoutNotes,
-        });
-        localStorage.removeItem(PENDING_LANDLORD_SUBSCRIPTION_KEY);
-        await refreshProfile();
-        if (result.activated && !profile.isAdmin) setActiveView('landlord');
-        if (result.activated) toast.success('Your free landlord plan is active. Add your house to get started.');
-      } catch (err: any) {
-        console.error('App: free plan activation failed', err);
-        // Not retried automatically (the profile poll would repeat the toast); the gate offers a button.
-        toast.error(err.message || 'Could not activate your free plan.');
-      }
-    })();
-  }, [user?.id, profile, impersonatedProfile, refreshProfile]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -481,7 +550,50 @@ export default function App() {
     }
   }, [user?.id, refreshProfile]);
 
-  if (loading && (user || (sessionPending && hadSession))) {
+  const isNative = Capacitor.isNativePlatform();
+  const activeProfile = impersonatedProfile ?? profile;
+  const currentRole: UserRole = normalizeRole(
+    impersonatedProfile
+      ? impersonatedProfile.role
+      : (activeView || profile?.role || 'hunter')
+  );
+  const isAgencyManagerProfile = Boolean(
+    activeProfile && activeProfile.role === 'admin' && !activeProfile.isAdmin && !activeProfile.isSuperAdmin,
+  );
+  const landlordNeedsSubscription = Boolean(
+    activeProfile &&
+      !impersonatedProfile &&
+      !activeProfile.isSuperAdmin &&
+      !activeProfile.isAdmin &&
+      (currentRole === 'landlord' || isAgencyManagerProfile) &&
+      !isLandlordSubscriptionActive(activeProfile),
+  );
+
+  // Explicit top-level screen state machine (shared/accountLifecycle.ts) — replaces
+  // implicit overlapping boolean branches across boot, public routes, paywall, and workspace.
+  const screen = resolveAppScreen({
+    pathname: window.location.pathname,
+    loading,
+    sessionPending,
+    hadSession,
+    hasAuthUser: Boolean(user),
+    hasProfile: Boolean(profile),
+    hasProfileError: Boolean(error),
+    isImpersonating: Boolean(impersonatedProfile),
+    mustChangePassword: Boolean(profile?.mustChangePassword),
+    landlordNeedsSubscription,
+  });
+
+  if (switchingAccountEmail) {
+    return (
+      <div className="flex h-screen w-full flex-col items-center justify-center gap-3 bg-white dark:bg-zinc-950" role="status" aria-label="Switching account">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-900 dark:border-zinc-800 dark:border-t-white" />
+        <p className="text-xs font-medium text-zinc-500">Switching account to {switchingAccountEmail}…</p>
+      </div>
+    );
+  }
+
+  if (screen === 'boot_loading') {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-white dark:bg-zinc-950" role="status" aria-label="Loading">
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-900 dark:border-zinc-800 dark:border-t-white" />
@@ -489,11 +601,7 @@ export default function App() {
     );
   }
 
-  // An invitation must be usable even in a browser that still has somebody else's
-  // session (for example, a landlord inviting a tenant from the same device).
-  // Keep this route ahead of the authenticated dashboard gate so the invitee can
-  // complete setup and replace that session with their own account.
-  if (window.location.pathname === '/invite') {
+  if (screen === 'invite_page') {
     return (
       <div className="db app-shell app-shell-public min-h-screen bg-white">
         <PublicNavbar
@@ -503,7 +611,17 @@ export default function App() {
           }}
           overHero={false}
         />
-        <main><InvitePage /></main>
+        <main>
+          <Suspense
+            fallback={
+              <div className="flex min-h-[60vh] items-center justify-center">
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-violet-200 border-t-violet-700" />
+              </div>
+            }
+          >
+            <InvitePage />
+          </Suspense>
+        </main>
         <Footer variant="public" />
         <AuthDialog
           open={isAuthOpen}
@@ -513,12 +631,61 @@ export default function App() {
             if (!open) setPublicAuthIntent({ mode: 'signin' });
           }}
         />
+        {profile && (
+        <div className="fixed bottom-20 right-4 z-40 sm:hidden">
+          <AccountMenu profile={profile} activeView={activeView}
+            setActiveView={(role) => { setActiveView(role); setActiveTab(''); }}
+            setActiveTab={setActiveTab} onHelpClick={() => setShowOnboarding(true)} side="top"
+            trigger={<button type="button" aria-label="Open account menu" className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-violet-700 via-purple-600 to-fuchsia-600 text-sm font-bold text-white shadow-lg shadow-violet-700/30">{profile.avatarUrl ? <img src={profile.avatarUrl} alt="" className="h-full w-full object-cover" /> : profile.displayName?.charAt(0).toUpperCase() || 'U'}</button>} />
+        </div>
+      )}
+      <Toaster />
+      </div>
+    );
+  }
+
+  if (screen === 'contact_page') {
+    return (
+      <div className="db app-shell app-shell-public min-h-screen bg-white">
+        <PublicNavbar
+          onLoginClick={() => {
+            if (user) {
+              window.location.assign('/');
+              return;
+            }
+            setPublicAuthIntent({ mode: 'signin' });
+            setIsAuthOpen(true);
+          }}
+          overHero
+        />
+        <main>
+          <Suspense
+            fallback={
+              <div className="flex min-h-[60vh] items-center justify-center">
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-violet-200 border-t-violet-700" />
+              </div>
+            }
+          >
+            <ContactPage />
+          </Suspense>
+        </main>
+        <Footer variant="public" />
+        {!user && (
+          <AuthDialog
+            open={isAuthOpen}
+            intent={publicAuthIntent}
+            onOpenChange={(open) => {
+              setIsAuthOpen(open);
+              if (!open) setPublicAuthIntent({ mode: 'signin' });
+            }}
+          />
+        )}
         <Toaster />
       </div>
     );
   }
 
-  if (!user) {
+  if (screen === 'public_page') {
     const legalPageType =
       window.location.pathname === '/terms'
         ? 'terms'
@@ -536,17 +703,32 @@ export default function App() {
 
     return (
       <div className="db app-shell app-shell-public min-h-screen bg-white">
-        <PublicNavbar onLoginClick={() => openAuth({ mode: 'signin' })} overHero={!legalPageType && !isResetPage} />
+        <PublicNavbar
+          onLoginClick={() => openAuth({ mode: 'signin' })}
+          overHero={!legalPageType && !isResetPage && !(isNative && isLanding)}
+        />
         <main>
-          {legalPageType ? (
-            <PublicLegalPage type={legalPageType} />
-          ) : isAboutPage ? (
-            <AboutPage onSignUp={() => openAuth({ mode: 'signup', role: 'landlord' })} />
-          ) : isResetPage ? (
-            <ResetPasswordPage onSignIn={() => openAuth({ mode: 'signin' })} />
-          ) : (
-            <LandingPage isAuthOpen={isAuthOpen} setIsAuthOpen={setIsAuthOpen} />
-          )}
+          <Suspense
+            fallback={
+              <div className="flex min-h-[60vh] items-center justify-center">
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-violet-200 border-t-violet-700" />
+              </div>
+            }
+          >
+            {legalPageType ? (
+              <PublicLegalPage type={legalPageType} />
+            ) : isAboutPage ? (
+              <AboutPage onSignUp={() => openAuth({ mode: 'signup', role: 'landlord' })} />
+            ) : isResetPage ? (
+              <ResetPasswordPage onSignIn={() => openAuth({ mode: 'signin' })} />
+            ) : (
+              <LandingPage
+                isAuthOpen={isAuthOpen}
+                setIsAuthOpen={setIsAuthOpen}
+                externalAuthIntent={publicAuthIntent}
+              />
+            )}
+          </Suspense>
         </main>
         <Footer variant="public" />
         {!isLanding && (
@@ -559,14 +741,56 @@ export default function App() {
             }}
           />
         )}
+        {profile && (
+        <div className="fixed bottom-20 right-4 z-40 sm:hidden">
+          <AccountMenu profile={profile} activeView={activeView}
+            setActiveView={(role) => { setActiveView(role); setActiveTab(''); }}
+            setActiveTab={setActiveTab} onHelpClick={() => setShowOnboarding(true)} side="top"
+            trigger={<button type="button" aria-label="Open account menu" className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-violet-700 via-purple-600 to-fuchsia-600 text-sm font-bold text-white shadow-lg shadow-violet-700/30">{profile.avatarUrl ? <img src={profile.avatarUrl} alt="" className="h-full w-full object-cover" /> : profile.displayName?.charAt(0).toUpperCase() || 'U'}</button>} />
+        </div>
+      )}
+      <Toaster />
+      </div>
+    );
+  }
+
+  if (screen === 'profile_loading') {
+    return (
+      <div className="flex min-h-screen w-full flex-col items-center justify-center bg-[#F4F3F8] dark:bg-[#0F1016] text-center gap-4">
+        <div className="relative flex items-center justify-center">
+          <div className="absolute inset-0 rounded-2xl bg-slate-200/60 blur-lg animate-pulse scale-125" />
+          <img
+            src={tenantConfig.logoUrl}
+            alt={tenantConfig.appName}
+            className="relative h-12 w-12 object-contain rounded-xl bg-white p-1 shadow-xs border border-slate-200/80"
+          />
+        </div>
+        <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Authenticating Session...</p>
         <Toaster />
       </div>
     );
   }
 
-  const isResetRequired = Boolean(profile?.mustChangePassword) && !impersonatedProfile;
+  if (screen === 'profile_error') {
+    return (
+      <div className="flex min-h-screen w-full flex-col items-center justify-center bg-[#F4F3F8] dark:bg-[#0F1016] p-6 text-center space-y-4">
+        <div className="h-14 w-14 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200/80 flex items-center justify-center">
+          <FontAwesomeIcon icon={faExclamationTriangle} className="h-6 w-6" />
+        </div>
+        <div>
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white">Profile Loading Error</h3>
+          <p className="text-xs text-slate-500 max-w-xs mx-auto mt-1">{error}</p>
+        </div>
+        <Button onClick={() => window.location.reload()} size="sm" className="gap-2">
+          <FontAwesomeIcon icon={faSync} className="h-3.5 w-3.5" />
+          Reload Page
+        </Button>
+        <Toaster />
+      </div>
+    );
+  }
 
-  if (isResetRequired) {
+  if (screen === 'force_password_reset') {
     return (
       <div className="flex min-h-screen w-full items-center justify-center bg-slate-50/70 dark:bg-slate-950 p-4 relative overflow-hidden">
         <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-slate-200/40 dark:bg-slate-800/20 blur-[120px] pointer-events-none" />
@@ -633,22 +857,33 @@ export default function App() {
     );
   }
 
-  const activeProfile = impersonatedProfile ?? profile;
-  const currentRole: UserRole = normalizeRole(
-    impersonatedProfile
-      ? impersonatedProfile.role
-      : (activeView || profile?.role || 'hunter')
-  );
-
-  const landlordNeedsSubscription = Boolean(
-    activeProfile &&
-      currentRole === 'landlord' &&
-      !isLandlordSubscriptionActive(activeProfile),
-  );
+  // Strict pre-app paywall: self-registered landlords & property managers (both Free and
+  // Paid tiers) must confirm their plan or complete payment BEFORE seeing any part of the
+  // app shell (no sidebar, settings bypass, mobile nav, or dashboard preview).
+  if (screen === 'landlord_plan_gate' && activeProfile) {
+    return (
+      <div className="db app-shell min-h-screen w-full bg-[#F4F3F8] dark:bg-[#0F1016]">
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center">
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-violet-200 border-t-violet-700" />
+            </div>
+          }
+        >
+          <LandlordSubscriptionGate
+            email={activeProfile.email}
+            phone={activeProfile.phone}
+            onActivated={refreshProfile}
+          />
+        </Suspense>
+        <Toaster />
+      </div>
+    );
+  }
 
   return (
     <div 
-      className={`db app-shell h-screen h-dvh w-screen overflow-hidden bg-[#f8fafc] dark:bg-[#090d16] transition-colors duration-200 flex ${impersonatedProfile ? 'app-shell-impersonating' : ''}`}
+      className={`db app-shell h-screen h-dvh w-screen overflow-hidden bg-[#F4F3F8] dark:bg-[#0F1016] transition-colors duration-200 flex ${impersonatedProfile ? 'app-shell-impersonating' : ''}`}
     >
       {/* Desktop Fixed Sidebar — only when logged in */}
       {activeProfile && (
@@ -660,8 +895,16 @@ export default function App() {
           activeView={activeView}
           setActiveView={(role) => { setActiveView(role); setActiveTab(''); }}
           onHelpClick={() => setShowOnboarding(true)}
-          onEnableNotifications={() => void promptForPush()}
           isImpersonating={Boolean(impersonatedProfile)}
+          brand={activeBrand}
+        />
+      )}
+      {activeProfile && (
+        <CommandPalette
+          profile={activeProfile}
+          currentRole={currentRole as UserRole}
+          onNavigate={setActiveTab}
+          onHelpClick={() => setShowOnboarding(true)}
         />
       )}
 
@@ -673,21 +916,8 @@ export default function App() {
           </div>
         )}
         
-        <div className={`shrink-0 z-40 w-full overflow-hidden transition-[max-height,opacity] duration-200 sm:max-h-none sm:opacity-100 ${mobileNavbarVisible ? 'max-h-[var(--topbar-height)] opacity-100' : 'max-h-0 opacity-0'}`}>
-          <Navbar 
-            user={user} 
-            profile={profile} 
-            activeView={activeView} 
-            setActiveView={(role) => { setActiveView(role); setActiveTab(''); }}
-            setActiveTab={setActiveTab}
-            onLoginClick={() => setIsAuthOpen(true)} 
-            isImpersonating={Boolean(impersonatedProfile)}
-            onHelpClick={() => setShowOnboarding(true)}
-          />
-        </div>
-
         {/* Independent Scrollable Content Area */}
-        <main ref={setContentScroller} className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
           <div className="flex-1 min-w-0 w-full">
             {error ? (
               <div className="flex flex-col items-center justify-center py-20 text-center space-y-4">
@@ -737,10 +967,27 @@ export default function App() {
                           profile={activeProfile!}
                           activeTab={activeTab || 'dashboard'}
                           setActiveTab={setActiveTab}
+                          superAdminAccountIds={
+                            currentRole === 'admin' && profile?.isSuperAdmin && !impersonatedProfile
+                              ? superAdminAccountIds
+                              : undefined
+                          }
+                          onChangeSuperAdminAccountIds={
+                            currentRole === 'admin' && profile?.isSuperAdmin && !impersonatedProfile
+                              ? setSuperAdminAccountIds
+                              : undefined
+                          }
                         />
                       )}
                     {currentRole === 'tenant' && (
                       <TenantDashboard
+                        profile={activeProfile!}
+                        activeTab={activeTab || 'dashboard'}
+                        setActiveTab={setActiveTab}
+                      />
+                    )}
+                    {currentRole === 'caretaker' && (
+                      <CaretakerDashboard
                         profile={activeProfile!}
                         activeTab={activeTab || 'dashboard'}
                         setActiveTab={setActiveTab}
@@ -759,6 +1006,8 @@ export default function App() {
                         onImpersonate={handleImpersonate}
                         activeTab={activeTab || 'dashboard'}
                         setActiveTab={setActiveTab}
+                        superAdminAccountIds={profile?.isSuperAdmin ? superAdminAccountIds : undefined}
+                        onChangeSuperAdminAccountIds={profile?.isSuperAdmin ? setSuperAdminAccountIds : undefined}
                       />
                     )}
                     {currentRole === 'admin' && !['maintenance', 'finances', 'tenants', 'automations'].includes(activeTab) && impersonatedProfile && (
@@ -781,294 +1030,517 @@ export default function App() {
       {currentRole === 'admin' && (
         <>
           {/* Mobile Bottom Navigation Bar */}
-          <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 shadow-lg">
-            <div className="flex items-center justify-around h-15 px-1">
+          <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
+            <div className="flex h-15 items-center justify-around px-1">
               {[
-                { id: 'dashboard',   label: 'Home',      icon: faChartPie },
-                { id: 'registered',  label: 'Users',     icon: faUsers },
-                { id: 'pending',     label: 'Pending',   icon: faLink },
+                { id: 'dashboard',   label: 'Home',       icon: faChartPie },
+                { id: 'registered',  label: 'Users',      icon: faUsers },
+                { id: 'pending',     label: 'Pending',    icon: faLink },
                 { id: 'properties',  label: 'Properties', icon: faBuilding },
-              ].map(t => (
+              ].map(t => {
+                const isActive = (activeTab || 'dashboard') === t.id;
+                return (
                 <button
                   key={t.id}
+                  type="button"
+                  data-tour={`nav-${t.id}`}
                   onClick={() => {
                     setActiveTab(t.id);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className={`flex flex-col items-center justify-center gap-0.5 flex-1 h-full rounded-xl transition-all cursor-pointer ${
-                    activeTab === t.id
-                      ? 'text-slate-900 dark:text-white font-bold'
-                      : 'text-slate-400 hover:text-slate-700'
+                  className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
+                    isActive
+                      ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
+                      : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                   }`}
                 >
-                  <div className={`flex items-center justify-center h-7 w-7 rounded-lg transition-all ${
-                    activeTab === t.id ? 'bg-slate-100 dark:bg-slate-800' : ''
+                  <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
+                    isActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
                   }`}>
-                    <FontAwesomeIcon icon={t.icon} className={`text-xs ${activeTab === t.id ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`} />
+                    <FontAwesomeIcon icon={t.icon} className="text-xs" />
                   </div>
-                  <span className={`text-[9px] uppercase tracking-wide leading-none ${
-                    activeTab === t.id ? 'font-bold text-slate-900 dark:text-white' : 'font-medium text-slate-400'
-                  }`}>{t.label}</span>
+                  <span className="text-[10px] leading-none">{t.label}</span>
                 </button>
-              ))}
+              );})}
               {(() => {
-                const isAdminMenuTabActive = ['maintenance', 'finances', 'tenants', 'automations', 'platforms', 'audit', 'settings'].includes(activeTab);
+                const isAdminMenuTabActive = ['maintenance', 'finances', 'tenants', 'automations', 'revenue', 'plans', 'platforms', 'audit', 'settings'].includes(activeTab);
                 return (
                   <button
+                    type="button"
                     onClick={() => setIsMobileMenuOpen(true)}
-                    className={`flex flex-col items-center justify-center gap-0.5 flex-1 h-full rounded-xl transition-all cursor-pointer ${
+                    className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
                       isAdminMenuTabActive
-                        ? 'text-slate-900 dark:text-white font-bold'
-                        : 'text-slate-400 hover:text-slate-700'
+                        ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
+                        : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                     }`}
                   >
-                    <div className={`flex items-center justify-center h-7 w-7 rounded-lg transition-all ${
-                      isAdminMenuTabActive ? 'bg-slate-100 dark:bg-slate-800' : ''
+                    <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
+                      isAdminMenuTabActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
                     }`}>
-                      <FontAwesomeIcon icon={faBars} className={`text-xs ${isAdminMenuTabActive ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`} />
+                      <FontAwesomeIcon icon={faBars} className="text-xs" />
                     </div>
-                    <span className={`text-[9px] uppercase tracking-wide leading-none ${
-                      isAdminMenuTabActive ? 'font-bold text-slate-900 dark:text-white' : 'font-medium text-slate-400'
-                    }`}>Menu</span>
+                    <span className="text-[10px] leading-none">Menu</span>
                   </button>
                 );
               })()}
             </div>
           </nav>
 
-          {/* Mobile Drawer Slide-out Menu (Right to Left) */}
+          {/* Modern Mobile Slide-out Menu */}
           {isMobileMenuOpen && (
-            <div 
-              className="fixed inset-0 bg-slate-950/40 z-50 sm:hidden transition-opacity backdrop-blur-xs animate-in fade-in duration-200"
+            <div
+              className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-150 sm:hidden"
               onClick={() => setIsMobileMenuOpen(false)}
             />
           )}
-          
-          <div 
-            className={`fixed inset-y-0 right-0 z-50 w-72 bg-white dark:bg-slate-900 shadow-2xl p-5 sm:hidden transition-transform duration-200 ease-in-out border-l border-slate-200 dark:border-slate-800 ${
+
+          <aside
+            aria-label="Mobile navigation menu"
+            className={`fixed inset-y-0 right-0 z-50 flex w-[82vw] max-w-[300px] flex-col border-l border-zinc-200/80 bg-white shadow-2xl transition-transform duration-200 ease-out dark:border-white/[0.08] dark:bg-[#181922] sm:hidden ${
               isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full'
             }`}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3 mb-4">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">Operations Menu</span>
-              <button 
-                onClick={() => setIsMobileMenuOpen(false)}
-                className="h-7 w-7 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center hover:bg-slate-200 text-slate-500 cursor-pointer"
-              >
-                <FontAwesomeIcon icon={faTimes} className="h-3 w-3" />
-              </button>
-            </div>
-            
-            <nav className="space-y-1 overflow-y-auto max-h-[calc(100vh-140px)]">
-              {[
-                { id: 'maintenance', label: 'Repairs',       icon: faTools },
-                { id: 'finances',    label: 'Payments',      icon: faWallet },
-                { id: 'tenants',     label: 'Tenants',       icon: faUsers },
-                { id: 'automations', label: 'Notifications', icon: faBell },
-                ...(profile?.isSuperAdmin ? [
-                  { id: 'platforms', label: 'Platforms', icon: faGlobe },
-                  { id: 'audit',     label: 'Activity log',      icon: faClipboardList },
-                ] : []),
-                { id: 'settings',    label: 'Settings',          icon: faCog }
-              ].map(item => {
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setIsMobileMenuOpen(false);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-slate-900 text-white dark:bg-slate-50 dark:text-slate-900 font-semibold'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium'
-                    }`}
-                  >
-                    <div className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${
-                      isActive ? 'bg-white/15 dark:bg-slate-900/10' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                    }`}>
-                      <FontAwesomeIcon icon={item.icon} className="h-3 w-3" />
-                    </div>
-                    <span className="text-xs tracking-tight">
-                      {item.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-        </>
-      )}
-
-      {currentRole === 'landlord' && (
-        <>
-          {/* Landlord Mobile Bottom Navigation Bar */}
-          <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 shadow-lg">
-            <div className="flex items-center justify-around h-15 px-1">
-              {[
-                { id: 'dashboard',   label: 'Home',     icon: faChartPie },
-                { id: 'properties',  label: 'Properties', icon: faHome },
-                { id: 'finances',    label: 'Payments', icon: faWallet },
-                { id: 'tenants',     label: 'Tenants',  icon: faUsers },
-              ].map(t => (
-                <button
-                  key={t.id}
-                  onClick={() => {
-                    setActiveTab(t.id);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className={`flex flex-col items-center justify-center gap-0.5 flex-1 h-full rounded-xl transition-all cursor-pointer ${
-                    activeTab === t.id
-                      ? 'text-slate-900 dark:text-white font-bold'
-                      : 'text-slate-400 hover:text-slate-700'
-                  }`}
-                >
-                  <div className={`flex items-center justify-center h-7 w-7 rounded-lg transition-all ${
-                    activeTab === t.id ? 'bg-slate-100 dark:bg-slate-800' : ''
-                  }`}>
-                    <FontAwesomeIcon icon={t.icon} className={`text-xs ${activeTab === t.id ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`} />
-                  </div>
-                  <span className={`text-[9px] uppercase tracking-wide leading-none ${
-                    activeTab === t.id ? 'font-bold text-slate-900 dark:text-white' : 'font-medium text-slate-400'
-                  }`}>{t.label}</span>
-                </button>
-              ))}
-              {(() => {
-                const isMenuTabActive = ['maintenance', 'automations', 'settings'].includes(activeTab);
-                return (
-                  <button
-                    onClick={() => setIsMobileMenuOpen(true)}
-                    className={`flex flex-col items-center justify-center gap-0.5 flex-1 h-full rounded-xl transition-all cursor-pointer ${
-                      isMenuTabActive
-                        ? 'text-slate-900 dark:text-white font-bold'
-                        : 'text-slate-400 hover:text-slate-700'
-                    }`}
-                  >
-                    <div className={`flex items-center justify-center h-7 w-7 rounded-lg transition-all ${
-                      isMenuTabActive ? 'bg-slate-100 dark:bg-slate-800' : ''
-                    }`}>
-                      <FontAwesomeIcon icon={faBars} className={`text-xs ${isMenuTabActive ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`} />
-                    </div>
-                    <span className={`text-[9px] uppercase tracking-wide leading-none ${
-                      isMenuTabActive ? 'font-bold text-slate-900 dark:text-white' : 'font-medium text-slate-400'
-                    }`}>Menu</span>
-                  </button>
-                );
-              })()}
-            </div>
-          </nav>
-
-          {/* Mobile Drawer Slide-out Menu (Right to Left) */}
-          {isMobileMenuOpen && (
-            <div 
-              className="fixed inset-0 bg-slate-950/40 z-50 sm:hidden transition-opacity backdrop-blur-xs animate-in fade-in duration-200"
-              onClick={() => setIsMobileMenuOpen(false)}
-            />
-          )}
-          
-          <div 
-            className={`fixed inset-y-0 right-0 z-50 w-72 bg-white dark:bg-slate-900 shadow-2xl p-5 sm:hidden transition-transform duration-200 ease-in-out border-l border-slate-200 dark:border-slate-800 ${
-              isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full'
-            }`}
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3 mb-4">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">More Options</span>
-              <button 
-                onClick={() => setIsMobileMenuOpen(false)}
-                className="h-7 w-7 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center hover:bg-slate-200 text-slate-500 cursor-pointer"
-              >
-                <FontAwesomeIcon icon={faTimes} className="h-3 w-3" />
-              </button>
-            </div>
-            
-            <nav className="space-y-1 overflow-y-auto max-h-[calc(100vh-140px)]">
-              {[
-                { id: 'maintenance', label: 'Repairs', icon: faTools },
-                { id: 'automations', label: 'Notifications', icon: faBell },
-                { id: 'settings',    label: 'Settings',          icon: faCog }
-              ].map(item => {
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setIsMobileMenuOpen(false);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-slate-900 text-white dark:bg-slate-50 dark:text-slate-900 font-semibold'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium'
-                    }`}
-                  >
-                    <div className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${
-                      isActive ? 'bg-white/15 dark:bg-slate-900/10' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                    }`}>
-                      <FontAwesomeIcon icon={item.icon} className="h-3 w-3" />
-                    </div>
-                    <span className="text-xs tracking-tight">
-                      {item.label}
-                    </span>
-                  </button>
-                );
-              })}
-
-              <div className="my-2 border-t border-slate-100 dark:border-slate-800" />
-              
+            {/* Profile Header */}
+            <div className="flex items-center justify-between gap-2.5 border-b border-zinc-100 px-4 py-3.5 dark:border-white/[0.07]">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
+                  {profile?.avatarUrl ? (
+                    <img src={resolveMediaUrl(profile.avatarUrl)} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    profile?.displayName?.charAt(0).toUpperCase() || 'A'
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{profile?.displayName || 'Account'}</p>
+                  <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {profile?.isSuperAdmin ? 'Super admin' : profile?.isAdmin ? 'Platform admin' : 'Property manager'}
+                  </p>
+                </div>
+              </div>
               <button
+                type="button"
+                aria-label="Close menu"
+                onClick={() => setIsMobileMenuOpen(false)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500 hover:bg-zinc-200 dark:bg-white/10 dark:text-zinc-300 cursor-pointer"
+              >
+                <FontAwesomeIcon icon={faTimes} className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3.5">
+              <div>
+                <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Rent &amp; operations</p>
+                <div className="space-y-0.5">
+                  {[
+                    { id: 'finances',    label: 'Rent & payments',       icon: faWallet },
+                    { id: 'tenants',     label: 'Tenants',               icon: faUsers },
+                    { id: 'maintenance', label: 'Maintenance',           icon: faTools },
+                    { id: 'automations', label: 'Notifications',         icon: faBell },
+                  ].map((item) => {
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setIsMobileMenuOpen(false);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-[13px] transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
+                            : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-[#5B21B6] text-white' : 'bg-zinc-100 text-zinc-500 dark:bg-white/8 dark:text-zinc-400'}`}>
+                          <FontAwesomeIcon icon={item.icon} className="h-3 w-3" />
+                        </span>
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {profile?.isSuperAdmin && (
+                <div>
+                  <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Platform governance</p>
+                  <div className="space-y-0.5">
+                    {[
+                      { id: 'revenue',   label: 'Revenue & accounts', icon: faWallet },
+                      { id: 'plans',     label: 'Plans & pricing',    icon: faBolt },
+                      { id: 'platforms', label: 'Platforms',          icon: faGlobe },
+                      { id: 'audit',     label: 'Activity log',       icon: faClipboardList },
+                    ].map((item) => {
+                      const isActive = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(item.id);
+                            setIsMobileMenuOpen(false);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-[13px] transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
+                              : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-[#5B21B6] text-white' : 'bg-zinc-100 text-zinc-500 dark:bg-white/8 dark:text-zinc-400'}`}>
+                            <FontAwesomeIcon icon={item.icon} className="h-3 w-3" />
+                          </span>
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </nav>
+
+            {/* Anchored Footer Actions */}
+            <div className="border-t border-zinc-100 bg-zinc-50/70 p-3 space-y-1 dark:border-white/[0.07] dark:bg-white/[0.02]">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  setShowOnboarding(true);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06] cursor-pointer"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-[#5B21B6] shadow-2xs dark:bg-white/10 dark:text-violet-300">
+                  <FontAwesomeIcon icon={faChartPie} className="h-3 w-3" />
+                </span>
+                <span>Show me around</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('settings');
+                  setIsMobileMenuOpen(false);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                  activeTab === 'settings'
+                    ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
+                    : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
+                }`}
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-zinc-600 shadow-2xs dark:bg-white/10 dark:text-zinc-300">
+                  <FontAwesomeIcon icon={faCog} className="h-3 w-3" />
+                </span>
+                <span>Settings</span>
+              </button>
+              <button
+                type="button"
                 onClick={async () => {
                   setIsMobileMenuOpen(false);
                   await authClient.signOut({});
                   clearQueryCache();
                   toast.success('Signed out');
                 }}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition-all cursor-pointer"
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/25 cursor-pointer"
               >
-                <div className="h-7 w-7 rounded-lg bg-rose-50 dark:bg-rose-950/40 flex items-center justify-center shrink-0">
-                  <FontAwesomeIcon icon={faSignOutAlt} className="h-3 w-3 text-rose-600" />
-                </div>
-                <span className="text-xs font-semibold">Sign Out</span>
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/40">
+                  <FontAwesomeIcon icon={faSignOutAlt} className="h-3 w-3" />
+                </span>
+                <span>Sign out</span>
               </button>
+            </div>
+          </aside>
+        </>
+      )}
+
+      {currentRole === 'landlord' && (
+        <>
+          {/* Landlord Mobile Bottom Navigation Bar */}
+          <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
+            <div className="flex h-15 items-center justify-around px-1">
+              {[
+                { id: 'dashboard',   label: 'Home',       icon: faChartPie },
+                { id: 'properties',  label: 'Properties', icon: faHome },
+                { id: 'finances',    label: 'Payments',   icon: faWallet },
+                { id: 'tenants',     label: 'Tenants',    icon: faUsers },
+              ].map(t => {
+                const isActive = (activeTab || 'dashboard') === t.id;
+                return (
+                <button
+                  key={t.id}
+                  type="button"
+                  data-tour={`nav-${t.id}`}
+                  onClick={() => {
+                    setActiveTab(t.id);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
+                    isActive
+                      ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
+                      : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                  }`}
+                >
+                  <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
+                    isActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
+                  }`}>
+                    <FontAwesomeIcon icon={t.icon} className="text-xs" />
+                  </div>
+                  <span className="text-[10px] leading-none">{t.label}</span>
+                </button>
+              );})}
+              {(() => {
+                const isMenuTabActive = ['caretakers', 'pending', 'maintenance', 'automations', 'settings'].includes(activeTab);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setIsMobileMenuOpen(true)}
+                    className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
+                      isMenuTabActive
+                        ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
+                        : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
+                      isMenuTabActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
+                    }`}>
+                      <FontAwesomeIcon icon={faBars} className="text-xs" />
+                    </div>
+                    <span className="text-[10px] leading-none">Menu</span>
+                  </button>
+                );
+              })()}
+            </div>
+          </nav>
+
+          {/* Modern Mobile Slide-out Menu */}
+          {isMobileMenuOpen && (
+            <div
+              className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-150 sm:hidden"
+              onClick={() => setIsMobileMenuOpen(false)}
+            />
+          )}
+
+          <aside
+            aria-label="Mobile navigation menu"
+            className={`fixed inset-y-0 right-0 z-50 flex w-[82vw] max-w-[300px] flex-col border-l border-zinc-200/80 bg-white shadow-2xl transition-transform duration-200 ease-out dark:border-white/[0.08] dark:bg-[#181922] sm:hidden ${
+              isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2.5 border-b border-zinc-100 px-4 py-3.5 dark:border-white/[0.07]">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
+                  {profile?.avatarUrl ? (
+                    <img src={resolveMediaUrl(profile.avatarUrl)} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    profile?.displayName?.charAt(0).toUpperCase() || 'L'
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{profile?.displayName || 'Landlord'}</p>
+                  <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">{profile?.email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close menu"
+                onClick={() => setIsMobileMenuOpen(false)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500 hover:bg-zinc-200 dark:bg-white/10 dark:text-zinc-300 cursor-pointer"
+              >
+                <FontAwesomeIcon icon={faTimes} className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3.5">
+              <div>
+                <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">People</p>
+                <div className="space-y-0.5">
+                  {[
+                    { id: 'caretakers',  label: 'Caretakers & reports', icon: faUsers },
+                    { id: 'pending',     label: 'Pending invites',      icon: faLink },
+                  ].map((item) => {
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setIsMobileMenuOpen(false);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-[13px] transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
+                            : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-[#5B21B6] text-white' : 'bg-zinc-100 text-zinc-500 dark:bg-white/8 dark:text-zinc-400'}`}>
+                          <FontAwesomeIcon icon={item.icon} className="h-3 w-3" />
+                        </span>
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div>
+                <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Finance &amp; operations</p>
+                <div className="space-y-0.5">
+                  {[
+                    { id: 'maintenance', label: 'Maintenance',   icon: faTools },
+                    { id: 'automations', label: 'Notifications', icon: faBell },
+                  ].map((item) => {
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setIsMobileMenuOpen(false);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-[13px] transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
+                            : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-[#5B21B6] text-white' : 'bg-zinc-100 text-zinc-500 dark:bg-white/8 dark:text-zinc-400'}`}>
+                          <FontAwesomeIcon icon={item.icon} className="h-3 w-3" />
+                        </span>
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </nav>
-          </div>
+
+            <div className="border-t border-zinc-100 bg-zinc-50/70 p-3 space-y-1 dark:border-white/[0.07] dark:bg-white/[0.02]">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  setShowOnboarding(true);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06] cursor-pointer"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-[#5B21B6] shadow-2xs dark:bg-white/10 dark:text-violet-300">
+                  <FontAwesomeIcon icon={faChartPie} className="h-3 w-3" />
+                </span>
+                <span>Show me around</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('settings');
+                  setIsMobileMenuOpen(false);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                  activeTab === 'settings'
+                    ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
+                    : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
+                }`}
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-zinc-600 shadow-2xs dark:bg-white/10 dark:text-zinc-300">
+                  <FontAwesomeIcon icon={faCog} className="h-3 w-3" />
+                </span>
+                <span>Settings</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setIsMobileMenuOpen(false);
+                  await authClient.signOut({});
+                  clearQueryCache();
+                  toast.success('Signed out');
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/25 cursor-pointer"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/40">
+                  <FontAwesomeIcon icon={faSignOutAlt} className="h-3 w-3" />
+                </span>
+                <span>Sign out</span>
+              </button>
+            </div>
+          </aside>
         </>
       )}
 
       {currentRole === 'tenant' && (
-        <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 shadow-lg">
-          <div className="flex items-center justify-around h-15 px-1">
+        <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
+          <div className="flex h-15 items-center justify-around px-1">
             {[
-              { id: 'dashboard',   label: 'Home', icon: faChartPie },
+              { id: 'dashboard',   label: 'Home',     icon: faChartPie },
               { id: 'finances',    label: 'Payments', icon: faWallet },
-              { id: 'maintenance', label: 'Repairs', icon: faTools },
-              { id: 'notices',     label: 'Notices', icon: faBell },
+              { id: 'maintenance', label: 'Repairs',  icon: faTools },
+              { id: 'notices',     label: 'Notices',  icon: faBell },
               { id: 'settings',    label: 'Settings', icon: faCog },
             ].map(t => {
               const isActive = (activeTab || 'dashboard') === t.id;
               return (
                 <button
                   key={t.id}
+                  type="button"
+                  data-tour={`nav-${t.id}`}
                   onClick={() => {
                     setActiveTab(t.id);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className={`flex flex-col items-center justify-center gap-0.5 flex-1 h-full rounded-xl transition-all cursor-pointer ${
+                  className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
                     isActive
-                      ? 'text-slate-900 dark:text-white font-bold'
-                      : 'text-slate-400 hover:text-slate-700'
+                      ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
+                      : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                   }`}
                 >
-                  <div className={`flex items-center justify-center h-7 w-7 rounded-lg transition-all ${
-                    isActive ? 'bg-slate-100 dark:bg-slate-800' : ''
+                  <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
+                    isActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
                   }`}>
-                    <FontAwesomeIcon icon={t.icon} className={`text-xs ${isActive ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`} />
+                    <FontAwesomeIcon icon={t.icon} className="text-xs" />
                   </div>
-                  <span className={`text-[9px] uppercase tracking-wide leading-none ${
-                    isActive ? 'font-bold text-slate-900 dark:text-white' : 'font-medium text-slate-400'
-                  }`}>{t.label}</span>
+                  <span className="text-[10px] leading-none">{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+
+      {currentRole === 'caretaker' && (
+        <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
+          <div className="flex h-15 items-center justify-around px-1">
+            {[
+              { id: 'dashboard',   label: 'Home',     icon: faChartPie },
+              { id: 'repairs',     label: 'Repairs',  icon: faTools },
+              { id: 'reports',     label: 'Reports',  icon: faClipboardList },
+              { id: 'automations', label: 'Alerts',   icon: faBell },
+              { id: 'settings',    label: 'Settings', icon: faCog },
+            ].map(t => {
+              const isActive = (activeTab || 'dashboard') === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  data-tour={`nav-${t.id}`}
+                  onClick={() => {
+                    setActiveTab(t.id);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
+                    isActive
+                      ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
+                      : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                  }`}
+                >
+                  <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
+                    isActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
+                  }`}>
+                    <FontAwesomeIcon icon={t.icon} className="text-xs" />
+                  </div>
+                  <span className="text-[10px] leading-none">{t.label}</span>
                 </button>
               );
             })}
@@ -1077,26 +1549,25 @@ export default function App() {
       )}
 
       <Toaster />
-      <Dialog open={showPushConfirmation} onOpenChange={setShowPushConfirmation}>
-        <DialogContent size="sm" showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>Your OneSignal SDK integration is complete!</DialogTitle>
-            <DialogDescription>
-              You can now send Push Notifications &amp; In-App Messages through OneSignal. Tap below to enable push notifications.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button onClick={() => void confirmPushPermission()} disabled={requestingPushPermission}>
-              {requestingPushPermission ? 'Opening settings…' : 'Got it'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       {showOnboarding && !impersonatedProfile && profile && (
-        <OnboardingTour
-          role={profile.role}
-          onComplete={() => setShowOnboarding(false)}
-        />
+        <Suspense fallback={null}>
+          <OnboardingTour
+            uid={profile.uid}
+            role={currentRole}
+            isSuperAdmin={Boolean(profile.isSuperAdmin)}
+            isAdmin={Boolean(profile.isAdmin)}
+            activeTab={activeTab || 'dashboard'}
+            onNavigateTab={(tab) => {
+              setIsMobileMenuOpen(false);
+              setActiveTab(tab);
+            }}
+            onComplete={(seenVersion) => {
+              setShowOnboarding(false);
+              setProfile((prev) => (prev ? { ...prev, onboardingTourVersion: seenVersion } : prev));
+              void updateMyProfile({ onboardingTourVersion: seenVersion }).catch(() => undefined);
+            }}
+          />
+        </Suspense>
       )}
 
     </div>

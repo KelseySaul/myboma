@@ -12,17 +12,19 @@ import {
   saveLandlordPayoutProfile,
 } from '../landlordSubscriptionHandlers.ts';
 import {
-  getSubscriptionAmount,
+  getDynamicPlanAmount,
   parseSubscriptionPlan,
-  SUBSCRIPTION_TIERS,
   type BillingPeriod,
   type SubscriptionTier,
 } from '../../../shared/landlordSubscription.ts';
+import {getSubscriptionPlanById} from './subscriptionPlans.ts';
 import type {RentPaymentRecord, UserProfileRecord} from '../types.ts';
-import {allowedRedirectOrigins, appBaseUrl} from '../http/config.ts';
+import {allowedRedirectOrigins, appBaseUrl, canonicalCallbackUrl} from '../http/config.ts';
 import {asyncHandler, getValidatedBody, recordAudit, sanitizeString} from '../http/middleware.ts';
 import {absoluteUrlSchema, phoneSchema, uuidSchema} from '../http/schemas.ts';
 import {insertNotification, notifyRentPaymentSuccess, sendEmail} from './notify.ts';
+import {markLeaseDepositHeld} from '../leases.ts';
+import {getDarajaAccessToken, getLandlordMpesaCredentials, resolveRentRecipient} from './landlordMpesa.ts';
 
 export const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
 let pesapalTokenCache: {token: string; expiresAt: number} | null = null;
@@ -241,6 +243,21 @@ export const markRentPaid = async ({
 
   if (transitioned.length === 0) return false;
 
+  // If this invoice includes a move-in security deposit, automatically flip the lease deposit to 'held'.
+  const depositPortion = Number(payment.depositPortion ?? 0);
+  if (payment.invoiceType === 'move_in' || payment.invoiceType === 'deposit' || depositPortion > 0) {
+    await markLeaseDepositHeld({
+      leaseId: payment.leaseId ?? null,
+      propertyId: payment.propertyId,
+      depositAmount: depositPortion > 0 ? depositPortion : undefined,
+      paymentMethod: provider,
+      paymentReference: providerReference ?? null,
+    }).catch((err) => {
+      console.error('[Deposit Sync Error] Failed to mark lease deposit held:', err);
+      Sentry.captureException(err);
+    });
+  }
+
   // Awaited (not fire-and-forget): serverless runtimes may freeze the function as soon
   // as the response is sent. Failures are still swallowed so they never fail the payment.
   await notifyRentPaymentSuccess({payment, tenant, landlord, property, providerReference}).catch((err) => {
@@ -260,6 +277,10 @@ export const getTenantProfileForPayment = async (payment: RentPaymentRecord) => 
 };
 
 export const createStripeCheckout = asyncHandler(async (req, res) => {
+  if (process.env.RENT_PLATFORM_CHECKOUT_ENABLED !== 'true') {
+    res.status(410).json({error: 'Online rent checkout is turned off. Pay your landlord directly via M-Pesa or bank.'});
+    return;
+  }
   if (!stripe) {
     res.status(503).json({error: 'Stripe is not configured'});
     return;
@@ -436,16 +457,23 @@ export type PesapalTransactionStatus = {
 
 export const trimTrailingSlash = (value: string) => value.replace(/\/+$/, '');
 
+const isPlaceholderEnv = (value?: string | null) => {
+  const v = (value || '').trim();
+  return !v || /^your[-_]/i.test(v) || v.includes('your-domain.com');
+};
+
+let pesapalIpnCache: {url: string; ipnId: string} | null = null;
+
 export const pesapalBaseUrl = () =>
   process.env.PESAPAL_ENV === 'production'
     ? 'https://pay.pesapal.com/v3'
     : 'https://cybqa.pesapal.com/pesapalv3';
 
 export const getPesapalCallbackUrl = () =>
-  process.env.PESAPAL_CALLBACK_URL || `${trimTrailingSlash(appBaseUrl)}/api/payments/pesapal/callback`;
+  canonicalCallbackUrl(process.env.PESAPAL_CALLBACK_URL, '/api/payments/pesapal/callback');
 
 export const getPesapalIpnUrl = () =>
-  process.env.PESAPAL_IPN_URL || `${trimTrailingSlash(appBaseUrl)}/api/webhooks/pesapal/ipn`;
+  canonicalCallbackUrl(process.env.PESAPAL_IPN_URL, '/api/webhooks/pesapal/ipn');
 
 export const getPesapalAccessToken = async () => {
   const key = process.env.PESAPAL_CONSUMER_KEY;
@@ -509,14 +537,50 @@ export const pesapalApiFetch = async <T>(path: string, init: RequestInit = {}) =
 };
 
 export const getPesapalNotificationId = async () => {
-  if (process.env.PESAPAL_NOTIFICATION_ID) return process.env.PESAPAL_NOTIFICATION_ID;
-
   const ipnUrl = getPesapalIpnUrl();
-  const registered = await pesapalApiFetch<Array<{url?: string; ipn_id?: string}>>('/api/URLSetup/GetIpnList');
-  const existing = registered.find((item) => item.url === ipnUrl && item.ipn_id);
-  if (existing?.ipn_id) return existing.ipn_id;
+  if (pesapalIpnCache && pesapalIpnCache.url === ipnUrl) {
+    return pesapalIpnCache.ipnId;
+  }
 
-  if (process.env.PESAPAL_AUTO_REGISTER_IPN !== 'true') {
+  const registered = await pesapalApiFetch<Array<{url?: string; ipn_id?: string; ipn_status?: number}>>('/api/URLSetup/GetIpnList');
+  const list = Array.isArray(registered) ? registered : [];
+
+  // Only honour PESAPAL_NOTIFICATION_ID from env if it actually belongs to the active
+  // canonical IPN URL (prevents stale IDs from old domains like myboma.kelseysaul.dev
+  // from hijacking callbacks and IPN deliveries after a domain move).
+  const envId = !isPlaceholderEnv(process.env.PESAPAL_NOTIFICATION_ID)
+    ? process.env.PESAPAL_NOTIFICATION_ID!.trim()
+    : null;
+  if (envId) {
+    const matchedEnv = list.find((item) => item.ipn_id === envId);
+    if (matchedEnv && matchedEnv.url === ipnUrl) {
+      pesapalIpnCache = {url: ipnUrl, ipnId: envId};
+      return envId;
+    }
+  }
+
+  const exactActive = list.find((item) => item.url === ipnUrl && item.ipn_id && item.ipn_status === 1);
+  const exactAny = list.find((item) => item.url === ipnUrl && item.ipn_id);
+  const existing = exactActive ?? exactAny;
+  if (existing?.ipn_id) {
+    pesapalIpnCache = {url: ipnUrl, ipnId: existing.ipn_id};
+    return existing.ipn_id;
+  }
+
+  // Pesapal production refuses to register non-HTTPS localhost URLs; reuse an existing active
+  // IPN during local development so checkout redirection can still be verified end-to-end.
+  const isLocalUrl = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(ipnUrl);
+  if (isLocalUrl) {
+    const activeFallback =
+      list.find((item) => item.ipn_id && item.ipn_status === 1 && item.url?.includes('/api/webhooks/pesapal/ipn')) ??
+      list.find((item) => item.ipn_id && item.ipn_status === 1);
+    if (activeFallback?.ipn_id) {
+      pesapalIpnCache = {url: ipnUrl, ipnId: activeFallback.ipn_id};
+      return activeFallback.ipn_id;
+    }
+  }
+
+  if (process.env.PESAPAL_AUTO_REGISTER_IPN === 'false') {
     throw new Error('Pesapal notification ID is not configured. Register the IPN URL and set PESAPAL_NOTIFICATION_ID.');
   }
 
@@ -533,6 +597,7 @@ export const getPesapalNotificationId = async () => {
     throw new Error(created.message || 'Pesapal IPN registration did not return an IPN ID.');
   }
 
+  pesapalIpnCache = {url: ipnUrl, ipnId: created.ipn_id};
   return created.ipn_id;
 };
 
@@ -811,6 +876,10 @@ export const handlePesapalCallback = asyncHandler(async (req, res) => {
 });
 
 export const createPesapalRentCheckout = asyncHandler(async (req, res) => {
+  if (process.env.RENT_PLATFORM_CHECKOUT_ENABLED !== 'true') {
+    res.status(410).json({error: 'Online rent checkout is turned off. Pay your landlord directly via M-Pesa or bank.'});
+    return;
+  }
   const {rentPaymentId, cancelUrl} = getValidatedBody<z.infer<typeof pesapalCheckoutSchema>>(req);
   assertAllowedRedirectUrl(cancelUrl, allowedRedirectOrigins);
   const {payment, property} = await fetchPaymentContext(rentPaymentId, req.profile);
@@ -910,17 +979,29 @@ export const mpesaTimestamp = () => {
 };
 
 export const initiateMpesaRent = asyncHandler(async (req, res) => {
-  const shortcode = process.env.MPESA_BUSINESS_SHORTCODE;
-  const passkey = process.env.MPESA_PASSKEY;
-  const callbackUrl = process.env.MPESA_CALLBACK_URL;
-
-  if (!shortcode || !passkey || !callbackUrl) {
+  const callbackUrl = process.env.MPESA_CALLBACK_URL
+    ? canonicalCallbackUrl(process.env.MPESA_CALLBACK_URL, '/api/webhooks/mpesa/stk')
+    : '';
+  if (!callbackUrl) {
     res.status(503).json({error: 'M-Pesa STK Push is not configured'});
     return;
   }
 
   const {rentPaymentId, phone} = getValidatedBody<z.infer<typeof mpesaRentSchema>>(req);
   const {payment, property} = await fetchPaymentContext(rentPaymentId, req.profile);
+
+  // Rent always goes straight to the landlord: the prompt is sent with the landlord's own
+  // Daraja keys to their own Till / Paybill. MyBoma's shortcode is never used for rent.
+  const recipient = await resolveRentRecipient(payment.landlordId);
+  const credentials = recipient ? await getLandlordMpesaCredentials(recipient.uid) : null;
+  const tillNumber = recipient?.mpesaAccountType === 'till' ? recipient.mpesaTillNumber?.trim() : '';
+  const paybillNumber = recipient?.mpesaAccountType === 'paybill' ? recipient.mpesaPaybillNumber?.trim() : '';
+  if (!credentials || (!tillNumber && !paybillNumber)) {
+    res.status(409).json({
+      error: 'Your landlord has not turned on M-Pesa prompts yet. Pay to their Till or Paybill directly and submit your M-Pesa code.',
+    });
+    return;
+  }
 
   // One live STK prompt per invoice: a second tap within 2 minutes would push a second
   // PIN prompt to the tenant's phone and risk paying twice.
@@ -936,9 +1017,9 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
     return;
   }
 
-  const accessToken = await getMpesaAccessToken();
+  const accessToken = await getDarajaAccessToken(credentials.consumerKey, credentials.consumerSecret);
   const timestamp = mpesaTimestamp();
-  const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString('base64');
+  const password = Buffer.from(`${credentials.shortcode}${credentials.passkey}${timestamp}`).toString('base64');
 
   const response = await fetch(`${mpesaBaseUrl()}/mpesa/stkpush/v1/processrequest`, {
     method: 'POST',
@@ -947,17 +1028,19 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      BusinessShortCode: shortcode,
+      // For a Till, BusinessShortCode is the store (head office) number the passkey belongs to
+      // and PartyB is the Till that receives the money. For a Paybill both are the Paybill.
+      BusinessShortCode: credentials.shortcode,
       Password: password,
       Timestamp: timestamp,
-      TransactionType: process.env.MPESA_TRANSACTION_TYPE || 'CustomerPayBillOnline',
+      TransactionType: tillNumber ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline',
       Amount: amountInKes(payment.amount),
       PartyA: payerPhone,
-      PartyB: shortcode,
+      PartyB: tillNumber || paybillNumber,
       PhoneNumber: payerPhone,
       CallBackURL: mpesaCallbackUrlWithSecret(callbackUrl),
-      AccountReference: `RENT-${payment.id.slice(0, 8)}`,
-      TransactionDesc: `Rent payment${property?.title ? ` for ${property.title}` : ''}`,
+      AccountReference: (tillNumber ? `RENT-${payment.id.slice(0, 8)}` : recipient?.mpesaPaybillAccount || `RENT-${payment.id.slice(0, 8)}`).slice(0, 12),
+      TransactionDesc: 'Rent payment',
     }),
   });
 
@@ -972,7 +1055,7 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
 
   if (!response.ok || body.ResponseCode !== '0') {
     res.status(502).json({
-      error: 'M-Pesa STK Push failed',
+      error: `M-Pesa prompt failed: ${body.errorMessage || body.ResponseDescription || 'request was not accepted'}`,
       message: body.errorMessage || body.ResponseDescription || 'Payment request was not accepted',
     });
     return;
@@ -996,6 +1079,7 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
         clientKind: req.clientKind,
         customerMessage: body.CustomerMessage,
         stkInitiatedAt: new Date().toISOString(),
+        paidTo: tillNumber ? `till:${tillNumber}` : `paybill:${paybillNumber}`,
       },
     },
     {},
@@ -1107,7 +1191,7 @@ export const handleMpesaCallback = asyncHandler(async (req, res) => {
       paymentMetadata: {checkoutRequestId, flagged: 'amount_mismatch', callbackAmount, mpesaReceiptNumber: receiptNumber},
     });
   } else if (callback.ResultCode === 0) {
-    const transitioned = await markRentPaid({
+    await markRentPaid({
       payment: rentPayment,
       tenant,
       landlord,
@@ -1123,11 +1207,7 @@ export const handleMpesaCallback = asyncHandler(async (req, res) => {
       },
     });
 
-    if (transitioned) {
-      await settleMpesaToLandlord({payment: rentPayment, landlord}).catch((settlementError) => {
-        Sentry.captureException(settlementError);
-      });
-    }
+    // No B2C settlement: the STK prompt paid the landlord's own Till / Paybill directly.
   } else {
     await updateRentPayment(
       rentPayment.id,
@@ -1156,8 +1236,12 @@ export const settleMpesaToLandlord = async ({payment, landlord}: {payment: RentP
   const shortcode = process.env.MPESA_B2C_SHORTCODE;
   const initiatorName = process.env.MPESA_B2C_INITIATOR_NAME;
   const securityCredential = process.env.MPESA_B2C_SECURITY_CREDENTIAL;
-  const resultUrl = process.env.MPESA_B2C_RESULT_URL;
-  const timeoutUrl = process.env.MPESA_B2C_TIMEOUT_URL || resultUrl;
+  const resultUrl = process.env.MPESA_B2C_RESULT_URL
+    ? canonicalCallbackUrl(process.env.MPESA_B2C_RESULT_URL, '/api/webhooks/mpesa/b2c-result')
+    : '';
+  const timeoutUrl = process.env.MPESA_B2C_TIMEOUT_URL
+    ? canonicalCallbackUrl(process.env.MPESA_B2C_TIMEOUT_URL, '/api/webhooks/mpesa/b2c-timeout')
+    : resultUrl;
 
   if (!shortcode || !initiatorName || !securityCredential || !resultUrl || !timeoutUrl) {
     throw new Error('M-Pesa B2C settlement is enabled but credentials/URLs are incomplete.');
@@ -1278,13 +1362,22 @@ export const stripeWebhookHandler = asyncHandler(async (req, res) => {
 export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res) => {
   const body = getValidatedBody<z.infer<typeof landlordSubscriptionCheckoutSchema>>(req);
   const actor = req.profile!;
-  const amount = getSubscriptionAmount(body.tier as SubscriptionTier, body.billing as BillingPeriod);
+  const plan = await getSubscriptionPlanById(body.tier);
+  if (!plan || !plan.isActive || plan.monthlyPriceKes <= 0) {
+    res.status(400).json({error: 'This subscription plan is not available for paid checkout.'});
+    return;
+  }
+  const amount = getDynamicPlanAmount(plan, body.billing as BillingPeriod);
+  if (amount <= 0) {
+    res.status(400).json({error: 'Selected billing cycle has no payable amount.'});
+    return;
+  }
 
   await saveLandlordPayoutProfile(actor.uid, body);
 
   const pending = await createPendingSubscriptionPayment({
     landlordId: actor.uid,
-    tier: body.tier as SubscriptionTier,
+    tier: plan.id as SubscriptionTier,
     billing: body.billing as BillingPeriod,
     amount,
     paymentChannel: body.paymentMethod,
@@ -1299,7 +1392,7 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
     assertAllowedRedirectUrl(body.successUrl, allowedRedirectOrigins);
     assertAllowedRedirectUrl(body.cancelUrl, allowedRedirectOrigins);
 
-    const label = `${SUBSCRIPTION_TIERS[body.tier as SubscriptionTier].label} plan`;
+    const label = `${plan.label} plan`;
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       success_url:
@@ -1381,7 +1474,9 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
 
   const shortcode = process.env.MPESA_BUSINESS_SHORTCODE;
   const passkey = process.env.MPESA_PASSKEY;
-  const callbackUrl = process.env.MPESA_CALLBACK_URL;
+  const callbackUrl = process.env.MPESA_CALLBACK_URL
+    ? canonicalCallbackUrl(process.env.MPESA_CALLBACK_URL, '/api/webhooks/mpesa/stk')
+    : '';
 
   if (!shortcode || !passkey || !callbackUrl) {
     res.status(503).json({error: 'M-Pesa STK Push is not configured'});

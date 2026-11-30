@@ -1,23 +1,35 @@
-import {and, desc, eq, inArray, ne, or, sql} from 'drizzle-orm';
+import {and, desc, eq, inArray, like, ne, or, sql} from 'drizzle-orm';
 import {type Router} from 'express';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
+import {withSystemAccess} from '../../db/requestContext.ts';
 import {
   canAdministerBuilding,
   canAdministerProperty,
   canManageProperty,
+  canUpdateCaretakerReport,
   canUpdateMaintenanceRequest,
   isAdminInPlatform,
+  isAgencyManagerOfLandlord,
+  isSuperAdmin,
 } from '../../db/authz.ts';
 import {parseSubscriptionPlan, SUBSCRIPTION_TIERS} from '../../../shared/landlordSubscription.ts';
-import {ensureRentInvoiceForProperty, syncAutomaticRentInvoices} from '../rentInvoiceSync.ts';
-import {endLeaseForProperty, endLeasesForTenant, startLease} from '../leases.ts';
+import {resolveLivePlanEntitlements} from '../services/subscriptionPlans.ts';
+import {ensureRentInvoiceForProperty, recordInitialAssignmentInvoices, syncAutomaticRentInvoices} from '../rentInvoiceSync.ts';
+import {endLeaseForProperty, endLeasesForTenant, settleLeaseOnMoveOut, startLease} from '../leases.ts';
+import {normalizeMediaArray, normalizeStoredFileUrl} from '../http/fileUrls.ts';
+import {insertNotification, notifyDepositRefundCompleted, notifyMoveOutSettlement} from '../services/notify.ts';
+import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
+import {type MoveOutDeduction} from '../../../shared/depositSettlement.ts';
 import type {UserProfileRecord} from '../types.ts';
 import {toActor} from '../types.ts';
 import {
   asyncHandler,
+  buildingLimitFor,
   getValidatedBody,
   hasActiveSubscription,
+  inviteResendLimiter,
+  inviteSendLimiter,
   isAgencyAdmin,
   recordAudit,
   requireAuth,
@@ -26,21 +38,22 @@ import {
   FREE_PLAN_BUILDING_ERROR,
   validateBody,
 } from '../http/middleware.ts';
-import {emailSchema} from '../http/schemas.ts';
+import {emailSchema, mediaUrlSchema, parseAccountIdsParam} from '../http/schemas.ts';
 import {invalidatePublicListings} from '../http/cache.ts';
+import {createAndSendInvite} from '../inviteService.ts';
+import {INVITE_IDENTIFIER_PREFIX, parseInvitePayload, type InvitePayload} from '../invitePolicy.ts';
 
 /**
- * Resolves the property/building ids a landlord's account can reach: rows they own
- * directly, plus rows for properties they've been added as a manager on. The old
- * client fetched these tables unfiltered and relied on Postgres RLS to narrow the
- * result set to exactly this — see db/authz.ts for the ported policy logic.
+ * Resolves the property/building ids one or more landlord accounts can reach: rows they
+ * own directly, plus rows for properties they've been added as a manager on.
  */
-async function landlordReach(actorId: string) {
+async function landlordReachMany(actorIds: string[]) {
+  if (actorIds.length === 0) return {managedPropertyIds: [] as string[], managedBuildingIds: [] as string[]};
   const managed = await db
     .select({propertyId: schema.propertyManagers.propertyId})
     .from(schema.propertyManagers)
-    .where(eq(schema.propertyManagers.userId, actorId));
-  const managedPropertyIds = managed.map((m) => m.propertyId);
+    .where(inArray(schema.propertyManagers.userId, actorIds));
+  const managedPropertyIds = [...new Set(managed.map((m) => m.propertyId))];
 
   let managedBuildingIds: string[] = [];
   if (managedPropertyIds.length > 0) {
@@ -48,11 +61,13 @@ async function landlordReach(actorId: string) {
       .select({buildingId: schema.properties.buildingId})
       .from(schema.properties)
       .where(inArray(schema.properties.id, managedPropertyIds));
-    managedBuildingIds = rows.map((r) => r.buildingId).filter((id): id is string => Boolean(id));
+    managedBuildingIds = [...new Set(rows.map((r) => r.buildingId).filter((id): id is string => Boolean(id)))];
   }
 
   return {managedPropertyIds, managedBuildingIds};
 }
+
+const landlordReach = (actorId: string) => landlordReachMany([actorId]);
 
 const buildingFields = {
   name: z.string().min(1).max(160),
@@ -146,7 +161,47 @@ const propertyUpdateSchema = propertyInputSchema
 
 const addManagerSchema = z.object({email: emailSchema, role: z.enum(['manager', 'co-owner']).default('manager')}).strict();
 
-const assignTenantSchema = z.object({propertyId: z.string().uuid(), email: emailSchema}).strict();
+const assignTenantSchema = z
+  .object({
+    propertyId: z.string().uuid(),
+    email: emailSchema,
+    depositPaid: z.boolean().optional(),
+    requireDeposit: z.boolean().optional(),
+    billDepositWithFirstRent: z.boolean().optional(),
+    depositAmount: z.number().min(0).max(50_000_000).optional(),
+    prepaidMonths: z.number().int().min(0).max(24).optional(),
+    paymentMethod: z.enum(['mpesa', 'cash', 'bank']).optional(),
+    paymentReference: z.string().trim().max(160).optional(),
+  })
+  .strict();
+
+const moveOutSettlementSchema = z
+  .object({
+    propertyId: z.string().uuid().optional(),
+    deductions: z
+      .array(
+        z.object({
+          id: z.string().max(64).optional(),
+          category: z.enum(['damages', 'repairs', 'cleaning', 'utilities', 'unpaid_rent', 'other']),
+          description: z.string().trim().min(1).max(240),
+          amount: z.number().min(0).max(50_000_000),
+        }),
+      )
+      .max(50)
+      .default([]),
+    refundStatus: z.enum(['pending', 'refunded']).default('pending'),
+    refundMethod: z.enum(['mpesa', 'bank', 'cash']).nullable().optional(),
+    refundReference: z.string().trim().max(160).nullable().optional(),
+    moveOutNotes: z.string().trim().max(2000).nullable().optional(),
+  })
+  .strict();
+
+const completeDepositRefundSchema = z
+  .object({
+    refundMethod: z.enum(['mpesa', 'bank', 'cash']),
+    refundReference: z.string().trim().max(160).nullable().optional(),
+  })
+  .strict();
 
 const tenantEmailParamSchema = z.object({email: emailSchema}).strict();
 
@@ -157,7 +212,14 @@ const expenseInputSchema = z
     description: z.string().min(1).max(500),
     amount: z.number().min(0),
     expenseDate: z.string(),
-    receiptUrl: z.string().url().nullable().optional(),
+    receiptUrl: mediaUrlSchema.nullable().optional(),
+  })
+  .strict();
+
+const updateCaretakerReportSchema = z
+  .object({
+    status: z.enum(['open', 'acknowledged', 'resolved']),
+    landlordNotes: z.string().trim().max(2000).nullable().optional(),
   })
   .strict();
 
@@ -172,27 +234,103 @@ export function registerLandlordRoutes(bffRouter: Router) {
     '/landlord/dashboard',
     requireAuth,
     asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
       const actor = toActor(req.profile!);
-      const {managedPropertyIds, managedBuildingIds} = await landlordReach(actor.id);
-      const propertyReach = or(eq(schema.properties.landlordId, actor.id), inArray(schema.properties.id, managedPropertyIds));
+      const superAdmin = isSuperAdmin(actor);
+      const hasAccountFilterParam = req.query.accountIds !== undefined;
+
+      // Super admins may pass `?accountIds=uuid1,uuid2` to inspect one, multiple, or their
+      // own accounts across Maintenance, Rent & Payments, Tenants, and Notifications.
+      // Passing an empty filter returns empty collections instead of leaking unscoped data.
+      let targetIds = [actor.id];
+      let targetEmails = [actor.email.toLowerCase()];
+      let superMultiScoped = false;
+
+      if (superAdmin && hasAccountFilterParam) {
+        superMultiScoped = true;
+        targetIds = parseAccountIdsParam(req.query.accountIds);
+        if (targetIds.length === 0) {
+          res.json({
+            buildings: [],
+            properties: [],
+            requests: [],
+            payments: [],
+            bookings: [],
+            expenses: [],
+            invitations: [],
+            notifications: [],
+            leases: [],
+            registeredEmails: [],
+            caretakers: [],
+            caretakerReports: [],
+          });
+          return;
+        }
+        const selectedAccounts = await db.query.users.findMany({
+          where: inArray(schema.users.uid, targetIds),
+          columns: {uid: true, email: true},
+        });
+        targetIds = selectedAccounts.map((u) => u.uid);
+        targetEmails = selectedAccounts.map((u) => u.email.toLowerCase());
+        if (targetIds.length === 0) {
+          res.json({
+            buildings: [],
+            properties: [],
+            requests: [],
+            payments: [],
+            bookings: [],
+            expenses: [],
+            invitations: [],
+            notifications: [],
+            leases: [],
+            registeredEmails: [],
+            caretakers: [],
+            caretakerReports: [],
+          });
+          return;
+        }
+      }
+
+      if (!superMultiScoped && isAgencyAdmin(req.profile!)) {
+        const managedLandlords = await db
+          .select({uid: schema.users.uid, email: schema.users.email})
+          .from(schema.users)
+          .where(eq(schema.users.managedByAdminId, actor.id));
+        if (managedLandlords.length > 0) {
+          targetIds = [...new Set([...targetIds, ...managedLandlords.map((l) => l.uid)])];
+        }
+      }
+
+      const {managedPropertyIds, managedBuildingIds} = await landlordReachMany(targetIds);
+      const propertyReach = managedPropertyIds.length
+        ? or(inArray(schema.properties.landlordId, targetIds), inArray(schema.properties.id, managedPropertyIds))
+        : inArray(schema.properties.landlordId, targetIds);
 
       const buildings = await db
         .select()
         .from(schema.buildings)
-        .where(or(eq(schema.buildings.landlordId, actor.id), inArray(schema.buildings.id, managedBuildingIds)));
+        .where(
+          managedBuildingIds.length
+            ? or(inArray(schema.buildings.landlordId, targetIds), inArray(schema.buildings.id, managedBuildingIds))
+            : inArray(schema.buildings.landlordId, targetIds),
+        );
 
       const properties = await db.select().from(schema.properties).where(propertyReach);
       const propertyIds = properties.map((p) => p.id);
 
       const requests = propertyIds.length
         ? await db.query.maintenanceRequests.findMany({
-            where: or(eq(schema.maintenanceRequests.landlordId, actor.id), inArray(schema.maintenanceRequests.propertyId, propertyIds)),
+            where: or(inArray(schema.maintenanceRequests.landlordId, targetIds), inArray(schema.maintenanceRequests.propertyId, propertyIds)),
+            orderBy: desc(schema.maintenanceRequests.createdAt),
           })
-        : await db.query.maintenanceRequests.findMany({where: eq(schema.maintenanceRequests.landlordId, actor.id)});
+        : await db.query.maintenanceRequests.findMany({
+            where: inArray(schema.maintenanceRequests.landlordId, targetIds),
+            orderBy: desc(schema.maintenanceRequests.createdAt),
+          });
 
       const paymentsWhere = propertyIds.length
-        ? or(eq(schema.rentPayments.landlordId, actor.id), inArray(schema.rentPayments.propertyId, propertyIds))
-        : eq(schema.rentPayments.landlordId, actor.id);
+        ? or(inArray(schema.rentPayments.landlordId, targetIds), inArray(schema.rentPayments.propertyId, propertyIds))
+        : inArray(schema.rentPayments.landlordId, targetIds);
 
       const rentPaymentRows = await db.query.rentPayments.findMany({where: paymentsWhere, orderBy: desc(schema.rentPayments.dueDate)});
 
@@ -203,37 +341,78 @@ export function registerLandlordRoutes(bffRouter: Router) {
       const [bookings, expenses, invitations, notifications] = await Promise.all([
         db.query.bookings.findMany({
           where: propertyIds.length
-            ? or(eq(schema.bookings.landlordId, actor.id), inArray(schema.bookings.propertyId, propertyIds))
-            : eq(schema.bookings.landlordId, actor.id),
+            ? or(inArray(schema.bookings.landlordId, targetIds), inArray(schema.bookings.propertyId, propertyIds))
+            : inArray(schema.bookings.landlordId, targetIds),
           orderBy: desc(schema.bookings.startDate),
           limit: 500,
         }),
         db.query.expenses.findMany({
           where: propertyIds.length
-            ? or(eq(schema.expenses.landlordId, actor.id), inArray(schema.expenses.propertyId, propertyIds))
-            : eq(schema.expenses.landlordId, actor.id),
+            ? or(inArray(schema.expenses.landlordId, targetIds), inArray(schema.expenses.propertyId, propertyIds))
+            : inArray(schema.expenses.landlordId, targetIds),
           orderBy: desc(schema.expenses.expenseDate),
           limit: 1000,
         }),
-        // Agency admins see their own platform's invitations; a missing platform matches nothing.
-        actor.role === 'admin' && actor.platformId
-          ? db.query.invitations.findMany({where: eq(schema.invitations.platformId, actor.platformId)})
-          : db.query.invitations.findMany({where: eq(schema.invitations.landlordId, actor.id)}),
-        db.query.notifications.findMany({
-          where: sql`lower(${schema.notifications.recipientEmail}) = ${actor.email.toLowerCase()}`,
-          orderBy: desc(schema.notifications.createdAt),
-          limit: 100,
-        }),
+        // White-label platform admins see their own platform's invitations; agency managers
+        // and landlords strictly see invitations sent by themselves or their managed landlords.
+        !superMultiScoped && actor.isAdmin && !actor.isSuperAdmin && actor.platformId
+          ? db.query.invitations.findMany({
+              where: eq(schema.invitations.platformId, actor.platformId),
+              orderBy: desc(schema.invitations.createdAt),
+            })
+          : db.query.invitations.findMany({
+              where: inArray(schema.invitations.landlordId, targetIds),
+              orderBy: desc(schema.invitations.createdAt),
+            }),
+        targetEmails.length
+          ? db.query.notifications.findMany({
+              where: inArray(sql`lower(${schema.notifications.recipientEmail})`, targetEmails),
+              orderBy: desc(schema.notifications.createdAt),
+              limit: 200,
+            })
+          : Promise.resolve([]),
       ]);
 
-      // Lease terms for the tenant list, and which invitees have already created an account
-      // (an invitation without an account is still "waiting for the tenant to accept").
+      // Lease terms for the tenant list, recently ended move-out settlements, registered accounts, caretakers, and caretaker reports.
       const invitedEmails = invitations.map((i) => i.email.toLowerCase());
-      const [leases, invitedAccounts] = await Promise.all([
+      const leaseColumns = {
+        id: true,
+        propertyId: true,
+        tenantEmail: true,
+        status: true,
+        startDate: true,
+        endDate: true,
+        rentAmount: true,
+        dueDay: true,
+        depositAmount: true,
+        depositStatus: true,
+        depositPaidAt: true,
+        depositPaymentMethod: true,
+        depositPaymentReference: true,
+        moveOutDeductions: true,
+        depositDeductionsTotal: true,
+        depositRefundAmount: true,
+        depositBalanceOwed: true,
+        depositRefundStatus: true,
+        depositRefundMethod: true,
+        depositRefundReference: true,
+        depositRefundedAt: true,
+        moveOutNotes: true,
+        endedAt: true,
+      } as const;
+      const [leases, endedLeases, invitedAccounts, caretakers, caretakerReportRows] = await Promise.all([
         propertyIds.length
           ? db.query.leases.findMany({
               where: and(inArray(schema.leases.propertyId, propertyIds), eq(schema.leases.status, 'active')),
-              columns: {id: true, propertyId: true, tenantEmail: true, startDate: true, endDate: true, rentAmount: true, dueDay: true, depositAmount: true},
+              columns: leaseColumns,
+            })
+          : Promise.resolve([]),
+        propertyIds.length
+          ? db.query.leases.findMany({
+              where: and(inArray(schema.leases.propertyId, propertyIds), eq(schema.leases.status, 'ended')),
+              columns: leaseColumns,
+              orderBy: desc(schema.leases.endedAt),
+              limit: 40,
             })
           : Promise.resolve([]),
         invitedEmails.length
@@ -242,21 +421,176 @@ export function registerLandlordRoutes(bffRouter: Router) {
               .from(schema.users)
               .where(inArray(sql`lower(${schema.users.email})`, invitedEmails))
           : Promise.resolve([] as {email: string}[]),
+        db.query.users.findMany({
+          where: and(inArray(schema.users.managedByAdminId, targetIds), eq(schema.users.role, 'caretaker')),
+          columns: {
+            uid: true,
+            email: true,
+            displayName: true,
+            phone: true,
+            avatarUrl: true,
+            status: true,
+            createdAt: true,
+            managedByAdminId: true,
+          },
+          orderBy: desc(schema.users.createdAt),
+        }),
+        db.query.caretakerReports.findMany({
+          where: inArray(schema.caretakerReports.landlordId, targetIds),
+          orderBy: desc(schema.caretakerReports.createdAt),
+          limit: 300,
+        }),
       ]);
       const registeredEmails = invitedAccounts.map((u) => u.email.toLowerCase());
+      const caretakerByUid = new Map(caretakers.map((c) => [c.uid, c]));
+      const normalizeLeaseRow = (l: (typeof leases)[number]) => ({
+        ...l,
+        rentAmount: Number(l.rentAmount),
+        depositAmount: Number(l.depositAmount ?? 0),
+        depositDeductionsTotal: Number(l.depositDeductionsTotal ?? 0),
+        depositRefundAmount: Number(l.depositRefundAmount ?? 0),
+        depositBalanceOwed: Number(l.depositBalanceOwed ?? 0),
+      });
 
       res.json({
         buildings,
-        properties,
+        properties: properties.map((p) => ({
+          ...p,
+          price: Number(p.price),
+          images: normalizeMediaArray(req, p.images),
+        })),
         requests,
-        payments,
+        payments: payments.map((p) => ({
+          ...p,
+          amount: Number(p.amount),
+          invoiceType: p.invoiceType || 'rent',
+          depositPortion: Number(p.depositPortion ?? 0),
+          receiptUrl: p.receiptUrl ? normalizeStoredFileUrl(req, p.receiptUrl) : p.receiptUrl,
+        })),
         bookings,
-        expenses,
+        expenses: expenses.map((e) => ({
+          ...e,
+          amount: Number(e.amount),
+          receiptUrl: e.receiptUrl ? normalizeStoredFileUrl(req, e.receiptUrl) : e.receiptUrl,
+        })),
         invitations,
         notifications,
-        leases: leases.map((l) => ({...l, rentAmount: Number(l.rentAmount), depositAmount: Number(l.depositAmount)})),
+        leases: leases.map(normalizeLeaseRow),
+        endedLeases: endedLeases.map(normalizeLeaseRow),
         registeredEmails,
+        caretakers: caretakers.map((c) => ({
+          ...c,
+          avatarUrl: c.avatarUrl ? normalizeStoredFileUrl(req, c.avatarUrl) : null,
+        })),
+        caretakerReports: caretakerReportRows.map((rep) => ({
+          ...rep,
+          images: normalizeMediaArray(req, rep.images),
+          caretakerName: caretakerByUid.get(rep.caretakerId)?.displayName ?? null,
+          caretakerEmail: caretakerByUid.get(rep.caretakerId)?.email ?? null,
+          caretakerPhone: caretakerByUid.get(rep.caretakerId)?.phone ?? null,
+        })),
       });
+    }),
+  );
+
+  /** Landlords (and admins/superadmins) can resend a pending invitation they created. */
+  bffRouter.post(
+    '/landlord/invitations/resend',
+    requireAuth,
+    inviteResendLimiter,
+    inviteSendLimiter,
+    validateBody(z.object({email: emailSchema}).strict()),
+    asyncHandler(async (req, res) => {
+      const actor = toActor(req.profile!);
+      const {email} = getValidatedBody<{email: string}>(req);
+      const target = email.trim().toLowerCase();
+      const invitation = await db.query.invitations.findFirst({where: sql`lower(${schema.invitations.email}) = ${target}`});
+      if (!invitation) {
+        res.status(404).json({error: 'No pending invitation found for that email.'});
+        return;
+      }
+      const allowed =
+        isSuperAdmin(actor) ||
+        invitation.landlordId === actor.id ||
+        (actor.isAdmin && actor.platformId && invitation.platformId === actor.platformId);
+      if (!allowed) {
+        res.status(403).json({error: 'You can only resend invitations you created.'});
+        return;
+      }
+      const existingAccount = await db.query.users.findFirst({where: sql`lower(${schema.users.email}) = ${target}`, columns: {uid: true}});
+      if (existingAccount) {
+        res.status(409).json({error: 'This person has already set up their account.'});
+        return;
+      }
+
+      const tokens = await withSystemAccess(() =>
+        db
+          .select({value: schema.authVerification.value})
+          .from(schema.authVerification)
+          .where(like(schema.authVerification.identifier, `${INVITE_IDENTIFIER_PREFIX}%`)),
+      );
+      const previous = tokens.map((row) => parseInvitePayload(row.value)).find((payload) => payload?.email === target);
+
+      try {
+        const {expiresAt} = await createAndSendInvite({
+          email: target,
+          role: previous?.role ?? (invitation.role as InvitePayload['role']),
+          platformId: previous?.platformId ?? invitation.platformId ?? null,
+          landlordId: previous?.landlordId ?? invitation.landlordId ?? actor.id,
+          invitedBy: actor.id,
+          invitedByName: req.profile!.displayName || 'MyBoma',
+          displayName: previous?.displayName ?? invitation.displayName ?? null,
+          phone: previous?.phone ?? invitation.phone ?? null,
+          profile: previous?.profile ?? {},
+        });
+        await recordAudit(req.profile!, 'INVITE_RESENT', 'invitation', target);
+        res.json({ok: true, expiresAt});
+      } catch (err) {
+        console.error('[Landlord Invite] Resend failed:', err);
+        res.status(502).json({error: 'The email could not be sent. Try again shortly.'});
+      }
+    }),
+  );
+
+  /** Cancels a pending invitation created by this landlord (or any invite, for superadmin). */
+  bffRouter.delete(
+    '/landlord/invitations/:email',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const parsed = tenantEmailParamSchema.safeParse({email: req.params.email});
+      if (!parsed.success) {
+        res.status(400).json({error: 'Invalid email'});
+        return;
+      }
+      const actor = toActor(req.profile!);
+      const target = parsed.data.email.toLowerCase();
+      const invitation = await db.query.invitations.findFirst({where: sql`lower(${schema.invitations.email}) = ${target}`});
+      if (!invitation) {
+        res.status(404).json({error: 'Invitation not found'});
+        return;
+      }
+      const allowed =
+        isSuperAdmin(actor) ||
+        invitation.landlordId === actor.id ||
+        (actor.isAdmin && actor.platformId && invitation.platformId === actor.platformId);
+      if (!allowed) {
+        res.status(403).json({error: 'You can only cancel invitations you created.'});
+        return;
+      }
+
+      const ownerLandlordId = invitation.landlordId ?? actor.id;
+      await db.delete(schema.invitations).where(sql`lower(${schema.invitations.email}) = ${target}`);
+      await db
+        .update(schema.properties)
+        .set({tenantId: null, status: 'available'})
+        .where(and(sql`lower(${schema.properties.tenantId}) = ${target}`, eq(schema.properties.landlordId, ownerLandlordId)));
+      await db
+        .delete(schema.rentPayments)
+        .where(and(sql`lower(${schema.rentPayments.tenantId}) = ${target}`, eq(schema.rentPayments.landlordId, ownerLandlordId), ne(schema.rentPayments.status, 'paid')));
+      invalidatePublicListings();
+      await endLeasesForTenant(target, undefined, ownerLandlordId);
+      await recordAudit(req.profile!, 'INVITE_CANCELLED', 'invitation', target);
+      res.json({deleted: true});
     }),
   );
 
@@ -294,9 +628,18 @@ export function registerLandlordRoutes(bffRouter: Router) {
         return;
       }
       const {landlordId, platformId} = owner;
-      if (isOnFreePlan(owner.owner)) {
-        res.status(403).json({error: FREE_PLAN_BUILDING_ERROR});
-        return;
+      const {maxBuildings: bLimit} = await resolveLivePlanEntitlements(owner.owner);
+      if (bLimit !== null) {
+        const [{count}] = await db
+          .select({count: sql<number>`count(*)::int`})
+          .from(schema.buildings)
+          .where(eq(schema.buildings.landlordId, landlordId));
+        if (count >= bLimit) {
+          res.status(402).json({
+            error: `Your plan allows up to ${bLimit} ${bLimit === 1 ? 'building' : 'buildings'}. Upgrade to add more.`,
+          });
+          return;
+        }
       }
 
       const [building] = await db
@@ -325,7 +668,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
         res.status(404).json({error: 'Not found'});
         return;
       }
-      if (!canAdministerBuilding(actor, building)) {
+      if (!canAdministerBuilding(actor, building) && !(await isAgencyManagerOfLandlord(actor, building.landlordId))) {
         res.status(403).json({error: 'Forbidden'});
         return;
       }
@@ -351,7 +694,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
         res.status(404).json({error: 'Not found'});
         return;
       }
-      if (!canAdministerBuilding(actor, building)) {
+      if (!canAdministerBuilding(actor, building) && !(await isAgencyManagerOfLandlord(actor, building.landlordId))) {
         res.status(403).json({error: 'Forbidden'});
         return;
       }
@@ -376,8 +719,8 @@ export function registerLandlordRoutes(bffRouter: Router) {
       }
       const {landlordId, platformId} = owner;
 
-      // Plan unit limits, enforced server-side (previously only checked in the browser).
-      const limit = unitLimitFor(owner.owner);
+      // Plan unit limits, enforced server-side against live database subscription plans.
+      const {maxListings: limit} = await resolveLivePlanEntitlements(owner.owner);
       if (limit !== null) {
         const [{count}] = await db
           .select({count: sql<number>`count(*)::int`})
@@ -391,10 +734,6 @@ export function registerLandlordRoutes(bffRouter: Router) {
 
       // Units may only be placed in buildings that belong to the same landlord.
       const buildingIds = [...new Set(body.properties.map((p) => p.buildingId).filter((id): id is string => Boolean(id)))];
-      if (buildingIds.length && isOnFreePlan(owner.owner)) {
-        res.status(403).json({error: FREE_PLAN_BUILDING_ERROR});
-        return;
-      }
       if (buildingIds.length) {
         const owned = await db
           .select({id: schema.buildings.id})
@@ -538,6 +877,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
     requireAuth,
     validateBody(assignTenantSchema),
     asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
       const actor = toActor(req.profile!);
       const body = getValidatedBody<z.infer<typeof assignTenantSchema>>(req);
       const property = await db.query.properties.findFirst({where: eq(schema.properties.id, body.propertyId)});
@@ -557,12 +897,308 @@ export function registerLandlordRoutes(bffRouter: Router) {
         .where(eq(schema.properties.id, body.propertyId))
         .returning();
       invalidatePublicListings();
-      await startLease(updated, tenantEmail);
+
+      const hasDepositRequirement = Boolean(body.depositPaid || body.requireDeposit || body.billDepositWithFirstRent);
+      const depositAmount = hasDepositRequirement
+        ? (body.depositAmount !== undefined ? body.depositAmount : Number(updated.price || 0))
+        : body.depositAmount;
+      const depositStatus =
+        body.depositPaid && (depositAmount ?? 0) > 0
+          ? 'held'
+          : !body.depositPaid && hasDepositRequirement && (depositAmount ?? 0) > 0
+            ? 'unpaid'
+            : 'none';
+      const lease = await startLease(updated, tenantEmail, {
+        depositAmount,
+        depositStatus,
+        depositPaymentMethod: body.depositPaid ? (body.paymentMethod ?? 'cash') : null,
+        depositPaymentReference: body.depositPaid ? (body.paymentReference?.trim() || null) : null,
+        depositPaidAt: body.depositPaid ? new Date() : null,
+      });
 
       const payments = await db.query.rentPayments.findMany({where: eq(schema.rentPayments.propertyId, updated.id)});
-      await ensureRentInvoiceForProperty(updated as any, tenantEmail, updated.landlordId, updated.platformId, payments as any, true);
+      const prepaidMonths = body.prepaidMonths ?? 0;
+      let nextDueDate: string | null = null;
+      let paidRecorded = 0;
 
-      res.json({assigned: true, property: updated});
+      if (prepaidMonths > 0 || body.depositPaid || hasDepositRequirement) {
+        const result = await recordInitialAssignmentInvoices(
+          updated as any,
+          tenantEmail,
+          lease?.id ?? null,
+          payments as any,
+          {
+            depositPaid: body.depositPaid,
+            requireDeposit: body.requireDeposit,
+            billDepositWithFirstRent: body.billDepositWithFirstRent,
+            depositAmount,
+            prepaidMonths,
+            paymentMethod: body.paymentMethod,
+            paymentReference: body.paymentReference,
+          },
+        );
+        paidRecorded = result.paidCreated;
+        nextDueDate = result.nextDueDate;
+      } else {
+        const resInv = await ensureRentInvoiceForProperty(
+          updated as any,
+          tenantEmail,
+          updated.landlordId,
+          updated.platformId,
+          payments as any,
+          true,
+        );
+        nextDueDate = resInv.created ? resInv.dueDate : null;
+      }
+
+      // Send a clear welcome / payment-status notification to the tenant so they know what's covered or due at move-in.
+      if (prepaidMonths > 0 || body.depositPaid) {
+        const parts: string[] = [];
+        if (body.depositPaid) {
+          parts.push(`security deposit${depositAmount ? ` (KES ${Math.round(depositAmount).toLocaleString('en-KE')})` : ''}`);
+        }
+        if (prepaidMonths > 0) {
+          parts.push(`${prepaidMonths} ${prepaidMonths === 1 ? 'month' : 'months'} of rent`);
+        }
+        const nextDueLabel = nextDueDate
+          ? new Date(`${nextDueDate}T00:00:00Z`).toLocaleDateString('en-KE', {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+              timeZone: 'UTC',
+            })
+          : null;
+        void insertNotification({
+          recipientEmail: tenantEmail,
+          platformId: updated.platformId ?? null,
+          type: 'receipt',
+          title: 'Move-in payment recorded',
+          message: `Welcome to ${updated.title}! Your ${parts.join(' and ')} ${parts.length === 1 ? 'has' : 'have'} been recorded as paid.${nextDueLabel ? ` Your next rent invoice is due on ${nextDueLabel}.` : ''}`,
+          propertyId: updated.id,
+          read: false,
+        }).catch(() => undefined);
+      } else if (hasDepositRequirement && (depositAmount ?? 0) > 0) {
+        const rentAmt = Number(updated.price || 0);
+        const totalDue = rentAmt + Number(depositAmount || 0);
+        void insertNotification({
+          recipientEmail: tenantEmail,
+          platformId: updated.platformId ?? null,
+          type: 'payment',
+          title: 'Move-in invoice ready',
+          message: `Welcome to ${updated.title}! Your move-in total of KES ${Math.round(totalDue).toLocaleString('en-KE')} (KES ${Math.round(depositAmount || 0).toLocaleString('en-KE')} refundable security deposit + KES ${Math.round(rentAmt).toLocaleString('en-KE')} first month rent) is ready on your dashboard.`,
+          propertyId: updated.id,
+          read: false,
+        }).catch(() => undefined);
+      }
+
+      res.json({assigned: true, property: updated, lease, paidRecorded, nextDueDate});
+    }),
+  );
+
+  /** Full Kenyan move-out settlement: records itemized damage/repair/utility/arrears deductions
+   * against the held security deposit, calculates refund due or balance owed, vacates unit(s),
+   * cancels unpaid future invoices, and emails an official printable settlement statement. */
+  bffRouter.post(
+    '/landlord/tenants/:email/move-out',
+    requireAuth,
+    validateBody(moveOutSettlementSchema),
+    asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
+      const parsed = tenantEmailParamSchema.safeParse({email: req.params.email});
+      if (!parsed.success) {
+        res.status(400).json({error: 'Invalid email'});
+        return;
+      }
+      const actor = toActor(req.profile!);
+      const body = getValidatedBody<z.infer<typeof moveOutSettlementSchema>>(req);
+      const email = parsed.data.email.toLowerCase();
+
+      // Find matching tenant properties the caller is allowed to manage.
+      const candidateProperties = await db.query.properties.findMany({
+        where: body.propertyId
+          ? eq(schema.properties.id, body.propertyId)
+          : sql`lower(${schema.properties.tenantId}) = ${email}`,
+      });
+      const managedProperties = [];
+      for (const prop of candidateProperties) {
+        if (await canManageProperty(actor, prop)) {
+          managedProperties.push(prop);
+        }
+      }
+
+      if (managedProperties.length === 0) {
+        res.status(404).json({error: 'No assigned unit found for this tenant in your portfolio'});
+        return;
+      }
+
+      const propertyIds = managedProperties.map((p) => p.id);
+      const activeLeases = await db.query.leases.findMany({
+        where: and(inArray(schema.leases.propertyId, propertyIds), eq(schema.leases.status, 'active')),
+      });
+
+      const deductions: MoveOutDeduction[] = body.deductions.map((d, idx) => ({
+        id: d.id || `ded-${idx + 1}`,
+        category: d.category,
+        description: d.description,
+        amount: d.amount,
+      }));
+
+      // Settle the primary active lease (and cleanly end any additional active leases).
+      const primaryProperty = managedProperties[0];
+      const primaryLease =
+        activeLeases.find((l) => l.propertyId === primaryProperty.id) ?? activeLeases[0] ?? null;
+
+      let settledResult: Awaited<ReturnType<typeof settleLeaseOnMoveOut>> = null;
+      if (primaryLease) {
+        settledResult = await settleLeaseOnMoveOut({
+          leaseId: primaryLease.id,
+          deductions,
+          refundStatus: body.refundStatus,
+          refundMethod: body.refundMethod ?? null,
+          refundReference: body.refundReference ?? null,
+          moveOutNotes: body.moveOutNotes ?? null,
+        });
+      }
+
+      // Vacate the unit(s), cancel unpaid invoices, and end any remaining leases for this tenant.
+      await db
+        .update(schema.properties)
+        .set({tenantId: null, status: 'available'})
+        .where(inArray(schema.properties.id, propertyIds));
+      await db
+        .delete(schema.rentPayments)
+        .where(
+          and(
+            inArray(schema.rentPayments.propertyId, propertyIds),
+            sql`lower(${schema.rentPayments.tenantId}) = ${email}`,
+            ne(schema.rentPayments.status, 'paid'),
+          ),
+        );
+      for (const prop of managedProperties) {
+        await endLeaseForProperty(prop.id);
+      }
+      invalidatePublicListings();
+
+      // Fetch landlord + tenant display names and email official Move-Out Settlement Statement.
+      const [owner, tenantUser, inviteRow] = await Promise.all([
+        db.query.users.findFirst({
+          where: eq(schema.users.uid, primaryProperty.landlordId),
+          columns: {uid: true, email: true, displayName: true},
+        }),
+        db.query.users.findFirst({
+          where: sql`lower(${schema.users.email}) = ${email}`,
+          columns: {displayName: true, email: true},
+        }),
+        db.query.invitations.findFirst({
+          where: and(sql`lower(${schema.invitations.email}) = ${email}`, eq(schema.invitations.landlordId, primaryProperty.landlordId)),
+          columns: {displayName: true},
+        }),
+      ]);
+
+      const tenantName = tenantUser?.displayName || inviteRow?.displayName || email;
+      if (settledResult && owner) {
+        await notifyMoveOutSettlement({
+          leaseId: settledResult.lease.id,
+          propertyId: primaryProperty.id,
+          propertyTitle: primaryProperty.title,
+          propertyLocation: primaryProperty.location,
+          platformId: primaryProperty.platformId ?? null,
+          tenantEmail: email,
+          tenantName,
+          landlord: owner,
+          deductions,
+          summary: settledResult.summary,
+          refundStatus: settledResult.effectiveRefundStatus,
+          refundMethod: body.refundMethod ?? null,
+          refundReference: body.refundReference ?? null,
+          moveOutNotes: body.moveOutNotes ?? null,
+        });
+      }
+
+      await recordAudit(req.profile!, 'TENANT_MOVE_OUT_SETTLED', 'lease', settledResult?.lease.id ?? primaryProperty.id, {
+        tenantEmail: email,
+        propertyId: primaryProperty.id,
+        depositHeld: settledResult?.summary.depositHeld ?? 0,
+        totalDeductions: settledResult?.summary.totalDeductions ?? 0,
+        refundDue: settledResult?.summary.refundDue ?? 0,
+        tenantOwes: settledResult?.summary.tenantOwes ?? 0,
+        refundStatus: settledResult?.effectiveRefundStatus ?? 'settled',
+      });
+
+      res.json({
+        movedOut: true,
+        lease: settledResult?.lease ?? null,
+        summary: settledResult?.summary ?? null,
+        refundStatus: settledResult?.effectiveRefundStatus ?? 'settled',
+      });
+    }),
+  );
+
+  /** Marks a previously pending security deposit refund as disbursed and emails a receipt. */
+  bffRouter.patch(
+    '/landlord/leases/:leaseId/deposit-refund',
+    requireAuth,
+    validateBody(completeDepositRefundSchema),
+    asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
+      const lease = await db.query.leases.findFirst({where: eq(schema.leases.id, req.params.leaseId)});
+      if (!lease) {
+        res.status(404).json({error: 'Lease not found'});
+        return;
+      }
+      const property = await db.query.properties.findFirst({where: eq(schema.properties.id, lease.propertyId)});
+      if (!property || !(await canManageProperty(toActor(req.profile!), property))) {
+        res.status(403).json({error: 'Forbidden'});
+        return;
+      }
+
+      const body = getValidatedBody<z.infer<typeof completeDepositRefundSchema>>(req);
+      const now = new Date();
+      const [updated] = await db
+        .update(schema.leases)
+        .set({
+          depositRefundStatus: 'refunded',
+          depositRefundMethod: body.refundMethod,
+          depositRefundReference: body.refundReference?.trim() || null,
+          depositRefundedAt: now,
+        })
+        .where(eq(schema.leases.id, lease.id))
+        .returning();
+
+      const [owner, tenantUser] = await Promise.all([
+        db.query.users.findFirst({
+          where: eq(schema.users.uid, property.landlordId),
+          columns: {uid: true, email: true, displayName: true},
+        }),
+        db.query.users.findFirst({
+          where: sql`lower(${schema.users.email}) = ${lease.tenantEmail.toLowerCase()}`,
+          columns: {displayName: true},
+        }),
+      ]);
+
+      if (owner && Number(lease.depositRefundAmount || 0) > 0) {
+        await notifyDepositRefundCompleted({
+          leaseId: lease.id,
+          propertyId: property.id,
+          propertyTitle: property.title,
+          platformId: property.platformId ?? null,
+          tenantEmail: lease.tenantEmail,
+          tenantName: tenantUser?.displayName || lease.tenantEmail,
+          landlord: owner,
+          refundAmount: Number(lease.depositRefundAmount || 0),
+          refundMethod: body.refundMethod,
+          refundReference: body.refundReference ?? null,
+        });
+      }
+
+      await recordAudit(req.profile!, 'DEPOSIT_REFUND_COMPLETED', 'lease', lease.id, {
+        tenantEmail: lease.tenantEmail,
+        refundAmount: Number(lease.depositRefundAmount || 0),
+        refundMethod: body.refundMethod,
+        refundReference: body.refundReference ?? null,
+      });
+
+      res.json({refunded: true, lease: updated});
     }),
   );
 
@@ -624,7 +1260,14 @@ export function registerLandlordRoutes(bffRouter: Router) {
   bffRouter.patch(
     '/landlord/maintenance-requests/:id',
     requireAuth,
-    validateBody(z.object({status: z.enum(['pending', 'in-progress', 'resolved'])}).strict()),
+    validateBody(
+      z
+        .object({
+          status: z.enum(['pending', 'in-progress', 'resolved']),
+          resolutionNotes: z.string().trim().max(2000).nullable().optional(),
+        })
+        .strict(),
+    ),
     asyncHandler(async (req, res) => {
       const actor = toActor(req.profile!);
       const request = await db.query.maintenanceRequests.findFirst({where: eq(schema.maintenanceRequests.id, req.params.id)});
@@ -636,26 +1279,121 @@ export function registerLandlordRoutes(bffRouter: Router) {
         res.status(403).json({error: 'Forbidden'});
         return;
       }
-      // The maintenance hub is a Pro/Pro Plus feature of the unit owner's plan.
-      if (!actor.isAdmin && !actor.isSuperAdmin) {
+      // The maintenance hub is controlled by the unit owner's live subscription plan.
+      if (!actor.isAdmin && !actor.isSuperAdmin && actor.role !== 'caretaker') {
         const owner = await db.query.users.findFirst({where: eq(schema.users.uid, request.landlordId)});
-        const tier = parseSubscriptionPlan(owner?.subscriptionPlan)?.tier;
-        const entitled =
-          Boolean(owner) &&
-          hasActiveSubscription(owner as unknown as UserProfileRecord) &&
-          Boolean(tier && SUBSCRIPTION_TIERS[tier].features.maintenanceHub);
-        if (!entitled && !(owner && (owner.isAdmin || owner.isSuperAdmin))) {
-          res.status(402).json({error: 'The maintenance hub requires a Pro or Pro Plus plan.'});
+        const entitlements = owner ? await resolveLivePlanEntitlements(owner) : null;
+        if (!entitlements?.maintenanceHub && !(owner && (owner.isAdmin || owner.isSuperAdmin))) {
+          res.status(402).json({error: 'The maintenance hub is not included in your current plan. Upgrade to unlock it.'});
           return;
         }
       }
-      const {status} = getValidatedBody<{status: 'pending' | 'in-progress' | 'resolved'}>(req);
+      const {status, resolutionNotes} = getValidatedBody<{
+        status: 'pending' | 'in-progress' | 'resolved';
+        resolutionNotes?: string | null;
+      }>(req);
       const [updated] = await db
         .update(schema.maintenanceRequests)
-        .set({status})
+        .set({
+          status,
+          ...(resolutionNotes !== undefined ? {resolutionNotes} : {}),
+          updatedById: actor.id,
+          updatedAt: new Date(),
+        })
         .where(eq(schema.maintenanceRequests.id, req.params.id))
         .returning();
       res.json(updated);
+    }),
+  );
+
+  /** Landlord reviews, acknowledges, or resolves a report filed by one of their caretakers. */
+  bffRouter.patch(
+    '/landlord/caretaker-reports/:id',
+    requireAuth,
+    validateBody(updateCaretakerReportSchema),
+    asyncHandler(async (req, res) => {
+      const actor = toActor(req.profile!);
+      const report = await db.query.caretakerReports.findFirst({
+        where: eq(schema.caretakerReports.id, req.params.id),
+      });
+      if (!report) {
+        res.status(404).json({error: 'Caretaker report not found'});
+        return;
+      }
+      if (!canUpdateCaretakerReport(actor, report)) {
+        res.status(403).json({error: 'Forbidden'});
+        return;
+      }
+
+      const body = getValidatedBody<z.infer<typeof updateCaretakerReportSchema>>(req);
+      const [updated] = await db
+        .update(schema.caretakerReports)
+        .set({
+          status: body.status,
+          ...(body.landlordNotes !== undefined ? {landlordNotes: body.landlordNotes} : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.caretakerReports.id, req.params.id))
+        .returning();
+
+      const caretaker = await db.query.users.findFirst({
+        where: eq(schema.users.uid, report.caretakerId),
+        columns: {email: true},
+      });
+      if (caretaker?.email) {
+        const noteText = body.landlordNotes ? ` Note: "${body.landlordNotes}"` : '';
+        await insertNotification({
+          recipientEmail: caretaker.email.toLowerCase(),
+          platformId: report.platformId,
+          type: 'caretaker_report',
+          title: `Report ${body.status}: ${report.title}`,
+          message: `${req.profile!.displayName || 'Your landlord'} marked your report "${report.title}" as ${body.status}.${noteText}`,
+          propertyId: report.propertyId,
+          read: false,
+        }).catch(() => undefined);
+      }
+
+      await recordAudit(req.profile!, 'CARETAKER_REPORT_UPDATE', 'caretaker_report', updated.id, {status: body.status});
+      res.json({...updated, images: normalizeMediaArray(req, updated.images)});
+    }),
+  );
+
+  /** Landlord removes a caretaker account from their team (revokes caretaker link + manager assignments). */
+  bffRouter.delete(
+    '/landlord/caretakers/:uid',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const actor = toActor(req.profile!);
+      const targetUid = req.params.uid;
+      const caretaker = await db.query.users.findFirst({
+        where: eq(schema.users.uid, targetUid),
+        columns: {uid: true, email: true, role: true, managedByAdminId: true},
+      });
+      if (!caretaker || caretaker.role !== 'caretaker') {
+        res.status(404).json({error: 'Caretaker not found'});
+        return;
+      }
+      if (!isSuperAdmin(actor) && caretaker.managedByAdminId !== actor.id) {
+        res.status(403).json({error: 'You can only remove caretakers on your own team.'});
+        return;
+      }
+
+      await withSystemAccess(() =>
+        db.transaction(async (tx) => {
+          await tx
+            .delete(schema.propertyManagers)
+            .where(and(eq(schema.propertyManagers.userId, targetUid), eq(schema.propertyManagers.landlordId, caretaker.managedByAdminId ?? actor.id)));
+          await tx
+            .update(schema.users)
+            .set({managedByAdminId: null, status: 'suspended'})
+            .where(eq(schema.users.uid, targetUid));
+          await tx
+            .delete(schema.invitations)
+            .where(and(sql`lower(${schema.invitations.email}) = ${caretaker.email.toLowerCase()}`, eq(schema.invitations.role, 'caretaker')));
+        }),
+      );
+      await recordAudit(req.profile!, 'CARETAKER_REMOVED', 'user', targetUid, {email: caretaker.email});
+      res.json({removed: true});
     }),
   );
 

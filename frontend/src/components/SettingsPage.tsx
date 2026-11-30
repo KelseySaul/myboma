@@ -1,61 +1,161 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Bell, Camera, Check, Eye, EyeOff, Loader2, LogOut } from 'lucide-react';
+import {
+  Bell,
+  Building2,
+  Check,
+  CheckCircle2,
+  CreditCard,
+  Download,
+  Eye,
+  EyeOff,
+  Globe,
+  Landmark,
+  Loader2,
+  Lock,
+  LogOut,
+  Palette,
+  Receipt,
+  ShieldCheck,
+  SlidersHorizontal,
+  Smartphone,
+  Sparkles,
+  User,
+  Wallet,
+} from 'lucide-react';
 import { authClient } from '../lib/auth-client';
-import { getPlatformBranding, initPlatform, updateMyProfile, updatePlatformBranding, uploadFile } from '../lib/api';
+import {
+  getMySubscriptionReceipts,
+  getMyMpesaStk,
+  getPlatformBranding,
+  removeMyMpesaStk,
+  saveMyMpesaStk,
+  updateMyProfile,
+  uploadFile,
+  type MpesaStkStatus,
+  type MySubscriptionReceipt,
+} from '../lib/api';
+import { resolveMediaUrl } from '../lib/fileUrl';
+import { downloadReceiptPdf } from '../lib/receiptPdf';
 import { clearQueryCache } from '../lib/queryClient';
+import { queryKeys } from '../lib/queries';
 import { promptForPush, type UserProfile } from '../App';
 import {
   BILLING_PERIODS,
+  DEFAULT_SUBSCRIPTION_PLANS,
+  formatPlanLimitSummary,
   formatPlanPrice,
-  getSubscriptionAmount,
+  getDynamicPlanAmount,
   parseSubscriptionPlan,
-  SUBSCRIPTION_TIERS,
   type BillingPeriod,
   type PaidSubscriptionTier,
   type RentPayoutMethod,
 } from '../../../shared/landlordSubscription';
+import type { MpesaAccountType } from '../../../shared/depositSettlement';
+import { useSubscriptionPlans } from '../lib/queries';
+import { getBrandFontOption } from '../../../shared/whitelabel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import LandlordSubscriptionPay from './LandlordSubscriptionPay';
+import PhotoCaptureControl from './PhotoCaptureControl';
 
-/** Profile columns the API returns that the shared UserProfile type doesn't list. */
+/** Profile columns the API returns beyond the minimal base UserProfile. */
 type SettingsProfile = UserProfile & {
   mpesaSettlementPhone?: string | null;
+  mpesaAccountType?: MpesaAccountType | null;
+  mpesaPaybillNumber?: string | null;
+  mpesaPaybillAccount?: string | null;
+  mpesaTillNumber?: string | null;
+  rentOnlineCheckoutEnabled?: boolean;
   subscriptionPlan?: string | null;
 };
 
+type SettingsSectionId = 'profile' | 'payouts' | 'billing' | 'security' | 'preferences' | 'branding';
+
 const PHONE = /^\+?[\d\s]{9,16}$/;
-const PAID_TIERS: PaidSubscriptionTier[] = ['basic', 'starter', 'pro', 'proplus'];
+const SHORTCODE = /^[A-Za-z0-9\-]{4,24}$/;
 
-/* Shared bits ------------------------------------------------------------ */
+/* Shared UI primitives --------------------------------------------------- */
 
-function Section({ title, description, children, className = '' }: { title: string; description?: string; children: ReactNode; className?: string }) {
+function SectionCard({
+  title,
+  description,
+  badge,
+  footer,
+  children,
+}: {
+  title: string;
+  description?: string;
+  badge?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <section className={`rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 ${className}`}>
-      <div className="border-b border-zinc-100 px-5 py-4 dark:border-zinc-800 sm:px-6">
-        <h2 className="text-base font-semibold text-zinc-950 dark:text-white">{title}</h2>
-        {description && <p className="mt-0.5 text-sm text-zinc-500">{description}</p>}
+    <section className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 px-5 py-4 dark:border-zinc-800 sm:px-6">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold tracking-tight text-zinc-950 dark:text-white">{title}</h2>
+          {description && <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">{description}</p>}
+        </div>
+        {badge}
       </div>
-      <div className="space-y-4 p-5 sm:p-6">{children}</div>
+      <div className="space-y-5 p-5 sm:p-6">{children}</div>
+      {footer && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 bg-zinc-50/70 px-5 py-3.5 dark:border-zinc-800 dark:bg-zinc-900/60 sm:px-6">
+          {footer}
+        </div>
+      )}
     </section>
   );
 }
 
-function Field({ label, htmlFor, error, hint, children }: { label: string; htmlFor: string; error?: string; hint?: string; children: ReactNode }) {
+function Field({
+  label,
+  htmlFor,
+  error,
+  hint,
+  className = '',
+  children,
+}: {
+  label: string;
+  htmlFor: string;
+  error?: string;
+  hint?: string;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
-    <div className="space-y-1.5">
-      <Label htmlFor={htmlFor}>{label}</Label>
+    <div className={`space-y-1.5 ${className}`}>
+      <Label htmlFor={htmlFor} className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+        {label}
+      </Label>
       {children}
-      {error ? <p className="text-xs text-rose-600">{error}</p> : hint ? <p className="text-xs text-zinc-500">{hint}</p> : null}
+      {error ? (
+        <p className="text-xs text-rose-600 dark:text-rose-400">{error}</p>
+      ) : hint ? (
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">{hint}</p>
+      ) : null}
     </div>
   );
 }
 
-function SaveButton({ saving, saved, disabled, onClick, children }: { saving: boolean; saved?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+function SaveButton({
+  saving,
+  saved,
+  disabled,
+  onClick,
+  children,
+}: {
+  saving: boolean;
+  saved?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
   return (
     <Button onClick={onClick} disabled={saving || disabled} className="h-10 px-5">
       {saving ? <Loader2 className="animate-spin" /> : saved ? <Check /> : null}
@@ -76,11 +176,28 @@ function useSavedFlash() {
   return [saved, flash] as const;
 }
 
-function PasswordInput({ id, value, onChange, autoComplete }: { id: string; value: string; onChange: (value: string) => void; autoComplete: string }) {
+function PasswordInput({
+  id,
+  value,
+  onChange,
+  autoComplete,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: string;
+}) {
   const [show, setShow] = useState(false);
   return (
     <div className="relative">
-      <Input id={id} type={show ? 'text' : 'password'} value={value} autoComplete={autoComplete} onChange={(e) => onChange(e.target.value)} className="h-11 pr-11" />
+      <Input
+        id={id}
+        type={show ? 'text' : 'password'}
+        value={value}
+        autoComplete={autoComplete}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-11 pr-11"
+      />
       <button
         type="button"
         onClick={() => setShow((v) => !v)}
@@ -93,13 +210,59 @@ function PasswordInput({ id, value, onChange, autoComplete }: { id: string; valu
   );
 }
 
-/* Page ------------------------------------------------------------------- */
+/* Main Settings Workspace ------------------------------------------------ */
 
 export default function SettingsPage({ profile: baseProfile }: { profile: UserProfile }) {
+  const queryClient = useQueryClient();
   const profile = baseProfile as SettingsProfile;
   const isLandlord = profile.role === 'landlord';
-  const isPlatformAdmin = profile.role === 'admin';
+  const isPropertyManager = profile.role === 'admin' && !profile.isSuperAdmin && !profile.isAdmin;
+  const hasSubscriptionPlan = isLandlord || isPropertyManager;
+  const showReadOnlyBranding = Boolean(profile.platformId && !profile.isSuperAdmin);
   const [signingOut, setSigningOut] = useState(false);
+
+  const navItems: Array<{
+    id: SettingsSectionId;
+    label: string;
+    hint: string;
+    icon: typeof User;
+  }> = [
+    { id: 'profile', label: 'Profile', hint: 'Name, photo & contact', icon: User },
+    ...(hasSubscriptionPlan
+      ? [
+          { id: 'payouts' as const, label: 'Rent collection', hint: 'M-Pesa, bank & online', icon: Wallet },
+          { id: 'billing' as const, label: 'Plan & billing', hint: 'Subscription & receipts', icon: CreditCard },
+        ]
+      : []),
+    { id: 'security', label: 'Security', hint: 'Password & session', icon: Lock },
+    { id: 'preferences', label: 'Preferences', hint: 'Start page & alerts', icon: SlidersHorizontal },
+    ...(showReadOnlyBranding
+      ? [{ id: 'branding' as const, label: 'Branding', hint: 'Whitelabel theme', icon: Palette }]
+      : []),
+  ];
+
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(() => {
+    try {
+      const requested = sessionStorage.getItem('myboma_settings_tab') as SettingsSectionId | null;
+      if (requested) {
+        sessionStorage.removeItem('myboma_settings_tab');
+        if (navItems.some((item) => item.id === requested)) return requested;
+      }
+    } catch {
+      /* ignore */
+    }
+    return 'profile';
+  });
+
+  useEffect(() => {
+    if (!navItems.some((item) => item.id === activeSection)) {
+      setActiveSection('profile');
+    }
+  }, [hasSubscriptionPlan, showReadOnlyBranding, activeSection]);
+
+  const refreshProfile = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.session(profile.uid) });
+  };
 
   const signOut = async () => {
     setSigningOut(true);
@@ -113,34 +276,172 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
     }
   };
 
+  const roleLabel = profile.isSuperAdmin
+    ? 'Super Admin'
+    : isPropertyManager
+      ? 'Property Manager'
+      : profile.role === 'admin'
+        ? 'Admin'
+        : profile.role === 'landlord'
+          ? 'Landlord'
+          : profile.role === 'caretaker'
+            ? 'Caretaker'
+            : profile.role === 'tenant'
+              ? 'Tenant'
+              : 'Member';
+  const initials = (profile.displayName || profile.email).trim().slice(0, 1).toUpperCase();
+
   return (
-    <div className="db w-full min-w-0 pb-24 animate-in fade-in duration-300 sm:pb-10">
-      <header className="border-b border-zinc-200 bg-white px-5 py-6 dark:border-zinc-800 dark:bg-zinc-900 md:px-8">
-        <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white md:text-3xl">Settings</h1>
-        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">Your profile, password and account preferences.</p>
+    <div className="db w-full min-w-0 pb-24 animate-in fade-in duration-300 sm:pb-12">
+      {/* Clean top workspace header */}
+      <header className="border-b border-[#221844]/[0.08] bg-white px-4 py-5 dark:border-white/[0.08] dark:bg-[#181922] sm:px-6 md:px-8">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-[#161426] dark:text-white sm:text-2xl">Settings</h1>
+            <p className="mt-0.5 text-xs text-[#5D5A73] dark:text-slate-400 sm:text-sm">
+              Manage your account profile, rent collection methods, plan, and notification preferences.
+            </p>
+          </div>
+          <div className="hidden items-center gap-2.5 rounded-full border border-zinc-200/90 bg-zinc-50 px-3 py-1.5 dark:border-zinc-800 dark:bg-zinc-900 sm:inline-flex">
+            <span className="flex h-6 w-6 items-center justify-center overflow-hidden rounded-full bg-violet-100 text-xs font-bold text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
+              {profile.avatarUrl ? (
+                <img src={resolveMediaUrl(profile.avatarUrl)} alt="" className="h-full w-full object-cover" />
+              ) : (
+                initials
+              )}
+            </span>
+            <span className="max-w-[180px] truncate text-xs font-medium text-zinc-700 dark:text-zinc-200">{profile.email}</span>
+            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-600 ring-1 ring-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700">
+              {roleLabel}
+            </span>
+          </div>
+        </div>
       </header>
 
-      <div className="mx-auto grid w-full max-w-5xl gap-4 px-5 pt-6 md:px-8 lg:grid-cols-2 lg:items-start">
-        <ProfileSection profile={profile} />
-        <PasswordSection />
-        {isLandlord && <PayoutSection profile={profile} />}
-        {isLandlord && <PlanSection profile={profile} />}
-        <PreferencesSection profile={profile} />
-        {isPlatformAdmin && <BrandingSection profile={profile} />}
+      {/* Mobile horizontal tab strip */}
+      <div className="border-b border-zinc-200/80 bg-white/95 px-4 py-2.5 backdrop-blur dark:border-zinc-800 dark:bg-[#181922]/95 lg:hidden">
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveSection(item.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                  active
+                    ? 'bg-zinc-950 text-white shadow-xs dark:bg-white dark:text-zinc-950'
+                    : 'bg-zinc-100/80 text-zinc-600 hover:bg-zinc-200/70 dark:bg-zinc-800 dark:text-zinc-300'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-        <Section title="Sign out" description={`Signed in as ${profile.email}`} className="lg:col-span-2">
-          <Button variant="outline" onClick={signOut} disabled={signingOut} className="h-10">
-            {signingOut ? <Loader2 className="animate-spin" /> : <LogOut />} Sign out
-          </Button>
-        </Section>
+      {/* Ordered two-pane layout */}
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pt-6 sm:px-6 md:px-8 lg:flex-row lg:items-start lg:gap-8">
+        {/* Sticky Left Navigation Rail (Desktop) */}
+        <aside className="hidden w-60 shrink-0 lg:sticky lg:top-6 lg:block">
+          <nav aria-label="Settings sections" className="space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveSection(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition ${
+                    active
+                      ? 'bg-white text-zinc-950 shadow-xs ring-1 ring-zinc-200/90 dark:bg-zinc-900 dark:text-white dark:ring-zinc-700'
+                      : 'text-zinc-600 hover:bg-zinc-100/80 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-white'
+                  }`}
+                >
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
+                      active
+                        ? 'bg-gradient-to-br from-violet-700 via-purple-600 to-fuchsia-600 text-white shadow-xs'
+                        : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold">{item.label}</span>
+                    <span className="block truncate text-[11px] text-zinc-500 dark:text-zinc-400">{item.hint}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="mt-6 border-t border-zinc-200/80 pt-4 dark:border-zinc-800">
+            <Button
+              variant="outline"
+              onClick={signOut}
+              disabled={signingOut}
+              className="h-10 w-full justify-start gap-2.5 text-zinc-700 hover:text-rose-600 dark:text-zinc-300"
+            >
+              {signingOut ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogOut className="h-4 w-4" />}
+              Sign out
+            </Button>
+          </div>
+        </aside>
+
+        {/* Active Section Content Pane (Full width, clean vertical stack) */}
+        <main className="min-w-0 flex-1 space-y-5">
+          {activeSection === 'profile' && (
+            <>
+              <ProfileSection profile={profile} onSaved={refreshProfile} />
+              <div className="lg:hidden">
+                <SignOutCard email={profile.email} signingOut={signingOut} onSignOut={signOut} />
+              </div>
+            </>
+          )}
+          {activeSection === 'payouts' && hasSubscriptionPlan && (
+            <PayoutSection profile={profile} onSaved={refreshProfile} />
+          )}
+          {activeSection === 'billing' && hasSubscriptionPlan && (
+            <PlanSection profile={profile} />
+          )}
+          {activeSection === 'security' && (
+            <>
+              <PasswordSection />
+              <SignOutCard email={profile.email} signingOut={signingOut} onSignOut={signOut} />
+            </>
+          )}
+          {activeSection === 'preferences' && <PreferencesSection profile={profile} />}
+          {activeSection === 'branding' && showReadOnlyBranding && <ReadOnlyBrandingSection profile={profile} />}
+        </main>
       </div>
     </div>
   );
 }
 
+/* Sign Out Card ---------------------------------------------------------- */
+
+function SignOutCard({ email, signingOut, onSignOut }: { email: string; signingOut: boolean; onSignOut: () => void }) {
+  return (
+    <SectionCard title="Session" description={`Currently signed in as ${email}.`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-zinc-600 dark:text-zinc-400">Sign out of MyBoma on this device.</p>
+        <Button variant="outline" onClick={onSignOut} disabled={signingOut} className="h-10">
+          {signingOut ? <Loader2 className="animate-spin" /> : <LogOut />} Sign out
+        </Button>
+      </div>
+    </SectionCard>
+  );
+}
+
 /* Profile ---------------------------------------------------------------- */
 
-function ProfileSection({ profile }: { profile: SettingsProfile }) {
+function ProfileSection({ profile, onSaved }: { profile: SettingsProfile; onSaved: () => void }) {
   const [form, setForm] = useState({
     displayName: profile.displayName || '',
     phone: profile.phone || '',
@@ -155,9 +456,8 @@ function ProfileSection({ profile }: { profile: SettingsProfile }) {
   const phoneError = form.phone.trim() && !PHONE.test(form.phone.trim()) ? 'Use digits only, e.g. 0712 345 678.' : '';
   const initials = (form.displayName || profile.email).trim().slice(0, 1).toUpperCase();
 
-  const uploadAvatar = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
+  const uploadAvatarFile = async (files: File[]) => {
+    const file = files[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       toast.error('Choose an image file.');
@@ -172,6 +472,7 @@ function ProfileSection({ profile }: { profile: SettingsProfile }) {
       const { url } = await uploadFile(file, file.name, 'avatar');
       await updateMyProfile({ avatarUrl: url });
       setForm((prev) => ({ ...prev, avatarUrl: url }));
+      onSaved();
       toast.success('Photo updated');
     } catch (error: any) {
       toast.error(error.message || 'Could not upload the photo.');
@@ -190,6 +491,7 @@ function ProfileSection({ profile }: { profile: SettingsProfile }) {
         address: form.address.trim() || null,
       });
       flash();
+      onSaved();
       toast.success('Profile saved');
     } catch (error: any) {
       toast.error(error.message || 'Could not save your profile.');
@@ -199,13 +501,25 @@ function ProfileSection({ profile }: { profile: SettingsProfile }) {
   };
 
   return (
-    <Section title="Profile" description="How you appear to landlords, tenants and our team.">
-      <div className="flex items-center gap-4">
-        <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800">
+    <SectionCard
+      title="Profile details"
+      description="How your name, photo, and contact details appear to landlords, tenants, and our team."
+      footer={
+        <>
+          <span className="text-xs text-zinc-500">Changes apply across your workspace immediately.</span>
+          <SaveButton saving={saving} saved={saved} disabled={Boolean(nameError || phoneError)} onClick={save}>
+            Save profile
+          </SaveButton>
+        </>
+      }
+    >
+      {/* Avatar row */}
+      <div className="flex flex-col gap-4 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-800/40 sm:flex-row sm:items-center">
+        <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-violet-50 ring-1 ring-violet-200/70 dark:bg-violet-500/15 dark:ring-violet-500/20">
           {form.avatarUrl ? (
-            <img src={form.avatarUrl} alt="" className="h-full w-full object-cover" />
+            <img src={resolveMediaUrl(form.avatarUrl)} alt="" className="h-full w-full object-cover" />
           ) : (
-            <span className="flex h-full w-full items-center justify-center text-xl font-bold text-zinc-500">{initials}</span>
+            <span className="flex h-full w-full items-center justify-center text-xl font-bold text-violet-700 dark:text-violet-300">{initials}</span>
           )}
           {uploading && (
             <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white">
@@ -213,46 +527,55 @@ function ProfileSection({ profile }: { profile: SettingsProfile }) {
             </span>
           )}
         </div>
-        <div>
-          <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-zinc-200 px-4 text-sm font-medium text-zinc-800 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800">
-            <Camera className="h-4 w-4" /> {form.avatarUrl ? 'Change photo' : 'Add photo'}
-            <input type="file" accept="image/*" className="sr-only" onChange={uploadAvatar} disabled={uploading} />
-          </label>
-          <p className="mt-1 text-xs text-zinc-500">JPG, PNG or WebP, up to 8 MB.</p>
+        <div className="min-w-0 flex-1">
+          <PhotoCaptureControl
+            defaultFacingMode="user"
+            uploading={uploading}
+            uploadLabel="Upload photo"
+            captureLabel="Take photo"
+            onFiles={uploadAvatarFile}
+          />
+          <p className="mt-1.5 text-xs text-zinc-500">JPG, PNG or WebP, up to 8 MB.</p>
         </div>
       </div>
 
-      <Field label="Full name" htmlFor="settings-name" error={nameError}>
-        <Input id="settings-name" value={form.displayName} maxLength={120} onChange={(e) => setForm((p) => ({ ...p, displayName: e.target.value }))} className="h-11" />
-      </Field>
-      <Field label="Email" htmlFor="settings-email" hint="Contact support to change the email you sign in with.">
-        <Input id="settings-email" value={profile.email} disabled className="h-11" />
-      </Field>
-      <Field label="Phone number" htmlFor="settings-phone" error={phoneError}>
-        <Input
-          id="settings-phone"
-          inputMode="tel"
-          value={form.phone}
-          maxLength={20}
-          placeholder="0712 345 678"
-          onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
-          className="h-11"
-        />
-      </Field>
-      <Field label="Address" htmlFor="settings-address">
-        <Textarea
-          id="settings-address"
-          value={form.address}
-          maxLength={280}
-          rows={2}
-          placeholder="Building, street, town"
-          onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))}
-        />
-      </Field>
-      <SaveButton saving={saving} saved={saved} disabled={Boolean(nameError || phoneError)} onClick={save}>
-        Save profile
-      </SaveButton>
-    </Section>
+      {/* Ordered 2-column form fields */}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Full name" htmlFor="settings-name" error={nameError}>
+          <Input
+            id="settings-name"
+            value={form.displayName}
+            maxLength={120}
+            onChange={(e) => setForm((p) => ({ ...p, displayName: e.target.value }))}
+            className="h-11"
+          />
+        </Field>
+        <Field label="Email address" htmlFor="settings-email" hint="Contact support to change your sign-in email.">
+          <Input id="settings-email" value={profile.email} disabled className="h-11 bg-zinc-50 dark:bg-zinc-800/60" />
+        </Field>
+        <Field label="Phone number" htmlFor="settings-phone" error={phoneError}>
+          <Input
+            id="settings-phone"
+            inputMode="tel"
+            value={form.phone}
+            maxLength={20}
+            placeholder="0712 345 678"
+            onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
+            className="h-11"
+          />
+        </Field>
+        <Field label="Address / Location" htmlFor="settings-address">
+          <Input
+            id="settings-address"
+            value={form.address}
+            maxLength={280}
+            placeholder="Building, street, town"
+            onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))}
+            className="h-11"
+          />
+        </Field>
+      </div>
+    </SectionCard>
   );
 }
 
@@ -265,7 +588,7 @@ function PasswordSection() {
 
   const tooShort = form.next.length > 0 && form.next.length < 8;
   const mismatch = form.confirm.length > 0 && form.next !== form.confirm;
-  const ready = form.current && form.next.length >= 8 && form.next === form.confirm;
+  const ready = Boolean(form.current && form.next.length >= 8 && form.next === form.confirm);
 
   const save = async () => {
     if (!ready) return;
@@ -284,29 +607,60 @@ function PasswordSection() {
   };
 
   return (
-    <Section title="Password" description="Use at least 8 characters.">
-      <Field label="Current password" htmlFor="pw-current">
-        <PasswordInput id="pw-current" value={form.current} autoComplete="current-password" onChange={(v) => setForm((p) => ({ ...p, current: v }))} />
-      </Field>
-      <Field label="New password" htmlFor="pw-new" error={tooShort ? 'At least 8 characters.' : undefined}>
-        <PasswordInput id="pw-new" value={form.next} autoComplete="new-password" onChange={(v) => setForm((p) => ({ ...p, next: v }))} />
-      </Field>
-      <Field label="Confirm new password" htmlFor="pw-confirm" error={mismatch ? 'The passwords do not match.' : undefined}>
-        <PasswordInput id="pw-confirm" value={form.confirm} autoComplete="new-password" onChange={(v) => setForm((p) => ({ ...p, confirm: v }))} />
-      </Field>
-      <SaveButton saving={saving} saved={saved} disabled={!ready} onClick={save}>
-        Change password
-      </SaveButton>
-    </Section>
+    <SectionCard
+      title="Password"
+      description="Keep your account secure with a password of at least 8 characters."
+      footer={
+        <>
+          <span className="text-xs text-zinc-500">Use a unique password you do not reuse on other sites.</span>
+          <SaveButton saving={saving} saved={saved} disabled={!ready} onClick={save}>
+            Change password
+          </SaveButton>
+        </>
+      }
+    >
+      <div className="max-w-lg space-y-4">
+        <Field label="Current password" htmlFor="pw-current">
+          <PasswordInput
+            id="pw-current"
+            value={form.current}
+            autoComplete="current-password"
+            onChange={(v) => setForm((p) => ({ ...p, current: v }))}
+          />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="New password" htmlFor="pw-new" error={tooShort ? 'At least 8 characters.' : undefined}>
+            <PasswordInput
+              id="pw-new"
+              value={form.next}
+              autoComplete="new-password"
+              onChange={(v) => setForm((p) => ({ ...p, next: v }))}
+            />
+          </Field>
+          <Field label="Confirm new password" htmlFor="pw-confirm" error={mismatch ? 'The passwords do not match.' : undefined}>
+            <PasswordInput
+              id="pw-confirm"
+              value={form.confirm}
+              autoComplete="new-password"
+              onChange={(v) => setForm((p) => ({ ...p, confirm: v }))}
+            />
+          </Field>
+        </div>
+      </div>
+    </SectionCard>
   );
 }
 
-/* Landlord payout -------------------------------------------------------- */
+/* Landlord Rent Collection & Payouts ------------------------------------- */
 
-function PayoutSection({ profile }: { profile: SettingsProfile }) {
+function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved: () => void }) {
   const [method, setMethod] = useState<RentPayoutMethod>(profile.rentPayoutMethod || 'mpesa');
+  const [mpesaType, setMpesaType] = useState<MpesaAccountType>(profile.mpesaAccountType || 'phone');
   const [form, setForm] = useState({
-    mpesaSettlementPhone: profile.mpesaSettlementPhone || '',
+    mpesaSettlementPhone: profile.mpesaSettlementPhone || profile.phone || '',
+    mpesaPaybillNumber: profile.mpesaPaybillNumber || '',
+    mpesaPaybillAccount: profile.mpesaPaybillAccount || '',
+    mpesaTillNumber: profile.mpesaTillNumber || '',
     bankName: profile.bankName || '',
     bankAccountName: profile.bankAccountName || '',
     bankAccountNumber: profile.bankAccountNumber || '',
@@ -316,11 +670,15 @@ function PayoutSection({ profile }: { profile: SettingsProfile }) {
   const [saved, flash] = useSavedFlash();
 
   const error =
-    method === 'mpesa' && !PHONE.test(form.mpesaSettlementPhone.trim())
-      ? 'Enter the M-Pesa number that receives rent.'
-      : method === 'bank' && (!form.bankName.trim() || !form.bankAccountName.trim() || !form.bankAccountNumber.trim())
-        ? 'Fill in the bank name, account name and account number.'
-        : '';
+    method === 'mpesa' && mpesaType === 'phone' && !PHONE.test(form.mpesaSettlementPhone.trim())
+      ? 'Enter the M-Pesa phone number that receives rent (e.g. 0712 345 678).'
+      : method === 'mpesa' && mpesaType === 'paybill' && (!SHORTCODE.test(form.mpesaPaybillNumber.trim()) || !form.mpesaPaybillAccount.trim())
+        ? 'Enter both the M-Pesa Paybill number and the Account name / reference.'
+        : method === 'mpesa' && mpesaType === 'till' && !SHORTCODE.test(form.mpesaTillNumber.trim())
+          ? 'Enter your M-Pesa Buy Goods Till number.'
+          : method === 'bank' && (!form.bankName.trim() || !form.bankAccountName.trim() || !form.bankAccountNumber.trim())
+            ? 'Fill in the bank name, account name, and account number.'
+            : '';
 
   const save = async () => {
     if (error) return;
@@ -328,89 +686,508 @@ function PayoutSection({ profile }: { profile: SettingsProfile }) {
     try {
       await updateMyProfile({
         rentPayoutMethod: method,
-        mpesaSettlementPhone: method === 'mpesa' ? form.mpesaSettlementPhone.replace(/\s/g, '') : null,
+        mpesaAccountType: method === 'mpesa' ? mpesaType : null,
+        mpesaSettlementPhone: method === 'mpesa' && mpesaType === 'phone' ? form.mpesaSettlementPhone.replace(/\s/g, '') : null,
+        mpesaPaybillNumber: method === 'mpesa' && mpesaType === 'paybill' ? form.mpesaPaybillNumber.trim() : null,
+        mpesaPaybillAccount: method === 'mpesa' && mpesaType === 'paybill' ? form.mpesaPaybillAccount.trim() : null,
+        mpesaTillNumber: method === 'mpesa' && mpesaType === 'till' ? form.mpesaTillNumber.trim() : null,
         bankName: method === 'bank' ? form.bankName.trim() : null,
         bankAccountName: method === 'bank' ? form.bankAccountName.trim() : null,
         bankAccountNumber: method === 'bank' ? form.bankAccountNumber.trim() : null,
         cashPayoutNotes: method === 'cash' ? form.cashPayoutNotes.trim() || null : null,
+        rentOnlineCheckoutEnabled: false,
       });
       flash();
-      toast.success('Rent payout details saved');
+      onSaved();
+      toast.success('Rent collection settings saved');
     } catch (err: any) {
-      toast.error(err.message || 'Could not save payout details.');
+      toast.error(err.message || 'Could not save rent collection settings.');
     } finally {
       setSaving(false);
     }
   };
 
-  const options: { id: RentPayoutMethod; label: string; hint: string }[] = [
-    { id: 'mpesa', label: 'M-Pesa', hint: 'Tenants send rent to your number' },
-    { id: 'bank', label: 'Bank', hint: 'Tenants pay into your account' },
-    { id: 'cash', label: 'Cash', hint: 'You collect and record it' },
+  const methodOptions: { id: RentPayoutMethod; label: string; hint: string; icon: typeof Smartphone }[] = [
+    { id: 'mpesa', label: 'M-Pesa', hint: 'Phone, Paybill or Till', icon: Smartphone },
+    { id: 'bank', label: 'Bank transfer', hint: 'Direct to bank account', icon: Landmark },
+    { id: 'cash', label: 'Cash', hint: 'Collect & record in person', icon: Wallet },
+  ];
+
+  const mpesaSubtypes: { id: MpesaAccountType; label: string; hint: string }[] = [
+    { id: 'phone', label: 'Send Money', hint: 'Personal phone' },
+    { id: 'paybill', label: 'Paybill', hint: 'Business + Account' },
+    { id: 'till', label: 'Buy Goods Till', hint: 'Till number' },
   ];
 
   return (
-    <Section title="How you receive rent" description="Tenants see these details when they pay. They are never shown publicly.">
-      <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Payout method">
-        {options.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            role="radio"
-            aria-checked={method === option.id}
-            onClick={() => setMethod(option.id)}
-            className={`rounded-xl border p-3 text-left transition ${
-              method === option.id
-                ? 'border-zinc-950 bg-zinc-950 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                : 'border-zinc-200 hover:border-zinc-400 dark:border-zinc-700'
-            }`}
-          >
-            <span className="block text-sm font-semibold">{option.label}</span>
-            <span className={`mt-0.5 block text-xs leading-4 ${method === option.id ? 'opacity-80' : 'text-zinc-500'}`}>{option.hint}</span>
-          </button>
-        ))}
-      </div>
+    <div className="space-y-5">
+      <SectionCard
+        title="Direct rent collection"
+        description="Tenants see these private payment instructions inside their dashboard and submit their M-Pesa code or bank reference for your 1-tap confirmation."
+        badge={
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30">
+            <CheckCircle2 className="h-3 w-3" /> Direct to your account
+          </span>
+        }
+        footer={
+          <>
+            <span className="text-xs text-zinc-500">
+              {error || 'Never shown publicly on listings — visible only to your assigned tenants.'}
+            </span>
+            <SaveButton saving={saving} saved={saved} disabled={Boolean(error)} onClick={save}>
+              Save collection settings
+            </SaveButton>
+          </>
+        }
+      >
+        {/* 3 Direct Payout Methods */}
+        <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Direct rent payout method">
+          {methodOptions.map((option) => {
+            const Icon = option.icon;
+            const selected = method === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => setMethod(option.id)}
+                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
+                  selected
+                    ? 'border-transparent bg-gradient-to-br from-violet-700 via-purple-600 to-fuchsia-600 text-white shadow-sm shadow-violet-700/20'
+                    : 'border-zinc-200 bg-white hover:border-violet-300 dark:border-zinc-700 dark:bg-zinc-900'
+                }`}
+              >
+                <span
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                    selected ? 'bg-white/15 text-white' : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold">{option.label}</span>
+                  <span className={`mt-0.5 block text-xs leading-4 ${selected ? 'text-white/85' : 'text-zinc-500'}`}>
+                    {option.hint}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-      {method === 'mpesa' && (
-        <Field label="M-Pesa number" htmlFor="payout-mpesa">
-          <Input id="payout-mpesa" inputMode="tel" value={form.mpesaSettlementPhone} placeholder="0712 345 678" onChange={(e) => setForm((p) => ({ ...p, mpesaSettlementPhone: e.target.value }))} className="h-11" />
-        </Field>
+        {/* M-Pesa Sub-options: Send Money / Paybill / Buy Goods Till */}
+        {method === 'mpesa' && (
+          <div className="space-y-4 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-800/40">
+            <div>
+              <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">M-Pesa account type</p>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                {mpesaSubtypes.map((sub) => {
+                  const active = mpesaType === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setMpesaType(sub.id)}
+                      className={`rounded-xl border px-3 py-2 text-left transition ${
+                        active
+                          ? 'border-violet-600 bg-violet-50 text-violet-950 ring-1 ring-violet-600/20 dark:border-violet-400 dark:bg-violet-500/15 dark:text-white'
+                          : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold">{sub.label}</span>
+                      <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">{sub.hint}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {mpesaType === 'phone' && (
+              <Field
+                label="M-Pesa phone number (Send Money)"
+                htmlFor="payout-mpesa-phone"
+                hint="Tenants send rent to this number and submit their 10-character M-Pesa code or SMS."
+              >
+                <Input
+                  id="payout-mpesa-phone"
+                  inputMode="tel"
+                  value={form.mpesaSettlementPhone}
+                  placeholder="0712 345 678"
+                  onChange={(e) => setForm((p) => ({ ...p, mpesaSettlementPhone: e.target.value }))}
+                  className="h-11 max-w-md bg-white dark:bg-zinc-900"
+                />
+              </Field>
+            )}
+
+            {mpesaType === 'paybill' && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Paybill business number" htmlFor="payout-paybill-no">
+                  <Input
+                    id="payout-paybill-no"
+                    inputMode="numeric"
+                    value={form.mpesaPaybillNumber}
+                    placeholder="e.g. 522522"
+                    onChange={(e) => setForm((p) => ({ ...p, mpesaPaybillNumber: e.target.value }))}
+                    className="h-11 bg-white font-mono dark:bg-zinc-900"
+                  />
+                </Field>
+                <Field
+                  label="Account number / reference"
+                  htmlFor="payout-paybill-acc"
+                  hint="Tip: enter your bank account number or say 'House number'."
+                >
+                  <Input
+                    id="payout-paybill-acc"
+                    value={form.mpesaPaybillAccount}
+                    placeholder="e.g. 1234567890 or Unit A4"
+                    onChange={(e) => setForm((p) => ({ ...p, mpesaPaybillAccount: e.target.value }))}
+                    className="h-11 bg-white dark:bg-zinc-900"
+                  />
+                </Field>
+              </div>
+            )}
+
+            {mpesaType === 'till' && (
+              <Field
+                label="Buy Goods Till number"
+                htmlFor="payout-till-no"
+                hint="Tenants pay via Lipa na M-Pesa → Buy Goods and submit their confirmation code."
+              >
+                <Input
+                  id="payout-till-no"
+                  inputMode="numeric"
+                  value={form.mpesaTillNumber}
+                  placeholder="e.g. 8459201"
+                  onChange={(e) => setForm((p) => ({ ...p, mpesaTillNumber: e.target.value }))}
+                  className="h-11 max-w-md bg-white font-mono dark:bg-zinc-900"
+                />
+              </Field>
+            )}
+          </div>
+        )}
+
+        {/* Bank fields */}
+        {method === 'bank' && (
+          <div className="grid gap-4 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-800/40 sm:grid-cols-2">
+            <Field label="Bank name" htmlFor="payout-bank">
+              <Input
+                id="payout-bank"
+                value={form.bankName}
+                placeholder="e.g. KCB Bank, Equity, Co-op"
+                onChange={(e) => setForm((p) => ({ ...p, bankName: e.target.value }))}
+                className="h-11 bg-white dark:bg-zinc-900"
+              />
+            </Field>
+            <Field label="Account holder name" htmlFor="payout-account-name">
+              <Input
+                id="payout-account-name"
+                value={form.bankAccountName}
+                placeholder="Name on bank account"
+                onChange={(e) => setForm((p) => ({ ...p, bankAccountName: e.target.value }))}
+                className="h-11 bg-white dark:bg-zinc-900"
+              />
+            </Field>
+            <Field
+              label="Account number"
+              htmlFor="payout-account-number"
+              className="sm:col-span-2"
+              hint="Tenants transfer directly to this account and submit their bank reference code inside MyBoma for your confirmation."
+            >
+              <Input
+                id="payout-account-number"
+                inputMode="numeric"
+                value={form.bankAccountNumber}
+                placeholder="Account number"
+                onChange={(e) => setForm((p) => ({ ...p, bankAccountNumber: e.target.value }))}
+                className="h-11 max-w-md bg-white font-mono dark:bg-zinc-900"
+              />
+            </Field>
+          </div>
+        )}
+
+        {/* Cash notes */}
+        {method === 'cash' && (
+          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-800/40">
+            <Field
+              label="Instructions for tenants (optional)"
+              htmlFor="payout-cash"
+              hint="Shown to tenants on their invoice so they know where and when to bring cash rent."
+            >
+              <Textarea
+                id="payout-cash"
+                value={form.cashPayoutNotes}
+                maxLength={280}
+                rows={3}
+                placeholder="e.g. Bring cash rent to the caretaker office between 9am and 5pm."
+                onChange={(e) => setForm((p) => ({ ...p, cashPayoutNotes: e.target.value }))}
+                className="bg-white dark:bg-zinc-900"
+              />
+            </Field>
+          </div>
+        )}
+
+        {/* How reconciliation works summary */}
+        <div className="flex items-start gap-3 rounded-xl border border-violet-200/80 bg-violet-50/60 p-3.5 text-xs leading-5 text-violet-950 dark:border-violet-500/25 dark:bg-violet-500/10 dark:text-violet-200">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-violet-700 dark:text-violet-300" />
+          <span>
+            <strong>How direct payments confirm:</strong> After paying, your tenant pastes their M-Pesa SMS / code or bank transfer reference. The invoice switches to <strong>Verifying</strong>, notifies you immediately, and once you tap <strong>Confirm paid</strong>, MyBoma emails official receipts and schedules next month automatically.
+          </span>
+        </div>
+      </SectionCard>
+
+      {method === 'mpesa' && (mpesaType === 'till' || mpesaType === 'paybill') && (
+        <MpesaStkCard
+          accountLabel={mpesaType === 'till' ? 'Till' : 'Paybill'}
+          accountNumber={mpesaType === 'till' ? profile.mpesaTillNumber : profile.mpesaPaybillNumber}
+        />
       )}
-      {method === 'bank' && (
-        <>
-          <Field label="Bank" htmlFor="payout-bank">
-            <Input id="payout-bank" value={form.bankName} placeholder="e.g. KCB" onChange={(e) => setForm((p) => ({ ...p, bankName: e.target.value }))} className="h-11" />
-          </Field>
-          <Field label="Account name" htmlFor="payout-account-name">
-            <Input id="payout-account-name" value={form.bankAccountName} onChange={(e) => setForm((p) => ({ ...p, bankAccountName: e.target.value }))} className="h-11" />
-          </Field>
-          <Field label="Account number" htmlFor="payout-account-number">
-            <Input id="payout-account-number" inputMode="numeric" value={form.bankAccountNumber} onChange={(e) => setForm((p) => ({ ...p, bankAccountNumber: e.target.value }))} className="h-11" />
-          </Field>
-        </>
-      )}
-      {method === 'cash' && (
-        <Field label="Notes for tenants (optional)" htmlFor="payout-cash" hint="e.g. where and when to bring rent.">
-          <Textarea id="payout-cash" value={form.cashPayoutNotes} maxLength={280} rows={2} onChange={(e) => setForm((p) => ({ ...p, cashPayoutNotes: e.target.value }))} />
-        </Field>
-      )}
-      {error && <p className="text-xs text-zinc-500">{error}</p>}
-      <SaveButton saving={saving} saved={saved} disabled={Boolean(error)} onClick={save}>
-        Save payout details
-      </SaveButton>
-    </Section>
+    </div>
   );
 }
 
-/* Landlord plan ---------------------------------------------------------- */
+/* Landlord-owned M-Pesa prompts (STK Push straight to their Till / Paybill) */
+
+function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; accountNumber?: string | null }) {
+  const [status, setStatus] = useState<MpesaStkStatus | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({ shortcode: '', consumerKey: '', consumerSecret: '', passkey: '' });
+
+  useEffect(() => {
+    getMyMpesaStk()
+      .then(setStatus)
+      .catch(() => setStatus({ configured: false }));
+  }, []);
+
+  const complete =
+    /^\d{5,8}$/.test(form.shortcode.trim()) &&
+    form.consumerKey.trim().length >= 10 &&
+    form.consumerSecret.trim().length >= 10 &&
+    form.passkey.trim().length >= 20;
+
+  const save = async () => {
+    if (!complete) return;
+    setBusy(true);
+    try {
+      setStatus(await saveMyMpesaStk(form));
+      setEditing(false);
+      setForm({ shortcode: '', consumerKey: '', consumerSecret: '', passkey: '' });
+      toast.success(`M-Pesa prompts are on. Tenants can now pay straight to your ${accountLabel}.`);
+    } catch (err: any) {
+      toast.error(err.message || 'Could not verify these M-Pesa keys.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    try {
+      setStatus(await removeMyMpesaStk());
+      toast.success('M-Pesa prompts turned off. Tenants will pay manually and submit their code.');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not remove the keys.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const configured = Boolean(status?.configured);
+  const showForm = editing || (status !== null && !configured);
+
+  return (
+    <SectionCard
+      title="M-Pesa prompts to your own account"
+      description={`Optional: tenants get a PIN prompt on their phone and rent is marked paid automatically. Money goes straight into your ${accountLabel}${accountNumber ? ` ${accountNumber}` : ''} — MyBoma never holds it.`}
+      badge={
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+            configured
+              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30'
+              : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+          }`}
+        >
+          <Smartphone className="h-3 w-3" /> {configured ? 'On' : 'Off (manual code)'}
+        </span>
+      }
+    >
+      {status === null ? (
+        <p className="flex items-center gap-2 text-sm text-zinc-500">
+          <Loader2 className="h-4 w-4 animate-spin" /> Checking…
+        </p>
+      ) : configured && !editing ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-sm">
+            <p className="font-semibold text-zinc-950 dark:text-white">
+              Prompts are sent with your Daraja app ({status.environment === 'production' ? 'live' : 'sandbox'})
+            </p>
+            <p className="text-xs text-zinc-500">
+              Store / shortcode <span className="font-mono">{status.shortcode}</span> · Consumer key {status.consumerKeyHint}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)} disabled={busy}>
+              Replace keys
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={remove} disabled={busy}>
+              Turn off
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {showForm && (
+        <div className="space-y-4">
+          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+            Get these from <strong>developer.safaricom.co.ke</strong> after your {accountLabel} is approved for{' '}
+            <strong>M-Pesa Express</strong> (Go Live). Safaricom emails the passkey. Leave this off and tenants can still pay your{' '}
+            {accountLabel} manually and submit their M-Pesa code.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label={accountLabel === 'Till' ? 'Store / Head Office number' : 'Paybill number'}
+              htmlFor="stk-shortcode"
+              hint={accountLabel === 'Till' ? 'The shortcode the passkey was issued for — often different from the Till number.' : undefined}
+            >
+              <Input
+                id="stk-shortcode"
+                inputMode="numeric"
+                value={form.shortcode}
+                placeholder="e.g. 174379"
+                onChange={(e) => setForm((p) => ({ ...p, shortcode: e.target.value }))}
+                className="h-11 bg-white font-mono dark:bg-zinc-900"
+              />
+            </Field>
+            <Field label="Passkey" htmlFor="stk-passkey">
+              <Input
+                id="stk-passkey"
+                type="password"
+                autoComplete="off"
+                value={form.passkey}
+                onChange={(e) => setForm((p) => ({ ...p, passkey: e.target.value }))}
+                className="h-11 bg-white font-mono dark:bg-zinc-900"
+              />
+            </Field>
+            <Field label="Consumer Key" htmlFor="stk-key">
+              <Input
+                id="stk-key"
+                autoComplete="off"
+                value={form.consumerKey}
+                onChange={(e) => setForm((p) => ({ ...p, consumerKey: e.target.value }))}
+                className="h-11 bg-white font-mono dark:bg-zinc-900"
+              />
+            </Field>
+            <Field label="Consumer Secret" htmlFor="stk-secret">
+              <Input
+                id="stk-secret"
+                type="password"
+                autoComplete="off"
+                value={form.consumerSecret}
+                onChange={(e) => setForm((p) => ({ ...p, consumerSecret: e.target.value }))}
+                className="h-11 bg-white font-mono dark:bg-zinc-900"
+              />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">
+            {editing && (
+              <Button type="button" variant="outline" onClick={() => setEditing(false)} disabled={busy}>
+                Cancel
+              </Button>
+            )}
+            <Button type="button" onClick={save} disabled={!complete || busy}>
+              {busy && <Loader2 className="animate-spin" />} Verify & turn on
+            </Button>
+          </div>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+/* Landlord Plan & Billing ------------------------------------------------ */
 
 function PlanSection({ profile }: { profile: SettingsProfile }) {
+  const { data: livePlans = DEFAULT_SUBSCRIPTION_PLANS } = useSubscriptionPlans();
+  const plans = livePlans.length > 0 ? livePlans : DEFAULT_SUBSCRIPTION_PLANS;
+  const paidPlans = [...plans]
+    .filter((p) => p.monthlyPriceKes > 0)
+    .sort((a, b) => a.monthlyPriceKes - b.monthlyPriceKes);
   const plan = parseSubscriptionPlan(profile.subscriptionPlan ?? null);
-  const tier = plan ? SUBSCRIPTION_TIERS[plan.tier] : null;
+  const tier = plan ? plans.find((p) => p.id === plan.tier) ?? null : null;
+  const currentMonthlyPrice = tier?.monthlyPriceKes ?? 0;
   const active = profile.subscriptionStatus === 'active';
   const expires = profile.subscriptionExpiresAt ? new Date(profile.subscriptionExpiresAt) : null;
   const [open, setOpen] = useState(false);
-  const [choice, setChoice] = useState<{ tier: PaidSubscriptionTier; billing: BillingPeriod }>({ tier: 'starter', billing: 'monthly' });
+
+  const nextBetterPlan =
+    paidPlans.find((p) => p.monthlyPriceKes > currentMonthlyPrice) ??
+    paidPlans.find((p) => p.id === plan?.tier) ??
+    paidPlans[0];
+  const defaultPaidTier = nextBetterPlan?.id || 'starter';
+
+  const [choice, setChoice] = useState<{ tier: PaidSubscriptionTier; billing: BillingPeriod }>({
+    tier: defaultPaidTier,
+    billing: (plan?.billing as BillingPeriod) || 'monthly',
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    setChoice({
+      tier: defaultPaidTier,
+      billing: (plan?.billing as BillingPeriod) || 'monthly',
+    });
+  }, [open, defaultPaidTier, plan?.billing]);
+
+  const selectedPaidPlan = paidPlans.find((p) => p.id === choice.tier) ?? paidPlans[0];
+  const isUpgradingPlan = Boolean(selectedPaidPlan && selectedPaidPlan.monthlyPriceKes > currentMonthlyPrice);
+  const isSamePlanRenewal = Boolean(selectedPaidPlan && plan?.tier === selectedPaidPlan.id);
+  const [receipts, setReceipts] = useState<MySubscriptionReceipt[]>([]);
+
+  useEffect(() => {
+    let activeFetch = true;
+    getMySubscriptionReceipts()
+      .then((rows) => {
+        if (activeFetch) setReceipts(rows);
+      })
+      .catch(() => undefined);
+    return () => {
+      activeFetch = false;
+    };
+  }, [profile.uid]);
+
+  const subscriptionItem = (r: MySubscriptionReceipt) => ({
+    description: `MyBoma ${r.planLabel} plan`,
+    detail: `Service period ${new Date(r.periodStart).toLocaleDateString('en-KE')} to ${new Date(r.periodEnd).toLocaleDateString('en-KE')} · Ref ${r.paymentReference}`,
+    amount: r.amount,
+  });
+
+  const downloadReceipt = (r: MySubscriptionReceipt) =>
+    downloadReceiptPdf({
+      title: 'Payment receipt',
+      receiptNumber: r.receiptNumber,
+      issuedAt: r.createdAt,
+      status: r.status === 'confirmed' ? 'Paid' : r.status,
+      billedTo: { name: profile.displayName || profile.email, email: profile.email },
+      items: [subscriptionItem(r)],
+      meta: [
+        ['Payment method', r.paymentChannel],
+        ['Reference', r.paymentReference],
+        ['Plan', r.planLabel],
+      ],
+      fileName: `MyBoma-${r.receiptNumber}`,
+    }).catch(() => toast.error('Could not create the receipt PDF. Please try again.'));
+
+  const downloadAllReceipts = () =>
+    downloadReceiptPdf({
+      title: 'Purchase statement',
+      receiptNumber: `STATEMENT-${new Date().toISOString().slice(0, 10)}`,
+      billedTo: { name: profile.displayName || profile.email, email: profile.email },
+      items: receipts.map((r) => ({ ...subscriptionItem(r), detail: `${r.receiptNumber} · ${subscriptionItem(r).detail}` })),
+      meta: [['Purchases', String(receipts.length)]],
+      footerNote: 'Summary of every MyBoma plan payment on your account. Individual receipts are available in Settings.',
+      fileName: `MyBoma-purchases-${new Date().toISOString().slice(0, 10)}`,
+    }).catch(() => toast.error('Could not create the statement PDF. Please try again.'));
 
   const statusText = !tier
     ? 'No plan yet'
@@ -419,49 +1196,173 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
         ? 'Payment pending'
         : 'Expired'
       : plan?.tier === 'free'
-        ? 'Free, never expires'
+        ? 'Free plan · never expires'
         : expires
           ? `Active until ${expires.toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })}`
           : 'Active';
 
   return (
-    <Section title="Your plan" description="Plans are prepaid and never renew automatically.">
-      <div className="flex items-start justify-between gap-4 rounded-xl bg-zinc-50 p-4 dark:bg-zinc-800/60">
-        <div>
-          <p className="text-lg font-bold text-zinc-950 dark:text-white">{tier?.label ?? 'No plan'}</p>
-          <p className="text-sm text-zinc-500">{statusText}</p>
+    <div className="space-y-5">
+      <SectionCard
+        title="Current plan"
+        description="All plans are prepaid and never renew automatically."
+        badge={
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+              active
+                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300'
+                : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300'
+            }`}
+          >
+            {active ? 'Active' : profile.subscriptionStatus === 'pending' ? 'Pending' : 'Inactive'}
+          </span>
+        }
+      >
+        <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-5 dark:border-zinc-800 dark:bg-zinc-800/40">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-xl font-bold tracking-tight text-zinc-950 dark:text-white">
+                  {tier?.label ?? 'No plan'}
+                </h3>
+                {tier && (
+                  <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-zinc-700 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-zinc-700">
+                    {formatPlanLimitSummary(tier.maxListings, tier.maxBuildings)}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{statusText}</p>
+            </div>
+
+            <Button onClick={() => setOpen(true)} className="h-10 shrink-0 gap-1.5">
+              <Sparkles className="h-4 w-4" />
+              {plan?.tier === 'free' || !tier
+                ? 'Upgrade to a paid plan'
+                : paidPlans.some((p) => p.monthlyPriceKes > currentMonthlyPrice)
+                  ? 'Upgrade or renew plan'
+                  : active
+                    ? 'Renew or change plan'
+                    : 'Renew plan'}
+            </Button>
+          </div>
+
+          {tier && tier.highlights.length > 0 && (
+            <ul className="mt-4 grid gap-2 border-t border-zinc-200/70 pt-4 text-xs text-zinc-700 dark:border-zinc-700/70 dark:text-zinc-300 sm:grid-cols-2">
+              {tier.highlights.map((item) => (
+                <li key={item} className="flex items-start gap-2">
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-        {tier && <p className="text-right text-xs text-zinc-500">{tier.highlights.join(' · ')}</p>}
-      </div>
-      <Button onClick={() => setOpen(true)} className="h-10">
-        {plan?.tier === 'free' || !tier ? 'Upgrade plan' : active ? 'Change or renew plan' : 'Renew plan'}
-      </Button>
+
+        <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+          Upgrading preserves all your existing properties, buildings, tenants, leases, payments, receipts, and payout details. Any remaining paid days carry over automatically.
+        </p>
+      </SectionCard>
+
+      <SectionCard
+        title="Subscription payment receipts"
+        description="Download official receipts for your MyBoma plan payments."
+        badge={
+          <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+            {receipts.length}
+          </span>
+        }
+      >
+        {receipts.length > 1 && (
+          <div className="mb-3 flex justify-end">
+            <Button type="button" size="sm" variant="outline" onClick={downloadAllReceipts} className="h-8 gap-1.5 text-xs">
+              <Download className="h-3.5 w-3.5" /> Download all (PDF)
+            </Button>
+          </div>
+        )}
+        {receipts.length === 0 ? (
+          <div className="flex items-center gap-3 rounded-xl border border-dashed border-zinc-200 p-4 text-sm text-zinc-500 dark:border-zinc-800">
+            <Receipt className="h-4 w-4 shrink-0 text-zinc-400" />
+            <span>No subscription payment receipts yet.</span>
+          </div>
+        ) : (
+          <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200/80 dark:divide-zinc-800 dark:border-zinc-800">
+            {receipts.map((r) => (
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-zinc-950 dark:text-white">
+                    {r.planLabel} · <span className="tabular-nums">KES {Math.round(r.amount).toLocaleString('en-KE')}</span>
+                  </p>
+                  <p className="truncate text-xs text-zinc-500">
+                    {r.receiptNumber} · {new Date(r.createdAt).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })}
+                  </p>
+                </div>
+                <Button type="button" size="sm" variant="outline" onClick={() => downloadReceipt(r)} className="h-8 shrink-0 gap-1.5 text-xs">
+                  <Download className="h-3.5 w-3.5" /> Receipt
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </SectionCard>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Choose a plan</DialogTitle>
+            <DialogTitle>{isUpgradingPlan ? 'Upgrade your plan' : 'Change or renew your plan'}</DialogTitle>
             <DialogDescription>Pay once for the period you pick. Nothing renews automatically.</DialogDescription>
           </DialogHeader>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {PAID_TIERS.map((id) => {
-              const t = SUBSCRIPTION_TIERS[id];
-              const selected = choice.tier === id;
+
+          <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2.5 text-xs leading-5 text-emerald-900 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>
+              <strong>Zero data loss:</strong> all your properties, buildings, tenants, leases, rent history, receipts, and saved payout details stay intact. Any remaining paid days carry over automatically.
+            </span>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {paidPlans.map((t) => {
+              const selected = (selectedPaidPlan?.id ?? choice.tier) === t.id;
+              const isCurrent = plan?.tier === t.id;
+              const isUpgradeOption = t.monthlyPriceKes > currentMonthlyPrice;
               return (
                 <button
-                  key={id}
+                  key={t.id}
                   type="button"
-                  onClick={() => setChoice((c) => ({ ...c, tier: id }))}
+                  onClick={() => setChoice((c) => ({ ...c, tier: t.id }))}
                   aria-pressed={selected}
-                  className={`rounded-xl border p-3 text-left transition ${
-                    selected ? 'border-zinc-950 ring-1 ring-zinc-950 dark:border-white dark:ring-white' : 'border-zinc-200 hover:border-zinc-400 dark:border-zinc-700'
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    selected
+                      ? 'border-zinc-950 bg-zinc-950/[0.03] ring-1 ring-zinc-950 dark:border-white dark:bg-white/[0.05] dark:ring-white'
+                      : 'border-zinc-200 hover:border-zinc-400 dark:border-zinc-700'
                   }`}
                 >
-                  <span className="flex items-baseline justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-zinc-950 dark:text-white">{t.label}</span>
-                    <span className="text-sm tabular-nums text-zinc-700 dark:text-zinc-200">{formatPlanPrice(t.monthlyBaseKes)}/mo</span>
+                    {isCurrent ? (
+                      <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                        Current
+                      </span>
+                    ) : isUpgradeOption ? (
+                      <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-800 dark:bg-violet-500/20 dark:text-violet-200">
+                        Upgrade
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+                    {formatPlanPrice(t.monthlyPriceKes)}
+                    <span className="text-xs font-normal text-zinc-500">/mo</span>
+                  </p>
+                  <span className="mt-0.5 block text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
+                    {formatPlanLimitSummary(t.maxListings, t.maxBuildings)}
                   </span>
-                  <span className="mt-1 block text-xs text-zinc-500">{t.highlights.join(' · ')}</span>
+                  {t.agencyAccess && (
+                    <span className="mt-1 inline-block rounded bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
+                      Property Manager / Agency tools
+                    </span>
+                  )}
+                  {t.highlights.length > 0 && (
+                    <span className="mt-1.5 block text-xs text-zinc-500">{t.highlights.slice(0, 3).join(' · ')}</span>
+                  )}
                 </button>
               );
             })}
@@ -484,24 +1385,31 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
             ))}
           </div>
           <p className="text-sm text-zinc-700 dark:text-zinc-200">
-            Total: <strong className="tabular-nums">{formatPlanPrice(getSubscriptionAmount(choice.tier, choice.billing))}</strong>
+            Total:{' '}
+            <strong className="tabular-nums">
+              {formatPlanPrice(selectedPaidPlan ? getDynamicPlanAmount(selectedPaidPlan, choice.billing) : 0)}
+            </strong>
           </p>
           <LandlordSubscriptionPay
             payload={{
-              tier: choice.tier,
+              tier: selectedPaidPlan?.id ?? choice.tier,
               billing: choice.billing,
-              rentPayoutMethod: profile.rentPayoutMethod || 'cash',
-              mpesaSettlementPhone: profile.mpesaSettlementPhone || undefined,
-              bankName: profile.bankName || undefined,
-              bankAccountName: profile.bankAccountName || undefined,
-              bankAccountNumber: profile.bankAccountNumber || undefined,
-              cashPayoutNotes: profile.cashPayoutNotes || undefined,
+              preserveExistingDetails: true,
             }}
             phone={profile.phone}
+            ctaLabel={
+              isUpgradingPlan && selectedPaidPlan
+                ? `Upgrade to ${selectedPaidPlan.label}`
+                : isSamePlanRenewal && selectedPaidPlan
+                  ? `Renew ${selectedPaidPlan.label}`
+                  : selectedPaidPlan
+                    ? `Switch to ${selectedPaidPlan.label}`
+                    : 'Continue to payment'
+            }
           />
         </DialogContent>
       </Dialog>
-    </Section>
+    </div>
   );
 }
 
@@ -520,6 +1428,8 @@ function startPageOptions(profile: SettingsProfile) {
     options.push({ id: 'properties', label: 'Properties' }, { id: 'tenants', label: 'Tenants' }, { id: 'finances', label: 'Finances' });
   } else if (profile.role === 'tenant') {
     options.push({ id: 'finances', label: 'Payments' }, { id: 'maintenance', label: 'Repairs' }, { id: 'notices', label: 'Notices' });
+  } else if (profile.role === 'caretaker') {
+    options.push({ id: 'repairs', label: 'Repairs & issues' }, { id: 'reports', label: 'Reports to landlord' }, { id: 'automations', label: 'Notifications' });
   }
   return options;
 }
@@ -558,8 +1468,8 @@ function PreferencesSection({ profile }: { profile: SettingsProfile }) {
   };
 
   return (
-    <Section title="Preferences">
-      <Field label="Open this page after signing in" htmlFor="pref-start">
+    <SectionCard title="Preferences & alerts" description="Customize your start screen and push notifications on this device.">
+      <Field label="Open this page after signing in" htmlFor="pref-start" className="max-w-md">
         <select
           id="pref-start"
           value={startPage}
@@ -574,140 +1484,102 @@ function PreferencesSection({ profile }: { profile: SettingsProfile }) {
         </select>
       </Field>
 
-      <div className="flex items-center justify-between gap-4 border-t border-zinc-100 pt-4 dark:border-zinc-800">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-zinc-100 pt-5 dark:border-zinc-800">
         <div>
-          <p className="text-sm font-medium text-zinc-950 dark:text-white">Phone and browser alerts</p>
-          <p className="text-xs text-zinc-500">
+          <p className="text-sm font-semibold text-zinc-950 dark:text-white">Phone and browser alerts</p>
+          <p className="mt-0.5 text-xs text-zinc-500">
             {pushPermission === 'granted'
-              ? 'On for this device.'
+              ? 'Enabled on this device.'
               : pushPermission === 'denied'
-                ? 'Blocked. Allow notifications for this site in your browser settings.'
-                : 'Get rent reminders and repair updates as alerts.'}
+                ? 'Blocked in browser settings. Enable notifications for this site to receive instant alerts.'
+                : 'Get rent confirmations, deposit updates, and repair alerts immediately.'}
           </p>
         </div>
-        {pushPermission !== 'granted' && pushPermission !== 'denied' && (
+        {pushPermission === 'granted' ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+            <CheckCircle2 className="h-3.5 w-3.5" /> On
+          </span>
+        ) : pushPermission !== 'denied' ? (
           <Button variant="outline" onClick={enablePush} disabled={pushState === 'asking'}>
             {pushState === 'asking' ? <Loader2 className="animate-spin" /> : <Bell />} Turn on
           </Button>
-        )}
+        ) : null}
       </div>
-      <p className="text-xs text-zinc-500">Email reminders are always on so you never miss a rent date.</p>
-    </Section>
+
+      <p className="border-t border-zinc-100 pt-4 text-xs text-zinc-500 dark:border-zinc-800">
+        Email receipts, move-out statements, and rent reminders stay enabled automatically so you never miss a payment record.
+      </p>
+    </SectionCard>
   );
 }
 
-/* Branding (platform admins) --------------------------------------------- */
+/* Branding (read-only summary; configured exclusively by Super Admin) ---- */
 
-function BrandingSection({ profile }: { profile: SettingsProfile }) {
-  const [name, setName] = useState('');
-  const [form, setForm] = useState({ brandLogoUrl: '', brandPrimaryColor: '', brandSecondaryColor: '' });
+function ReadOnlyBrandingSection({ profile }: { profile: SettingsProfile }) {
+  const [branding, setBranding] = useState<{
+    name?: string;
+    brandLogoUrl?: string | null;
+    brandPrimaryColor?: string | null;
+    brandSecondaryColor?: string | null;
+    brandFont?: string | null;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saved, flash] = useSavedFlash();
 
   useEffect(() => {
-    if (profile.platformId) {
-      getPlatformBranding(profile.platformId)
-        .then((data) => {
-          setName(data.name || '');
-          setForm({
-            brandLogoUrl: data.brandLogoUrl || '',
-            brandPrimaryColor: data.brandPrimaryColor || '',
-            brandSecondaryColor: data.brandSecondaryColor || '',
-          });
-        })
-        .catch(() => toast.error('Could not load your branding.'))
-        .finally(() => setLoading(false));
-    } else {
-      // Admins without a platform get one created the first time they open settings.
-      initPlatform()
-        .then((data) => {
-          if (data.status === 'created') {
-            toast.success('Your platform has been set up.');
-            window.location.reload();
-          }
-        })
-        .catch(console.error)
-        .finally(() => setLoading(false));
+    if (!profile.platformId) {
+      setLoading(false);
+      return;
     }
+    getPlatformBranding(profile.platformId)
+      .then((data) => setBranding(data))
+      .catch(() => undefined)
+      .finally(() => setLoading(false));
   }, [profile.platformId]);
 
-  const hexError = (value: string) => (value && !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? 'Use a colour code like #111111.' : '');
-
-  const uploadLogo = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file || !profile.platformId) return;
-    setUploading(true);
-    try {
-      const { url } = await uploadFile(file, file.name, `platforms/${profile.platformId}`);
-      setForm((prev) => ({ ...prev, brandLogoUrl: url }));
-      toast.success('Logo uploaded. Save to apply it.');
-    } catch (error: any) {
-      toast.error(error.message || 'Could not upload the logo.');
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const save = async () => {
-    if (!profile.platformId || hexError(form.brandPrimaryColor) || hexError(form.brandSecondaryColor)) return;
-    setSaving(true);
-    try {
-      await updatePlatformBranding(profile.platformId, { ...form, name });
-      flash();
-      toast.success('Branding saved. Reload the page to see it everywhere.');
-    } catch (error: any) {
-      toast.error(error.message || 'Could not save branding.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (!profile.platformId) return null;
+  if (loading) {
+    return (
+      <SectionCard title="Workspace whitelabel branding">
+        <div className="h-16 animate-pulse rounded-xl bg-zinc-100 dark:bg-zinc-800" />
+      </SectionCard>
+    );
+  }
+  if (!branding) return null;
+  const fontOption = getBrandFontOption(branding.brandFont);
 
   return (
-    <Section title="Branding" description="Your platform name, logo and colours." className="lg:col-span-2">
-      {loading ? (
-        <div className="h-24 animate-pulse rounded-xl bg-zinc-100 dark:bg-zinc-800" />
-      ) : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Platform name" htmlFor="brand-name">
-              <Input id="brand-name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} className="h-11" />
-            </Field>
-            <Field label="Logo" htmlFor="brand-logo">
-              <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
-                  {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : form.brandLogoUrl ? <img src={form.brandLogoUrl} alt="" className="h-full w-full object-contain p-1" /> : <Camera className="h-4 w-4 text-zinc-400" />}
-                </span>
-                <label className="inline-flex h-11 cursor-pointer items-center rounded-xl border border-zinc-200 px-4 text-sm font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800">
-                  Upload logo
-                  <input id="brand-logo" type="file" accept="image/*" className="sr-only" onChange={uploadLogo} disabled={uploading} />
-                </label>
-              </div>
-            </Field>
-            {(['brandPrimaryColor', 'brandSecondaryColor'] as const).map((key) => (
-              <Field key={key} label={key === 'brandPrimaryColor' ? 'Main colour' : 'Second colour'} htmlFor={key} error={hexError(form[key])}>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="color"
-                    aria-label={`${key === 'brandPrimaryColor' ? 'Main' : 'Second'} colour picker`}
-                    value={/^#[0-9a-f]{6}$/i.test(form[key]) ? form[key] : '#111111'}
-                    onChange={(e) => setForm((p) => ({ ...p, [key]: e.target.value }))}
-                    className="h-11 w-12 cursor-pointer rounded-xl border border-zinc-200 p-1 dark:border-zinc-700"
-                  />
-                  <Input id={key} value={form[key]} placeholder="#111111" onChange={(e) => setForm((p) => ({ ...p, [key]: e.target.value }))} className="h-11 font-mono" />
-                </div>
-              </Field>
-            ))}
+    <SectionCard
+      title="Workspace whitelabel branding"
+      description="Custom logo, colors, and font are managed exclusively by the MyBoma Super Admin."
+    >
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-800/40">
+        <div className="flex items-center gap-3">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900">
+            {branding.brandLogoUrl ? (
+              <img src={resolveMediaUrl(branding.brandLogoUrl)} alt="" className="h-full w-full object-contain p-1" />
+            ) : (
+              <Building2 className="h-5 w-5 text-zinc-400" />
+            )}
+          </span>
+          <div>
+            <p className="text-sm font-bold text-zinc-950 dark:text-white">{branding.name || 'Custom workspace'}</p>
+            <p className="text-xs text-zinc-500">Font: {fontOption.label}</p>
           </div>
-          <SaveButton saving={saving} saved={saved} disabled={uploading} onClick={save}>
-            Save branding
-          </SaveButton>
-        </>
-      )}
-    </Section>
+        </div>
+        <div className="flex items-center gap-2">
+          {branding.brandPrimaryColor && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-xs font-mono text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+              <span className="h-3 w-3 rounded-full" style={{ backgroundColor: branding.brandPrimaryColor }} />
+              {branding.brandPrimaryColor}
+            </span>
+          )}
+          {branding.brandSecondaryColor && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-xs font-mono text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+              <span className="h-3 w-3 rounded-full" style={{ backgroundColor: branding.brandSecondaryColor }} />
+              {branding.brandSecondaryColor}
+            </span>
+          )}
+        </div>
+      </div>
+    </SectionCard>
   );
 }

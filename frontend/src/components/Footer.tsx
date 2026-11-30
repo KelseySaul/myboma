@@ -21,6 +21,7 @@ export default function Footer({ variant = 'app' }: FooterProps) {
             <span>© {year} All rights reserved.</span>
           </div>
           <nav className="flex items-center gap-4 text-xs" aria-label="Legal">
+            <a className="transition-colors hover:text-slate-900 dark:hover:text-white font-medium" href="/contact">Contact</a>
             <a className="transition-colors hover:text-slate-900 dark:hover:text-white font-medium" href="/terms">Terms</a>
             <a className="transition-colors hover:text-slate-900 dark:hover:text-white font-medium" href="/privacy">Privacy</a>
           </nav>
@@ -38,6 +39,8 @@ export default function Footer({ variant = 'app' }: FooterProps) {
       links: [
         { label: 'Find a house', href: '/#homes' },
         { label: 'For landlords', href: '/#landlords' },
+        { label: 'About MyBoma', href: '/about' },
+        { label: 'Contact us', href: '/contact' },
       ],
     },
     {
@@ -50,13 +53,13 @@ export default function Footer({ variant = 'app' }: FooterProps) {
   ];
 
   return (
-    <footer className="relative isolate mt-auto w-full overflow-hidden bg-zinc-950 text-white">
+    <footer className="relative isolate mt-auto w-full overflow-hidden bg-[#0F0F14] text-white">
       <div
         aria-hidden
-        className="absolute inset-0 -z-20 bg-cover bg-center opacity-70"
+        className="absolute inset-0 -z-20 bg-cover bg-center opacity-35"
         style={{ backgroundImage: "url('/hero/hero-1.webp')" }}
       />
-      <div aria-hidden className="absolute inset-0 -z-10 bg-gradient-to-t from-black via-black/80 to-black/45" />
+      <div aria-hidden className="absolute inset-0 -z-10 bg-gradient-to-t from-[#0B0B0F] via-[#0F0F14]/90 to-[#0F0F14]/75" />
 
       <div className="mx-auto max-w-7xl px-4 pb-10 pt-16 sm:px-6 sm:pt-20">
         <div className="grid gap-12 md:grid-cols-[1.4fr_1fr_1fr_1.2fr]">
@@ -87,13 +90,17 @@ export default function Footer({ variant = 'app' }: FooterProps) {
 
           <div>
             <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-zinc-500">Contact</h2>
-            <a
-              href={`mailto:${tenantConfig.supportEmail}`}
-              className="mt-4 inline-flex items-center gap-2 text-sm text-zinc-300 transition hover:text-white"
-            >
-              <Mail className="h-4 w-4" />
-              {tenantConfig.supportEmail}
-            </a>
+            <ul className="mt-4 space-y-3">
+              <li>
+                <a href={`mailto:${tenantConfig.supportEmail}`} className="inline-flex items-start gap-2 text-sm text-zinc-300 transition hover:text-white">
+                  <Mail className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    <span className="block text-xs text-zinc-500">Support</span>
+                    {tenantConfig.supportEmail}
+                  </span>
+                </a>
+              </li>
+            </ul>
           </div>
         </div>
 

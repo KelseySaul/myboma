@@ -9,6 +9,9 @@ import LandlordSubscriptionPay from './LandlordSubscriptionPay';
 import {
   addPropertyManager,
   assignTenant,
+  type AssignTenantOptions,
+  cancelLandlordInvitation,
+  completeLeaseDepositRefund,
   createBuilding,
   createExpense,
   createProperties,
@@ -19,11 +22,16 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   markRentPaymentManual,
+  type MoveOutSettlementPayload,
   provisionUser,
+  removeCaretaker,
+  resendLandlordInvitation,
+  sendBulkRentReminders,
   sendRentReminder,
+  settleTenantMoveOut,
   syncRentInvoices,
-  unassignTenant,
   updateBuilding,
+  updateCaretakerReport,
   updateMaintenanceRequestStatus,
   updateProperty,
 } from '../lib/api';
@@ -33,9 +41,12 @@ import type { UserProfile } from '../App';
 import OverviewTab from './landlord/OverviewTab';
 import PropertiesTab from './landlord/PropertiesTab';
 import TenantsTab from './landlord/TenantsTab';
+import TeamTab from './landlord/TeamTab';
+import PendingInvitesTab from './landlord/PendingInvitesTab';
 import PaymentsTab from './landlord/PaymentsTab';
 import MaintenanceTab from './landlord/MaintenanceTab';
 import NotificationsTab from './landlord/NotificationsTab';
+import { SuperAdminAccountFilterBar, SuperAdminAccountGate } from './admin/SuperAdminAccountFilter';
 import PropertyFormDialog, { type PropertyFormValues } from './landlord/PropertyFormDialog';
 import {
   AssignDialog,
@@ -47,10 +58,13 @@ import {
   ManagerDialog,
   type ConfirmRequest,
 } from './landlord/dialogs';
+import { CompleteDepositRefundDialog, MoveOutSettlementDialog } from './landlord/MoveOutSettlementDialog';
 import { useBusy } from './landlord/ui';
 import type {
   Booking,
   Building,
+  CaretakerMember,
+  CaretakerReport,
   Expense,
   Invitation,
   LandlordTab,
@@ -66,21 +80,59 @@ interface LandlordDashboardProps {
   profile: UserProfile;
   activeTab: string;
   setActiveTab: (tab: string) => void;
+  superAdminAccountIds?: string[];
+  onChangeSuperAdminAccountIds?: (ids: string[]) => void;
 }
 
-export default function LandlordDashboard({ profile, activeTab, setActiveTab }: LandlordDashboardProps) {
+const SUPER_ADMIN_TAB_CONTEXT: Record<LandlordTab, string> = {
+  dashboard: 'Overview',
+  properties: 'Properties',
+  tenants: 'Tenants',
+  caretakers: 'Caretakers & reports',
+  pending: 'Pending invites',
+  finances: 'Rent & payments',
+  maintenance: 'Maintenance',
+  automations: 'Notifications',
+};
+
+const SUPER_ADMIN_TAB_GATE_LABEL: Record<LandlordTab, string> = {
+  dashboard: 'the dashboard overview',
+  properties: 'properties',
+  tenants: 'tenants',
+  caretakers: 'caretakers & reports',
+  pending: 'pending invites',
+  finances: 'rent & payments',
+  maintenance: 'maintenance requests',
+  automations: 'notifications',
+};
+
+export default function LandlordDashboard({
+  profile,
+  activeTab,
+  setActiveTab,
+  superAdminAccountIds,
+  onChangeSuperAdminAccountIds,
+}: LandlordDashboardProps) {
   const queryClient = useQueryClient();
+  const isSuperAdminScoped = Boolean(profile.isSuperAdmin && onChangeSuperAdminAccountIds);
+  const selectedAccountIds = superAdminAccountIds ?? [];
+  const needsAccountSelection = isSuperAdminScoped && selectedAccountIds.length === 0;
+  const shouldSyncOwnInvoices = !isSuperAdminScoped || selectedAccountIds.includes(profile.uid);
   const features = useMemo(() => getSubscriptionFeatures(profile), [profile.subscriptionPlan, profile.role]);
   const isPlatformAdmin = Boolean(profile.isAdmin || profile.isSuperAdmin);
-  // Free plan: a single house unit, no buildings (also enforced by the server).
+  // Free plan allows up to 2 units and 1 building; paid plans scale up to unlimited.
   const onFreePlan = isFreePlan(profile.subscriptionPlan) && !isPlatformAdmin;
-  const allowBuildings = !onFreePlan;
+  const allowBuildings = features.maxBuildings === null || features.maxBuildings > 0;
   const { run, isBusy } = useBusy();
 
   // Catch-up invoice generation once per visit (the daily job is the main path); the
   // dashboard GET never writes, so the first fetch waits for this.
   const [syncedUid, setSyncedUid] = useState<string | null>(null);
   useEffect(() => {
+    if (!shouldSyncOwnInvoices) {
+      setSyncedUid(profile.uid);
+      return;
+    }
     let active = true;
     syncRentInvoices()
       .catch(() => undefined)
@@ -88,14 +140,17 @@ export default function LandlordDashboard({ profile, activeTab, setActiveTab }: 
     return () => {
       active = false;
     };
-  }, [profile.uid]);
+  }, [profile.uid, shouldSyncOwnInvoices]);
 
-  const { data, error, isPending } = useLandlordDashboard(profile.uid, { enabled: syncedUid === profile.uid });
+  const { data, error, isPending } = useLandlordDashboard(profile.uid, {
+    enabled: !needsAccountSelection && (!shouldSyncOwnInvoices || syncedUid === profile.uid),
+    accountIds: isSuperAdminScoped ? selectedAccountIds : undefined,
+  });
   useEffect(() => {
     if (error) toast.error('Could not load your dashboard. Check your connection and try again.');
   }, [error]);
 
-  const raw = data as (typeof data & { leases?: Lease[]; registeredEmails?: string[] }) | undefined;
+  const raw = data as (typeof data & { leases?: Lease[]; endedLeases?: Lease[]; registeredEmails?: string[]; caretakers?: CaretakerMember[]; caretakerReports?: CaretakerReport[] }) | undefined;
   const properties = (raw?.properties ?? []) as Property[];
   const buildings = (raw?.buildings ?? []) as Building[];
   const requests = (raw?.requests ?? []) as MaintenanceRequest[];
@@ -104,11 +159,32 @@ export default function LandlordDashboard({ profile, activeTab, setActiveTab }: 
   const expenses = (raw?.expenses ?? []) as Expense[];
   const invitations = (raw?.invitations ?? []) as Invitation[];
   const notifications = (raw?.notifications ?? []) as Notification[];
-  const leases = raw?.leases ?? [];
+  const leases = (raw?.leases ?? []) as Lease[];
+  const endedLeases = (raw?.endedLeases ?? []) as Lease[];
+  const depositsHeldTotal = useMemo(
+    () =>
+      leases
+        .filter((l) => l.depositStatus !== 'unpaid' && l.depositStatus !== 'none')
+        .reduce((sum, l) => sum + Number(l.depositAmount || 0), 0),
+    [leases],
+  );
+  const caretakers = (raw?.caretakers ?? []) as CaretakerMember[];
+  const caretakerReports = (raw?.caretakerReports ?? []) as CaretakerReport[];
   const registered = useMemo(() => new Set((raw?.registeredEmails ?? []).map((e) => e.toLowerCase())), [raw?.registeredEmails]);
-  const loading = isPending || syncedUid !== profile.uid;
+  const pendingInvitations = useMemo(
+    () => invitations.filter((inv) => !registered.has(inv.email.toLowerCase())),
+    [invitations, registered],
+  );
+  const pendingCaretakerInvites = useMemo(
+    () => pendingInvitations.filter((inv) => inv.role === 'caretaker'),
+    [pendingInvitations],
+  );
+  const loading = !needsAccountSelection && (isPending || (shouldSyncOwnInvoices && syncedUid !== profile.uid));
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.landlordDashboard(profile.uid) });
+  const refresh = () =>
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.landlordDashboard(profile.uid, isSuperAdminScoped ? selectedAccountIds : undefined),
+    });
 
   /* Derived lookups ---------------------------------------------------------- */
 
@@ -126,7 +202,10 @@ export default function LandlordDashboard({ profile, activeTab, setActiveTab }: 
 
   const tenants = useMemo<Tenant[]>(() => {
     const emails = new Map<string, Invitation | null>();
-    for (const inv of invitations) emails.set(inv.email.toLowerCase(), inv);
+    for (const inv of invitations) {
+      if (inv.role === 'caretaker') continue;
+      emails.set(inv.email.toLowerCase(), inv);
+    }
     for (const p of properties) if (p.tenantId?.includes('@') && !emails.has(p.tenantId.toLowerCase())) emails.set(p.tenantId.toLowerCase(), null);
 
     return [...emails.entries()].map(([email, inv]) => {
@@ -161,6 +240,8 @@ export default function LandlordDashboard({ profile, activeTab, setActiveTab }: 
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [managerFor, setManagerFor] = useState<Property | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [moveOutTarget, setMoveOutTarget] = useState<Tenant | null>(null);
+  const [refundLeaseTarget, setRefundLeaseTarget] = useState<Lease | null>(null);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeForm, setUpgradeForm] = useState<PendingLandlordSubscription>(() => ({
     ...defaultLandlordSignupState(),
@@ -172,7 +253,7 @@ export default function LandlordDashboard({ profile, activeTab, setActiveTab }: 
     bankAccountName: profile.bankAccountName ?? '',
   }));
 
-  const tab: LandlordTab = (['properties', 'tenants', 'finances', 'maintenance', 'automations'] as const).includes(activeTab as any)
+  const tab: LandlordTab = (['properties', 'tenants', 'caretakers', 'pending', 'finances', 'maintenance', 'automations'] as const).includes(activeTab as any)
     ? (activeTab as LandlordTab)
     : 'dashboard';
 
@@ -229,70 +310,194 @@ export default function LandlordDashboard({ profile, activeTab, setActiveTab }: 
       }
     });
 
-  const recordCash = (payment: RentPayment) =>
+  const remindAll = (targets: RentPayment[]) => {
+    if (!targets.length) return;
     setConfirm({
-      title: 'Record cash payment',
-      body: `Mark ${tenantName(payment.tenantId)}'s invoice of KES ${Number(payment.amount).toLocaleString('en-KE')} as paid in cash? They will get a receipt.`,
-      confirmLabel: 'Mark as paid',
+      title: `Send ${targets.length} rent ${targets.length === 1 ? 'reminder' : 'reminders'}?`,
+      body: `MyBoma will notify ${targets.length} ${targets.length === 1 ? 'tenant' : 'tenants'} with unpaid or upcoming rent by email, push and in-app notice.`,
+      confirmLabel: `Send ${targets.length} ${targets.length === 1 ? 'reminder' : 'reminders'}`,
       action: async () => {
-        await markRentPaymentManual(payment.id, 'Landlord recorded a cash payment');
-        logAudit('PAYMENT_MARK_PAID', 'rentPayment', payment.id, { provider: 'manual' });
-        await syncRentInvoices().catch(() => undefined);
-        await refresh();
-        toast.success('Payment recorded');
+        await run('remind-bulk', async () => {
+          const result = await sendBulkRentReminders(targets.map((p) => p.id));
+          toast.success(result.sent > 0 ? `Sent ${result.sent} rent ${result.sent === 1 ? 'reminder' : 'reminders'}` : 'No reminders were sent');
+        });
       },
     });
+  };
 
-  const inviteTenant = async (values: { email: string; name: string; phone: string; propertyId: string }) => {
+  const recordCash = (payment: RentPayment) => {
+    const submittedReceipt =
+      typeof payment.paymentMetadata?.submittedReceipt === 'string'
+        ? payment.paymentMetadata.submittedReceipt
+        : null;
+    const isVerifying = payment.status === 'verifying';
+    setConfirm({
+      title: isVerifying ? 'Confirm tenant payment' : 'Mark rent as paid',
+      body: isVerifying
+        ? `Confirm ${tenantName(payment.tenantId)}'s payment of KES ${Number(payment.amount).toLocaleString('en-KE')}${submittedReceipt ? ` (${submittedReceipt})` : ''}? They will receive a receipt immediately.`
+        : `Mark ${tenantName(payment.tenantId)}'s invoice of KES ${Number(payment.amount).toLocaleString('en-KE')} as paid? They will get a receipt.`,
+      confirmLabel: isVerifying ? 'Confirm paid' : 'Mark as paid',
+      action: async () => {
+        await run(`cash-${payment.id}`, async () => {
+          await markRentPaymentManual(
+            payment.id,
+            isVerifying
+              ? `Confirmed tenant payment${submittedReceipt ? ` (${submittedReceipt})` : ''}`
+              : 'Landlord recorded a cash payment',
+          );
+          logAudit('PAYMENT_MARK_PAID', 'rentPayment', payment.id, { provider: 'manual' });
+          await syncRentInvoices().catch(() => undefined);
+          await refresh();
+          toast.success(isVerifying ? 'Payment confirmed' : 'Payment recorded');
+        });
+      },
+    });
+  };
+
+  const inviteTenant = async (values: {
+    email: string;
+    name: string;
+    phone: string;
+    propertyId: string;
+    initialPayments?: AssignTenantOptions;
+  }) => {
+    const targetLandlordId = isSuperAdminScoped && selectedAccountIds.length === 1 ? selectedAccountIds[0] : profile.uid;
     const result = await provisionUser({
       email: values.email,
       displayName: values.name,
       phone: values.phone || undefined,
       role: 'tenant',
       platformId: profile.platformId,
-      landlordId: profile.uid,
+      landlordId: targetLandlordId,
     });
     logAudit('TENANT_INVITE', 'user', values.email);
-    if (values.propertyId !== 'none') await assignTenant(values.propertyId, values.email);
+    if (values.propertyId !== 'none') await assignTenant(values.propertyId, values.email, values.initialPayments);
     await refresh();
     toast.success(result.existing ? `${values.email} already has an account and was added to your tenants` : `Invite sent to ${values.email}`);
   };
 
-  const resendInvite = (tenant: Tenant) =>
-    run(`resend-${tenant.email}`, async () => {
-      try {
-        await provisionUser({
-          email: tenant.email,
-          displayName: tenant.name || tenant.email,
-          phone: tenant.phone || undefined,
-          role: 'tenant',
-          platformId: profile.platformId,
-          landlordId: profile.uid,
+  const inviteCaretaker = async (values: { displayName: string; email: string; phone: string; propertyIds: string[] }) => {
+    const targetLandlordId = isSuperAdminScoped && selectedAccountIds.length === 1 ? selectedAccountIds[0] : profile.uid;
+    await provisionUser({
+      email: values.email,
+      displayName: values.displayName,
+      phone: values.phone || undefined,
+      role: 'caretaker',
+      platformId: profile.platformId,
+      landlordId: targetLandlordId,
+      propertyIds: values.propertyIds.length ? values.propertyIds : undefined,
+    });
+    logAudit('CARETAKER_INVITE', 'user', values.email);
+    await refresh();
+    toast.success(`Caretaker invite sent to ${values.email}`);
+  };
+
+  const handleRemoveCaretaker = (caretaker: CaretakerMember) => {
+    setConfirm({
+      title: 'Remove caretaker',
+      body: `Remove ${caretaker.displayName} (${caretaker.email}) from your team? They will lose access to your units and repair queue.`,
+      confirmLabel: 'Remove caretaker',
+      danger: true,
+      action: async () => {
+        await run(`remove-ct-${caretaker.uid}`, async () => {
+          await removeCaretaker(caretaker.uid);
+          await refresh();
+          toast.success(`${caretaker.displayName} removed from your team`);
         });
-        toast.success(`New invite sent to ${tenant.email}. The old link no longer works.`);
+      },
+    });
+  };
+
+  const handleUpdateCaretakerReport = (
+    report: CaretakerReport,
+    status: 'open' | 'acknowledged' | 'resolved',
+    landlordNotes?: string,
+  ) =>
+    run(`report-${report.id}`, async () => {
+      try {
+        await updateCaretakerReport(report.id, {
+          status,
+          landlordNotes: landlordNotes?.trim() || null,
+        });
+        await refresh();
+        toast.success(`Report marked ${status}. Your caretaker has been notified.`);
+      } catch (err: any) {
+        toast.error(err.message || 'Could not update report');
+      }
+    });
+
+  const resendInvite = (target: { email: string }) => {
+    const emailLower = target.email.toLowerCase();
+    return run(`resend-${emailLower}`, async () => {
+      try {
+        await resendLandlordInvitation(emailLower);
+        await refresh();
+        toast.success(`New invite sent to ${emailLower}. The old link no longer works.`);
       } catch (err: any) {
         toast.error(err.message || 'Could not resend the invite');
       }
     });
-
-  const assignToUnit = async (propertyId: string, email: string) => {
-    await assignTenant(propertyId, email);
-    await refresh();
-    toast.success('Tenant assigned. Their first rent invoice has been created.');
   };
 
-  const tenantMoveOut = (tenant: Tenant) =>
+  const cancelInvite = (inv: Invitation) => {
+    const emailLower = inv.email.toLowerCase();
     setConfirm({
-      title: 'Move tenant out',
-      body: `${tenant.name || tenant.email} will be removed from ${tenant.units.map((u) => u.title).join(', ')}. Unpaid invoices are cancelled and the unit becomes vacant.`,
-      confirmLabel: 'Move out',
+      title: 'Cancel pending invite',
+      body: `Cancel the invitation for ${inv.displayName || inv.email}? Their setup link will stop working and any pre-assigned unit will become available again.`,
+      confirmLabel: 'Cancel invite',
       danger: true,
       action: async () => {
-        await unassignTenant(tenant.email);
-        await refresh();
-        toast.success('Tenant moved out');
+        await run(`cancel-invite-${emailLower}`, async () => {
+          await cancelLandlordInvitation(emailLower);
+          await refresh();
+          toast.success(`Invitation for ${inv.email} cancelled`);
+        });
       },
     });
+  };
+
+  const assignToUnit = async (propertyId: string, email: string, options?: AssignTenantOptions) => {
+    const res = await assignTenant(propertyId, email, options);
+    await refresh();
+    if (options?.prepaidMonths && options.prepaidMonths > 0) {
+      toast.success(
+        `Tenant assigned. ${options.prepaidMonths} ${options.prepaidMonths === 1 ? 'month' : 'months'} of rent recorded as paid${res.nextDueDate ? ` (next invoice due ${res.nextDueDate})` : ''}.`,
+      );
+    } else if (options?.depositPaid) {
+      toast.success('Tenant assigned with security deposit recorded as held.');
+    } else if (options?.requireDeposit || options?.billDepositWithFirstRent) {
+      toast.success('Tenant assigned. Combined move-in invoice (deposit + 1st month rent) created.');
+    } else {
+      toast.success('Tenant assigned. Their first rent invoice has been created.');
+    }
+  };
+
+  const tenantMoveOut = (tenant: Tenant) => {
+    setMoveOutTarget(tenant);
+  };
+
+  const handleConfirmMoveOut = async (email: string, payload: MoveOutSettlementPayload) => {
+    const res = await settleTenantMoveOut(email, payload);
+    await refresh();
+    if (res.summary && res.summary.refundDue > 0) {
+      toast.success(
+        res.refundStatus === 'refunded'
+          ? `Tenant moved out. KES ${Math.round(res.summary.refundDue).toLocaleString('en-KE')} deposit refund recorded & statement emailed.`
+          : `Tenant moved out. KES ${Math.round(res.summary.refundDue).toLocaleString('en-KE')} deposit refund queued & statement emailed.`,
+      );
+    } else {
+      toast.success('Tenant moved out & move-out settlement statement emailed.');
+    }
+  };
+
+  const handleCompleteDepositRefund = async (
+    leaseId: string,
+    body: { refundMethod: 'mpesa' | 'bank' | 'cash'; refundReference?: string | null },
+  ) => {
+    await completeLeaseDepositRefund(leaseId, body);
+    await refresh();
+    toast.success('Deposit refund recorded and confirmation receipt emailed to the tenant.');
+  };
 
   const removeTenant = (tenant: Tenant) =>
     setConfirm({
@@ -432,95 +637,152 @@ export default function LandlordDashboard({ profile, activeTab, setActiveTab }: 
 
   return (
     <div className="w-full min-w-0 px-4 pb-24 pt-6 sm:px-6 sm:pb-10 lg:px-8 animate-in fade-in duration-300">
-      {tab === 'dashboard' && (
-        <OverviewTab
-          firstName={firstName}
-          loading={loading}
-          properties={properties}
-          payments={payments}
-          requests={requests}
-          tenantName={tenantName}
-          propertyName={propertyName}
-          maintenanceEnabled={features.maintenanceHub}
-          planLabel={features.label}
-          unitLimit={features.maxListings}
-          onFreePlan={onFreePlan}
-          isBusy={isBusy}
-          onOpenTab={(next) => setActiveTab(next)}
-          onRemind={remind}
-          onRecordCash={recordCash}
-          onAddProperty={openAddProperty}
-          onInviteTenant={() => setInviteOpen(true)}
-          onUpgrade={() => setUpgradeOpen(true)}
+      {isSuperAdminScoped && (
+        <SuperAdminAccountFilterBar
+          profile={profile}
+          selectedIds={selectedAccountIds}
+          onChange={onChangeSuperAdminAccountIds!}
+          contextLabel={SUPER_ADMIN_TAB_CONTEXT[tab]}
         />
       )}
 
-      {tab === 'properties' && (
-        <PropertiesTab
-          properties={properties}
-          buildings={buildings}
-          allowBuildings={allowBuildings}
-          onFreePlan={onFreePlan}
-          tenantName={tenantName}
-          onAdd={openAddProperty}
-          onAddBulk={() => setBulkOpen(true)}
-          onEdit={(property) => setPropertyDialog({ open: true, property })}
-          onDelete={removeProperty}
-          onAssign={openAssignForProperty}
-          onShareAccess={setManagerFor}
-          onAddBuilding={() => setBuildingDialog({ open: true, building: null })}
-          onEditBuilding={(building) => setBuildingDialog({ open: true, building })}
-          onDeleteBuilding={removeBuilding}
-          onUpgrade={() => setUpgradeOpen(true)}
+      {needsAccountSelection ? (
+        <SuperAdminAccountGate
+          profile={profile}
+          pageLabel={SUPER_ADMIN_TAB_GATE_LABEL[tab]}
+          onSelectIds={onChangeSuperAdminAccountIds!}
         />
-      )}
+      ) : (
+        <>
+          {tab === 'dashboard' && (
+            <OverviewTab
+              firstName={firstName}
+              loading={loading}
+              properties={properties}
+              payments={payments}
+              requests={requests}
+              pendingInvitesCount={pendingInvitations.length}
+              tenantName={tenantName}
+              propertyName={propertyName}
+              maintenanceEnabled={features.maintenanceHub}
+              planLabel={features.label}
+              unitLimit={features.maxListings}
+              onFreePlan={onFreePlan}
+              isBusy={isBusy}
+              onOpenTab={(next) => setActiveTab(next)}
+              onRemind={remind}
+              onRemindAll={remindAll}
+              onRecordCash={recordCash}
+              onAssignProperty={openAssignForProperty}
+              onAddProperty={openAddProperty}
+              onInviteTenant={() => setInviteOpen(true)}
+              onUpgrade={() => setUpgradeOpen(true)}
+            />
+          )}
 
-      {tab === 'tenants' && (
-        <TenantsTab
-          tenants={tenants}
-          isBusy={isBusy}
-          onInvite={() => setInviteOpen(true)}
-          onResend={resendInvite}
-          onAssign={openAssignForTenant}
-          onUnassign={tenantMoveOut}
-          onRemove={removeTenant}
-        />
-      )}
+          {tab === 'properties' && (
+            <PropertiesTab
+              properties={properties}
+              buildings={buildings}
+              allowBuildings={allowBuildings}
+              onFreePlan={onFreePlan}
+              tenantName={tenantName}
+              onAdd={openAddProperty}
+              onAddBulk={() => setBulkOpen(true)}
+              onEdit={(property) => setPropertyDialog({ open: true, property })}
+              onDelete={removeProperty}
+              onAssign={openAssignForProperty}
+              onShareAccess={setManagerFor}
+              onAddBuilding={() => setBuildingDialog({ open: true, building: null })}
+              onEditBuilding={(building) => setBuildingDialog({ open: true, building })}
+              onDeleteBuilding={removeBuilding}
+              onUpgrade={() => setUpgradeOpen(true)}
+            />
+          )}
 
-      {tab === 'finances' && (
-        <PaymentsTab
-          payments={payments}
-          expenses={expenses}
-          bookings={bookings}
-          tenantName={tenantName}
-          propertyName={propertyName}
-          isBusy={isBusy}
-          onRemind={remind}
-          onRecordCash={recordCash}
-          onRecordExpense={() => setExpenseOpen(true)}
-        />
-      )}
+          {tab === 'tenants' && (
+            <TenantsTab
+              tenants={tenants}
+              endedLeases={endedLeases}
+              tenantName={tenantName}
+              propertyName={propertyName}
+              isBusy={isBusy}
+              onInvite={() => setInviteOpen(true)}
+              onResend={resendInvite}
+              onAssign={openAssignForTenant}
+              onUnassign={tenantMoveOut}
+              onRemove={removeTenant}
+              onCompleteDepositRefund={setRefundLeaseTarget}
+            />
+          )}
 
-      {tab === 'maintenance' && (
-        <MaintenanceTab
-          enabled={features.maintenanceHub}
-          requests={requests}
-          propertyName={propertyName}
-          tenantName={tenantName}
-          isBusy={isBusy}
-          onStatusChange={setRequestStatus}
-          onUpgrade={() => setUpgradeOpen(true)}
-        />
-      )}
+          {tab === 'caretakers' && (
+            <TeamTab
+              caretakers={caretakers}
+              pendingCaretakerInvites={pendingCaretakerInvites}
+              reports={caretakerReports}
+              properties={properties}
+              buildings={buildings}
+              isBusy={isBusy}
+              onInviteCaretaker={inviteCaretaker}
+              onResendInvite={resendInvite}
+              onCancelInvite={cancelInvite}
+              onRemoveCaretaker={handleRemoveCaretaker}
+              onUpdateReport={handleUpdateCaretakerReport}
+            />
+          )}
 
-      {tab === 'automations' && (
-        <NotificationsTab
-          notifications={notifications}
-          isBusy={isBusy}
-          onMarkRead={markRead}
-          onMarkAllRead={markAllRead}
-          onDelete={removeNotification}
-        />
+          {tab === 'pending' && (
+            <PendingInvitesTab
+              invitations={pendingInvitations}
+              properties={properties}
+              isBusy={isBusy}
+              onInvite={() => setInviteOpen(true)}
+              onResend={resendInvite}
+              onCancel={cancelInvite}
+            />
+          )}
+
+          {tab === 'finances' && (
+            <PaymentsTab
+              properties={properties}
+              payments={payments}
+              expenses={expenses}
+              bookings={bookings}
+              depositsHeldTotal={depositsHeldTotal}
+              tenantName={tenantName}
+              propertyName={propertyName}
+              isBusy={isBusy}
+              onRemind={remind}
+              onRemindAll={remindAll}
+              onRecordCash={recordCash}
+              onAssignProperty={openAssignForProperty}
+              onRecordExpense={() => setExpenseOpen(true)}
+            />
+          )}
+
+          {tab === 'maintenance' && (
+            <MaintenanceTab
+              enabled={features.maintenanceHub}
+              requests={requests}
+              propertyName={propertyName}
+              tenantName={tenantName}
+              isBusy={isBusy}
+              onStatusChange={setRequestStatus}
+              onUpgrade={() => setUpgradeOpen(true)}
+            />
+          )}
+
+          {tab === 'automations' && (
+            <NotificationsTab
+              notifications={notifications}
+              isBusy={isBusy}
+              onMarkRead={markRead}
+              onMarkAllRead={markAllRead}
+              onDelete={removeNotification}
+            />
+          )}
+        </>
       )}
 
       <PropertyFormDialog
@@ -545,6 +807,14 @@ export default function LandlordDashboard({ profile, activeTab, setActiveTab }: 
       <BulkUnitsDialog open={bulkOpen} onClose={() => setBulkOpen(false)} buildings={buildings} remaining={remainingUnits} onCreate={createBulk} />
       <ExpenseDialog open={expenseOpen} onClose={() => setExpenseOpen(false)} properties={properties} onSave={saveExpense} />
       <ManagerDialog open={Boolean(managerFor)} property={managerFor} onClose={() => setManagerFor(null)} onAdd={addManager} />
+      <MoveOutSettlementDialog tenant={moveOutTarget} onClose={() => setMoveOutTarget(null)} onConfirm={handleConfirmMoveOut} />
+      <CompleteDepositRefundDialog
+        lease={refundLeaseTarget}
+        tenantName={refundLeaseTarget ? tenantName(refundLeaseTarget.tenantEmail) : ''}
+        propertyName={refundLeaseTarget ? propertyName(refundLeaseTarget.propertyId) : ''}
+        onClose={() => setRefundLeaseTarget(null)}
+        onSubmit={handleCompleteDepositRefund}
+      />
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
 
       <Dialog open={upgradeOpen} onOpenChange={setUpgradeOpen}>

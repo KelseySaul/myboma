@@ -7,9 +7,15 @@ import { Capacitor } from '@capacitor/core';
 // uses the bearer plugin instead, storing the token itself in the OS keystore.
 
 const IS_NATIVE = Capacitor.isNativePlatform();
+const NATIVE_DEFAULT_API_BASE = 'https://myboma.org';
 
 const TOKEN_KEY = 'myboma-auth-token';
 const REMEMBER_KEY = 'myboma-remember-auth';
+const LAST_AUTH_METHOD_KEY = 'myboma-last-auth-method';
+const LAST_AUTH_EMAIL_KEY = 'myboma-last-auth-email';
+const LAST_AUTH_PHONE_KEY = 'myboma-last-auth-phone';
+
+export type LastAuthMethod = 'google' | 'email' | 'phone';
 
 const canUseBrowserStorage = () => typeof window !== 'undefined' && !!window.localStorage && !!window.sessionStorage;
 
@@ -21,12 +27,56 @@ const canUseBrowserStorage = () => typeof window !== 'undefined' && !!window.loc
  */
 let cachedToken: string | null = null;
 
+/** Defaults to true so Google, email, and phone logins stay remembered unless explicitly unchecked. */
 export const getAuthPersistence = () => {
-  if (!canUseBrowserStorage()) return false;
-  return window.localStorage.getItem(REMEMBER_KEY) === 'true';
+  if (!canUseBrowserStorage()) return true;
+  return window.localStorage.getItem(REMEMBER_KEY) !== 'false';
 };
 
-const loadSecureStorage = () => import('@aparajita/capacitor-secure-storage').then((m) => m.SecureStorage);
+export const getLastAuthMethod = (): LastAuthMethod | null => {
+  if (!canUseBrowserStorage()) return null;
+  const raw = window.localStorage.getItem(LAST_AUTH_METHOD_KEY);
+  return raw === 'google' || raw === 'email' || raw === 'phone' ? raw : null;
+};
+
+export const setLastAuthMethod = (method: LastAuthMethod, hint?: { email?: string | null; phone?: string | null }) => {
+  if (!canUseBrowserStorage()) return;
+  try {
+    window.localStorage.setItem(LAST_AUTH_METHOD_KEY, method);
+    if (hint?.email?.trim()) window.localStorage.setItem(LAST_AUTH_EMAIL_KEY, hint.email.trim().toLowerCase());
+    if (hint?.phone?.trim()) window.localStorage.setItem(LAST_AUTH_PHONE_KEY, hint.phone.trim());
+  } catch {
+    /* storage unavailable */
+  }
+};
+
+export const getLastAuthHints = (): { email?: string; phone?: string } => {
+  if (!canUseBrowserStorage()) return {};
+  try {
+    return {
+      email: window.localStorage.getItem(LAST_AUTH_EMAIL_KEY) || undefined,
+      phone: window.localStorage.getItem(LAST_AUTH_PHONE_KEY) || undefined,
+    };
+  } catch {
+    return {};
+  }
+};
+
+const loadSecureStorage = async () => {
+  const mod = await import('@aparajita/capacitor-secure-storage');
+  // IMPORTANT: Never resolve a Promise directly to a Capacitor plugin Proxy (`mod.SecureStorage`).
+  // JS Promise resolution inspects `.then` on resolved objects, which hits Capacitor's Proxy trap
+  // and throws `"SecureStorage.then()" is not implemented on android`, permanently hanging boot.
+  return { storage: mod.SecureStorage };
+};
+
+const withTimeout = <T,>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
+  Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      setTimeout(() => resolve(fallback), ms);
+    }),
+  ]);
 
 // Keystore writes are serialized so a slow setItem can't resurrect a token after sign-out.
 let persistQueue: Promise<void> = Promise.resolve();
@@ -35,7 +85,7 @@ const persistToken = (token: string | null) => {
   persistQueue = persistQueue
     .catch(() => undefined)
     .then(async () => {
-      const storage = await loadSecureStorage();
+      const { storage } = await loadSecureStorage();
       if (token && getAuthPersistence()) await storage.setItem(TOKEN_KEY, token);
       else await storage.removeItem(TOKEN_KEY);
     });
@@ -48,10 +98,14 @@ export const authStorageReady: Promise<void> = (async () => {
     ? window.localStorage.getItem(TOKEN_KEY) ?? window.sessionStorage.getItem(TOKEN_KEY)
     : null;
   try {
-    const storage = await loadSecureStorage();
-    cachedToken = (await storage.getItem(TOKEN_KEY)) ?? legacy;
+    const { storage } = await withTimeout(loadSecureStorage(), 1500, { storage: null as any });
+    if (!storage) {
+      cachedToken = legacy;
+      return;
+    }
+    cachedToken = (await withTimeout(storage.getItem(TOKEN_KEY), 1500, null)) ?? legacy;
     if (legacy) {
-      await persistToken(cachedToken);
+      await withTimeout(persistToken(cachedToken), 1500, undefined);
       // Only drop the WebView copy once the keystore write has succeeded (an over-the-air
       // JS update can reach an older native build that lacks the secure-storage plugin).
       window.localStorage.removeItem(TOKEN_KEY);
@@ -63,17 +117,16 @@ export const authStorageReady: Promise<void> = (async () => {
   }
 })();
 
-/** Only meaningful on native (bearer storage); on web this maps to signIn's own `rememberMe` flag. */
+/** Persists the "Keep me signed in" preference across web and native clients. */
 export const setAuthPersistence = (remember: boolean) => {
   if (!canUseBrowserStorage()) return;
-  if (remember) window.localStorage.setItem(REMEMBER_KEY, 'true');
-  else window.localStorage.removeItem(REMEMBER_KEY);
+  window.localStorage.setItem(REMEMBER_KEY, remember ? 'true' : 'false');
   void persistToken(cachedToken).catch(() => undefined);
 };
 
 export const getStoredToken = () => (IS_NATIVE ? cachedToken : null);
 
-const setStoredToken = (token: string) => {
+export const setStoredToken = (token: string) => {
   cachedToken = token;
   void persistToken(token).catch(() => undefined);
 };
@@ -88,9 +141,10 @@ export const clearStoredToken = () => {
 };
 
 const useGateway = import.meta.env.VITE_USE_GATEWAY === 'true' && !IS_NATIVE;
+const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
 const baseURL = useGateway
   ? `${window.location.protocol}//${window.location.hostname}:3001`
-  : import.meta.env.VITE_API_BASE_URL || window.location.origin;
+  : configuredApiBase || (IS_NATIVE ? NATIVE_DEFAULT_API_BASE : window.location.origin);
 
 export const authClient = createAuthClient({
   baseURL,

@@ -1,12 +1,26 @@
-import { useState, useEffect, useRef } from 'react';
-import HunterDashboard from './HunterDashboard';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { GetStarted, LandingHero, LandlordFeatures, ListingsSection } from './landing/LandingSections';
 import { SEARCH_EVENT } from './search/SiteSearch';
+import { SHOW_SAVED_EVENT } from './PublicNavbar';
 import AuthDialog, { type AuthIntent } from './auth/AuthDialog';
 import {unsubscribeFromWaitlist} from '../lib/waitlist';
 import { Capacitor } from '@capacitor/core';
 import { tenantConfig } from '../config/tenant';
+
+const HunterDashboard = lazy(() => import('./HunterDashboard'));
+
+const ListingsSkeleton = () => (
+  <div className="grid grid-cols-2 gap-4 px-2 py-8 sm:grid-cols-3 lg:grid-cols-4">
+    {[0, 1, 2, 3].map((i) => (
+      <div key={i} className="space-y-2.5">
+        <div className="aspect-[4/3] animate-pulse rounded-2xl bg-zinc-100" />
+        <div className="h-4 w-3/4 animate-pulse rounded bg-zinc-100" />
+        <div className="h-3 w-1/2 animate-pulse rounded bg-zinc-100/70" />
+      </div>
+    ))}
+  </div>
+);
 
 // Move PWA prompt to module level so it persists across renders
 let _pwaPromptEvent: any = null;
@@ -14,9 +28,10 @@ let _pwaPromptEvent: any = null;
 interface LandingPageProps {
   isAuthOpen: boolean;
   setIsAuthOpen: (open: boolean) => void;
+  externalAuthIntent?: AuthIntent;
 }
 
-export default function LandingPage({ isAuthOpen, setIsAuthOpen }: LandingPageProps) {
+export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthIntent }: LandingPageProps) {
   const isNative = Capacitor.isNativePlatform();
   const [propertyFilter, setPropertyFilter] = useState('all');
   const [listingSearch, setListingSearch] = useState('');
@@ -83,7 +98,11 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen }: LandingPagePr
     if (pwaTimerRef.current) clearTimeout(pwaTimerRef.current);
   };
 
-  const [authIntent, setAuthIntent] = useState<AuthIntent>({ mode: 'signin' });
+  const [authIntent, setAuthIntent] = useState<AuthIntent>(externalAuthIntent ?? { mode: 'signin' });
+
+  useEffect(() => {
+    if (externalAuthIntent) setAuthIntent(externalAuthIntent);
+  }, [externalAuthIntent]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -116,43 +135,93 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen }: LandingPagePr
       setPropertyFilter('all');
       requestAnimationFrame(() => scrollToHomes());
     };
-    const initial = new URLSearchParams(window.location.search).get('q');
+    const params = new URLSearchParams(window.location.search);
+    const initial = params.get('q');
+    const openSaved = params.get('saved');
     if (initial) {
       show(initial);
       const url = new URL(window.location.href);
       url.searchParams.delete('q');
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    } else if (openSaved) {
+      setPropertyFilter('saved');
+      const url = new URL(window.location.href);
+      url.searchParams.delete('saved');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      requestAnimationFrame(() => scrollToHomes());
     }
     const onSearch = (event: Event) => show(String((event as CustomEvent<string>).detail ?? ''));
+    const onShowSaved = () => {
+      setPropertyFilter('saved');
+      setListingSearch('');
+      requestAnimationFrame(() => scrollToHomes());
+    };
     window.addEventListener(SEARCH_EVENT, onSearch);
-    return () => window.removeEventListener(SEARCH_EVENT, onSearch);
+    window.addEventListener(SHOW_SAVED_EVENT, onShowSaved);
+    return () => {
+      window.removeEventListener(SEARCH_EVENT, onSearch);
+      window.removeEventListener(SHOW_SAVED_EVENT, onShowSaved);
+    };
   }, []);
 
   return (
-    <div className="flex min-h-screen flex-col overflow-x-hidden bg-white selection:bg-zinc-200">
+    <div className="flex min-h-screen flex-col overflow-x-hidden bg-white selection:bg-violet-200 selection:text-violet-950">
       {isNative ? (
-        <section className="container mx-auto px-2 py-4 pt-safe sm:px-4">
-          <HunterDashboard
-            profile={null}
-            onLoginRequired={() => setIsAuthOpen(true)}
-            activeTab={propertyFilter}
-            setActiveTab={setPropertyFilter}
-            variant="embedded"
-          />
-        </section>
-      ) : (
-        <>
-          <LandingHero onBrowse={scrollToHomes} onStartLandlord={() => openLandlordSignup()} />
-          <ListingsSection activeType={propertyFilter} onTypeChange={setPropertyFilter}>
+        <section className="container mx-auto px-3 pb-8 pt-[calc(var(--sat)+5rem)] sm:px-4">
+          <div className="mb-5 overflow-hidden rounded-2xl border border-zinc-200/80 bg-[#14141A] p-5 text-white shadow-sm">
+            <h1 className="text-xl font-extrabold tracking-tight text-white">
+              Find your next home. Manage rentals simply.
+            </h1>
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={openSignIn}
+                className="inline-flex h-10 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-zinc-950 transition active:scale-[0.98]"
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={openLandlordSignup}
+                className="inline-flex h-10 items-center justify-center rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-semibold text-white transition active:scale-[0.98]"
+              >
+                List your property free
+              </button>
+            </div>
+          </div>
+          <Suspense fallback={<ListingsSkeleton />}>
             <HunterDashboard
               profile={null}
               onLoginRequired={() => setIsAuthOpen(true)}
               activeTab={propertyFilter}
               setActiveTab={setPropertyFilter}
-              externalSearchTerm={listingSearch}
-              onExternalSearchChange={setListingSearch}
               variant="embedded"
             />
+          </Suspense>
+        </section>
+      ) : (
+        <>
+          <LandingHero
+            onBrowse={scrollToHomes}
+            onStartLandlord={() => openLandlordSignup()}
+            onSearch={(query) => {
+              setListingSearch(query);
+              setPropertyFilter('all');
+              requestAnimationFrame(() => scrollToHomes());
+            }}
+          />
+          <ListingsSection activeType={propertyFilter} onTypeChange={setPropertyFilter}>
+            <Suspense fallback={<ListingsSkeleton />}>
+              <HunterDashboard
+                profile={null}
+                onLoginRequired={() => setIsAuthOpen(true)}
+                activeTab={propertyFilter}
+                setActiveTab={setPropertyFilter}
+                externalSearchTerm={listingSearch}
+                onExternalSearchChange={setListingSearch}
+                variant="embedded"
+              />
+            </Suspense>
           </ListingsSection>
           <LandlordFeatures onStartLandlord={() => openLandlordSignup()} />
           <GetStarted onStartLandlord={() => openLandlordSignup()} onSignIn={openSignIn} />

@@ -1,15 +1,20 @@
+import { downloadReceiptPdf } from '../../lib/receiptPdf';
+
 export interface RentPayment {
   id: string;
   tenantId: string;
   propertyId: string;
   landlordId: string;
   amount: number;
+  invoiceType?: 'rent' | 'deposit' | 'move_in';
+  depositPortion?: number;
   status: 'paid' | 'pending' | 'overdue' | 'verifying';
   dueDate: string;
   paidAt?: string;
   receiptUrl?: string;
   providerReference?: string;
   paymentProvider?: string;
+  paymentMetadata?: Record<string, unknown> | null;
 }
 
 export interface MaintenanceRequest {
@@ -38,7 +43,15 @@ export interface TenantLandlord {
   bankAccountNumber?: string;
   bankAccountName?: string;
   rentPayoutMethod?: 'cash' | 'mpesa' | 'bank' | null;
-  mpesaSettlementPhone?: string;
+  cashPayoutNotes?: string | null;
+  mpesaSettlementPhone?: string | null;
+  mpesaAccountType?: 'phone' | 'paybill' | 'till' | null;
+  mpesaPaybillNumber?: string | null;
+  mpesaPaybillAccount?: string | null;
+  mpesaTillNumber?: string | null;
+  rentOnlineCheckoutEnabled?: boolean;
+  /** Landlord saved their own Daraja keys: an STK prompt pays their Till / Paybill directly. */
+  mpesaStkEnabled?: boolean;
 }
 
 export interface TenantLease {
@@ -49,6 +62,17 @@ export interface TenantLease {
   endDate?: string | null;
   rentAmount: number | string;
   depositAmount?: number | string;
+  depositStatus?: 'none' | 'unpaid' | 'held' | 'partially_refunded' | 'refunded' | 'forfeited';
+  depositPaidAt?: string | null;
+  moveOutDeductions?: Array<{ id: string; category: string; description: string; amount: number }>;
+  depositDeductionsTotal?: number | string;
+  depositRefundAmount?: number | string;
+  depositBalanceOwed?: number | string;
+  depositRefundStatus?: 'none' | 'pending' | 'refunded' | 'settled';
+  depositRefundMethod?: 'mpesa' | 'bank' | 'cash' | null;
+  depositRefundReference?: string | null;
+  depositRefundedAt?: string | null;
+  moveOutNotes?: string | null;
 }
 
 export interface TenantNotification {
@@ -140,26 +164,37 @@ const receiptReference = (payment: RentPayment) =>
     ? `MANUAL-${payment.providerReference.split('-').pop()}`
     : payment.providerReference || payment.id;
 
-/** A plain-text receipt the tenant can download when the provider gave no receipt URL. */
-export function receiptDownload(payment: RentPayment, tenantName: string, tenantEmail: string, propertyTitle?: string) {
-  if (payment.receiptUrl) return { href: payment.receiptUrl, fileName: undefined };
-  const text = [
-    'MyBoma rent receipt',
-    `Reference: ${receiptReference(payment)}`,
-    `Tenant: ${tenantName}`,
-    `Email: ${tenantEmail}`,
-    `Home: ${propertyTitle || payment.propertyId}`,
-    `Amount: ${formatMoney(payment.amount)}`,
-    `Due date: ${formatDate(payment.dueDate)}`,
-    `Paid on: ${formatDate(payment.paidAt)}`,
-    `Paid with: ${payment.paymentProvider || 'Not recorded'}`,
-  ].join('\n');
-  return {
-    href: `data:text/plain;charset=utf-8,${encodeURIComponent(text)}`,
-    fileName: `myboma-receipt-${receiptReference(payment)}.txt`,
-  };
+/** Downloads a branded MyBoma PDF receipt itemising what the tenant paid for. */
+export function downloadRentReceipt(payment: RentPayment, tenantName: string, tenantEmail: string, propertyTitle?: string) {
+  const home = propertyTitle || 'Your home';
+  const deposit = Math.max(0, Math.min(Number(payment.depositPortion) || 0, payment.amount));
+  const month = new Date(payment.dueDate).toLocaleDateString('en-KE', { month: 'long', year: 'numeric' });
+  const items =
+    payment.invoiceType === 'deposit'
+      ? [{ description: 'Security deposit', detail: home, amount: payment.amount }]
+      : deposit > 0
+        ? [
+            { description: `Rent — ${month}`, detail: home, amount: payment.amount - deposit },
+            { description: 'Security deposit', detail: home, amount: deposit },
+          ]
+        : [{ description: `Rent — ${month}`, detail: home, amount: payment.amount }];
+  return downloadReceiptPdf({
+    title: 'Rent receipt',
+    receiptNumber: receiptReference(payment),
+    issuedAt: payment.paidAt,
+    status: 'Paid',
+    billedTo: { name: tenantName, email: tenantEmail, extra: [home] },
+    items,
+    meta: [
+      ['Due date', formatDate(payment.dueDate)],
+      ['Paid on', formatDate(payment.paidAt)],
+      ['Paid with', payment.paymentProvider || 'Not recorded'],
+      ['Reference', receiptReference(payment)],
+    ],
+    fileName: `MyBoma-receipt-${receiptReference(payment)}`,
+  });
 }
 
 /** Payment providers redirect back here; native apps use the public site. */
 export const returnUrl = (query: string, isNative: boolean) =>
-  `${isNative ? 'https://myboma.kelseysaul.dev' : window.location.origin}/?${query}`;
+  `${isNative ? 'https://myboma.org' : window.location.origin}/?${query}`;

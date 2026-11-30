@@ -1,11 +1,15 @@
 import {and, eq, gte, inArray, lte, sql} from 'drizzle-orm';
+import {billingDateInDays, billingToday, daysUntilDueDate} from '../../shared/rentInvoices.ts';
 import {db, schema} from '../db/client.ts';
-import {canViewRentPayment, isAdmin} from '../db/authz.ts';
+import {canViewRentPayment} from '../db/authz.ts';
+import {appBaseUrl, buildAccountPortalUrl} from './http/config.ts';
+import type {SendEmailInput} from './services/email.ts';
+import {sendPushToEmail} from './services/notify.ts';
 import {toActor} from './types.ts';
 import type {AuthenticatedRequest} from './types.ts';
 
 export type NotificationDependencies = {
-  sendEmail: (args: {to?: string | null; subject: string; text: string}) => Promise<void>;
+  sendEmail: (args: SendEmailInput) => Promise<void>;
   insertNotification: (payload: {
     recipientEmail: string;
     platformId?: string | null;
@@ -14,6 +18,7 @@ export type NotificationDependencies = {
     message?: string | null;
     propertyId?: string | null;
     read?: boolean;
+    url?: string;
   }) => Promise<void>;
 };
 
@@ -21,52 +26,8 @@ export const sendOneSignalPushNotification = async (
   email: string,
   title: string,
   message: string,
-  url?: string
-) => {
-  const appId = process.env.ONESIGNAL_APP_ID;
-  const apiKey = process.env.ONESIGNAL_REST_API_KEY;
-
-  if (!appId || !apiKey) {
-    console.warn('[OneSignal] Missing App ID or API Key. Push notification skipped.');
-    return;
-  }
-
-  const recipient = await db.query.users.findFirst({
-    where: sql`lower(${schema.users.email}) = ${email.trim().toLowerCase()}`,
-    columns: {uid: true},
-  });
-  if (!recipient) {
-    console.warn('[OneSignal] No user account found for push recipient. Push notification skipped.');
-    return;
-  }
-
-  try {
-    const response = await fetch('https://onesignal.com/api/v1/notifications', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Basic ${apiKey}`,
-      },
-      body: JSON.stringify({
-        app_id: appId,
-        target_channel: 'push',
-        include_aliases: {
-          external_id: [recipient.uid],
-        },
-        headings: {en: title},
-        contents: {en: message},
-        url,
-      }),
-    });
-
-    if (!response.ok) {
-      const errorData = await response.text();
-      console.error('[OneSignal Error]', response.status, errorData);
-    }
-  } catch (err) {
-    console.error('[OneSignal Request Failed]', err);
-  }
-};
+  url?: string,
+) => sendPushToEmail(email, title, message, {url, data: {type: 'reminder'}});
 
 /** Looks up a rent payment plus its property's display fields in one query. */
 async function findRentPaymentWithProperty(rentPaymentId: string) {
@@ -84,63 +45,50 @@ async function findRentPaymentWithProperty(rentPaymentId: string) {
   return row;
 }
 
-export const handleSendRentReminder = async (
-  req: AuthenticatedRequest,
-  res: any,
-  deps: NotificationDependencies
-) => {
-  const {rentPaymentId} = req.validatedBody as {rentPaymentId: string};
+async function dispatchRentReminderForPayment(
+  rentPaymentId: string,
+  actor: ReturnType<typeof toActor>,
+  deps: NotificationDependencies,
+): Promise<{ok: true; tenantEmail: string} | {ok: false; status: number; error: string}> {
   const {sendEmail, insertNotification} = deps;
-  const actor = toActor(req.profile!);
-
-  // 1. Fetch the payment and ensure the user is the landlord, a property manager, or an admin
   const row = await findRentPaymentWithProperty(rentPaymentId);
   if (!row) {
-    return res.status(404).json({error: 'Rent payment not found.'});
+    return {ok: false, status: 404, error: 'Rent payment not found.'};
   }
   const payment = row.payment;
 
   if (!(await canViewRentPayment(actor, payment))) {
-    return res.status(403).json({error: 'You do not have permission to send reminders for this property.'});
-  }
-
-  // 2. Ensure landlord has pro or proplus plan (or is admin)
-  if (!isAdmin(actor)) {
-    const landlord = await db.query.users.findFirst({
-      where: eq(schema.users.uid, payment.landlordId),
-      columns: {subscriptionPlan: true},
-    });
-
-    const plan = landlord?.subscriptionPlan || '';
-    if (!plan.includes('pro') && !plan.includes('proplus')) {
-      return res.status(403).json({error: 'Automated and manual reminders are only available on Pro and Pro Plus plans.'});
-    }
+    return {ok: false, status: 403, error: 'You do not have permission to send reminders for this property.'};
   }
 
   if (payment.status === 'paid') {
-    return res.status(400).json({error: 'This rent payment is already paid.'});
+    return {ok: false, status: 400, error: 'This rent payment is already paid.'};
   }
 
-  // 3. Fetch tenant info (tenantId historically holds either an email or a uid)
+  // Fetch tenant info (tenantId historically holds either an email or a uid)
   const tenantId = String(payment.tenantId);
   const tenant = tenantId.includes('@')
     ? await db.query.users.findFirst({where: sql`lower(${schema.users.email}) = ${tenantId.toLowerCase()}`, columns: {email: true}})
     : await db.query.users.findFirst({where: eq(schema.users.uid, tenantId), columns: {email: true}});
 
   const tenantEmail = tenant?.email || payment.tenantId;
-
   if (!tenantEmail || !tenantEmail.includes('@')) {
-    return res.status(422).json({error: 'Tenant email not found or invalid.'});
+    return {ok: false, status: 422, error: 'Tenant email not found or invalid.'};
   }
 
   const amount = Number(payment.amount).toLocaleString('en-KE');
   const propertyLabel = row.propertyTitle || row.propertyUnitNumber || 'your unit';
-  const dueDateStr = new Date(payment.dueDate).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'});
-  const title = 'Rent Reminder';
-  const message = `Friendly reminder: Your rent payment of KES ${amount} for ${propertyLabel} is due on ${dueDateStr}.`;
+  const dueDateStr = new Date(payment.dueDate).toLocaleDateString('en-KE', {weekday: 'short', month: 'short', day: 'numeric'});
+  const todayIso = new Date().toISOString().split('T')[0];
+  const isOverdue = payment.status === 'overdue' || payment.dueDate < todayIso;
+  const title = isOverdue ? 'Overdue Rent Reminder' : 'Rent Reminder';
+  const message = isOverdue
+    ? `Reminder: Your rent payment of KES ${amount} for ${propertyLabel} was due on ${dueDateStr} and is now overdue. Please pay promptly via MyBoma.`
+    : `Friendly reminder: Your rent payment of KES ${amount} for ${propertyLabel} is due on ${dueDateStr}.`;
 
-  // 4. Send notifications
-  const promises = [
+  // insertNotification persists the in-app alert and triggers the OneSignal push once,
+  // avoiding duplicate push notifications on the tenant's device.
+  await Promise.allSettled([
     insertNotification({
       recipientEmail: tenantEmail.toLowerCase(),
       platformId: payment.platformId,
@@ -152,25 +100,81 @@ export const handleSendRentReminder = async (
     }),
     sendEmail({
       to: tenantEmail,
-      subject: title,
-      text: message,
+      subject: `${title}: KES ${amount} for ${propertyLabel}`,
+      template: {
+        preheader: message,
+        heading: title,
+        paragraphs: [message],
+        details: [
+          ['Property', propertyLabel],
+          ['Amount', `KES ${amount}`],
+          ['Due date', dueDateStr],
+        ],
+        button: {label: 'Pay rent', url: buildAccountPortalUrl(tenantEmail, {tab: 'finances'})},
+        footerNote: 'Already paid? You can ignore this reminder.',
+      },
     }),
-    sendOneSignalPushNotification(tenantEmail, title, message),
-  ];
+  ]);
 
-  await Promise.allSettled(promises);
+  return {ok: true, tenantEmail: tenantEmail.toLowerCase()};
+}
 
+export const handleSendRentReminder = async (
+  req: AuthenticatedRequest,
+  res: any,
+  deps: NotificationDependencies
+) => {
+  const {rentPaymentId} = req.validatedBody as {rentPaymentId: string};
+  const actor = toActor(req.profile!);
+  const result = await dispatchRentReminderForPayment(rentPaymentId, actor, deps);
+  if ('error' in result) {
+    return res.status(result.status).json({error: result.error});
+  }
   return res.json({success: true, message: 'Reminder sent successfully.'});
+};
+
+export const handleSendBulkRentReminders = async (
+  req: AuthenticatedRequest,
+  res: any,
+  deps: NotificationDependencies
+) => {
+  const {rentPaymentIds} = req.validatedBody as {rentPaymentIds: string[]};
+  const actor = toActor(req.profile!);
+  const uniqueIds = [...new Set(rentPaymentIds)].slice(0, 50);
+
+  let sent = 0;
+  let skipped = 0;
+  let failed = 0;
+
+  await Promise.all(
+    uniqueIds.map(async (id) => {
+      try {
+        const result = await dispatchRentReminderForPayment(id, actor, deps);
+        if (!('error' in result)) sent += 1;
+        else if (result.status === 400 || result.status === 403 || result.status === 404) skipped += 1;
+        else failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }),
+  );
+
+  return res.json({
+    success: true,
+    sent,
+    skipped,
+    failed,
+    message: sent === 1 ? '1 reminder sent.' : `${sent} reminders sent.`,
+  });
 };
 
 export const processAutomatedRentReminders = async (deps: NotificationDependencies) => {
   const {sendEmail, insertNotification} = deps;
 
-  // Find pending rent payments where due date is within the next 3 days or already overdue
+  // Notify tenants when rent is 2 days away, due tomorrow/today, or already overdue (Nairobi calendar).
   const today = new Date();
-  const threeDaysFromNow = new Date();
-  threeDaysFromNow.setDate(today.getDate() + 3);
-  const cutoff = threeDaysFromNow.toISOString().split('T')[0];
+  const todayIso = billingToday(today);
+  const twoDaysOutIso = billingDateInDays(2, today);
 
   const rows = await db
     .select({
@@ -182,20 +186,22 @@ export const processAutomatedRentReminders = async (deps: NotificationDependenci
     .innerJoin(schema.properties, eq(schema.properties.id, schema.rentPayments.propertyId))
     .where(
       and(
-        // Overdue rows must be included: the overdue refresh flips past-due invoices from
-        // 'pending' to 'overdue', which previously silenced every overdue notice.
+        // Only unpaid invoices; prepaid / paid / verifying invoices are never reminded.
         inArray(schema.rentPayments.status, ['pending', 'overdue']),
-        lte(schema.rentPayments.dueDate, cutoff),
+        lte(schema.rentPayments.dueDate, twoDaysOutIso),
       ),
     );
 
   if (rows.length === 0) return;
 
-  // We need to fetch all landlords and check their plans
+  // Check landlord account status so reminders never fire for suspended accounts.
   const landlordIds = [...new Set(rows.map((r) => r.payment.landlordId))];
   const landlords = await db
     .select({
       uid: schema.users.uid,
+      status: schema.users.status,
+      isAdmin: schema.users.isAdmin,
+      isSuperAdmin: schema.users.isSuperAdmin,
       subscriptionPlan: schema.users.subscriptionPlan,
       subscriptionStatus: schema.users.subscriptionStatus,
       subscriptionExpiresAt: schema.users.subscriptionExpiresAt,
@@ -203,21 +209,22 @@ export const processAutomatedRentReminders = async (deps: NotificationDependenci
     .from(schema.users)
     .where(inArray(schema.users.uid, landlordIds));
 
-  // Automations are a Pro / Pro Plus feature, and only while the plan is paid up.
-  const proLandlordIds = new Set(
+  const activeLandlordIds = new Set(
     landlords
       .filter((l) => {
-        const tier = l.subscriptionPlan?.split(':')[0];
-        const active =
-          l.subscriptionStatus === 'active' && (!l.subscriptionExpiresAt || new Date(l.subscriptionExpiresAt) > today);
-        return active && (tier === 'pro' || tier === 'proplus');
+        if (l.status === 'suspended') return false;
+        if (l.isAdmin || l.isSuperAdmin) return true;
+        const activeSub =
+          l.subscriptionStatus === 'active' &&
+          (!l.subscriptionExpiresAt || new Date(l.subscriptionExpiresAt) > today);
+        return activeSub;
       })
       .map((l) => l.uid),
   );
 
   for (const row of rows) {
     const payment = row.payment;
-    if (!proLandlordIds.has(payment.landlordId)) continue; // Skip if landlord is not on pro/proplus
+    if (!activeLandlordIds.has(payment.landlordId)) continue;
 
     let tenantEmail = String(payment.tenantId);
     let platformId = payment.platformId;
@@ -233,17 +240,32 @@ export const processAutomatedRentReminders = async (deps: NotificationDependenci
 
     const amount = Number(payment.amount).toLocaleString('en-KE');
     const propertyLabel = row.propertyTitle || row.propertyUnitNumber || 'your unit';
-    const dueDate = new Date(payment.dueDate);
-    const isOverdue = dueDate < today;
+    const daysLeft = daysUntilDueDate(payment.dueDate, todayIso);
+    const dueDateObj = new Date(`${String(payment.dueDate).slice(0, 10)}T00:00:00Z`);
+    const dueDateStr = dueDateObj.toLocaleDateString('en-KE', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
 
-    const dueDateStr = dueDate.toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'});
+    let title: string;
+    let message: string;
+    if (daysLeft < 0) {
+      title = 'Rent Overdue Notice';
+      message = `Notice: Your rent payment of KES ${amount} for ${propertyLabel} was due on ${dueDateStr} and is currently overdue. Please settle it on MyBoma.`;
+    } else if (daysLeft === 0) {
+      title = 'Rent Due Today';
+      message = `Reminder: Your rent payment of KES ${amount} for ${propertyLabel} is due today (${dueDateStr}). Pay easily via M-Pesa or card on MyBoma.`;
+    } else if (daysLeft === 1) {
+      title = 'Rent Due Tomorrow';
+      message = `Friendly reminder: Your rent payment of KES ${amount} for ${propertyLabel} is due tomorrow (${dueDateStr}).`;
+    } else {
+      title = 'Rent Due in 2 Days';
+      message = `Friendly reminder: Your rent payment of KES ${amount} for ${propertyLabel} is due in 2 days (${dueDateStr}).`;
+    }
 
-    const title = isOverdue ? 'Rent Overdue Notice' : 'Upcoming Rent Reminder';
-    const message = isOverdue
-      ? `Notice: Your rent payment of KES ${amount} for ${propertyLabel} was due on ${dueDateStr} and is currently overdue.`
-      : `Reminder: Your rent payment of KES ${amount} for ${propertyLabel} is due on ${dueDateStr}.`;
-
-    // Try to avoid spamming everyday: skip if a matching notification went out in the last 24h.
+    // Deduplicate per tenant + property + reminder milestone within the last 24h.
     const since = new Date(today.getTime() - 24 * 60 * 60 * 1000);
     const recentNotifs = await db
       .select({id: schema.notifications.id})
@@ -258,7 +280,7 @@ export const processAutomatedRentReminders = async (deps: NotificationDependenci
       )
       .limit(1);
 
-    if (recentNotifs.length > 0) continue; // Already reminded today
+    if (recentNotifs.length > 0) continue;
 
     const results = await Promise.allSettled([
       insertNotification({
@@ -272,10 +294,20 @@ export const processAutomatedRentReminders = async (deps: NotificationDependenci
       }),
       sendEmail({
         to: tenantEmail,
-        subject: title,
-        text: message,
+        subject: `${title}: KES ${amount} for ${propertyLabel}`,
+        template: {
+          preheader: message,
+          heading: title,
+          paragraphs: [message],
+          details: [
+            ['Property', propertyLabel],
+            ['Amount', `KES ${amount}`],
+            ['Due date', dueDateStr],
+          ],
+          button: {label: 'Pay rent', url: buildAccountPortalUrl(tenantEmail, {tab: 'finances'})},
+          footerNote: 'Already paid? You can ignore this reminder.',
+        },
       }),
-      sendOneSignalPushNotification(tenantEmail, title, message),
     ]);
     for (const result of results) {
       if (result.status === 'rejected') console.error(`[Reminders] Delivery failed for payment ${payment.id}:`, result.reason);

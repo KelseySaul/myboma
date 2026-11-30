@@ -15,11 +15,26 @@ import { db, schema } from './client.js';
 export type Actor = {
   id: string; // users.uid (== Better-Auth user.id)
   email: string;
-  role: 'landlord' | 'tenant' | 'hunter' | 'admin';
+  role: 'landlord' | 'tenant' | 'hunter' | 'admin' | 'caretaker';
   isAdmin: boolean;
   isSuperAdmin: boolean;
   platformId: string | null;
+  managedByAdminId?: string | null;
 };
+
+export const isCaretakerOfLandlord = (actor: Actor, landlordId: string) =>
+  actor.role === 'caretaker' && Boolean(actor.managedByAdminId) && actor.managedByAdminId === landlordId;
+
+/** True when a Property Manager / Agency admin manages the given landlord account. */
+export async function isAgencyManagerOfLandlord(actor: Actor, landlordId: string): Promise<boolean> {
+  if (!landlordId || landlordId === actor.id) return false;
+  if (actor.role !== 'admin' && !actor.isAdmin && !actor.isSuperAdmin) return false;
+  const target = await db.query.users.findFirst({
+    where: and(eq(schema.users.uid, landlordId), eq(schema.users.managedByAdminId, actor.id)),
+    columns: { uid: true },
+  });
+  return Boolean(target);
+}
 
 const email = (value: string) => value.trim().toLowerCase();
 
@@ -80,6 +95,7 @@ export async function canViewUser(actor: Actor, target: UserRow): Promise<boolea
   if (target.uid === actor.id) return true;
   if (isSuperAdmin(actor)) return true;
   if (isAdmin(actor) && platformMatches(actor.platformId, target.platformId)) return true;
+  if (target.managedByAdminId && target.managedByAdminId === actor.id) return true;
   if (email(target.email) === email(actor.email)) return true;
 
   const ownedProperty = await db
@@ -100,18 +116,19 @@ export async function canViewUser(actor: Actor, target: UserRow): Promise<boolea
   return Boolean(invitedByActor);
 }
 
-/** Shared by INSERT and UPDATE — the original policies use the identical predicate for both. */
+/** Shared by INSERT and UPDATE — no admin or other user may ever modify a super admin's row. */
 export function canWriteUser(
   actor: Actor,
   row: { uid: string; platformId: string | null; isAdmin: boolean; isSuperAdmin: boolean; role: string },
 ): boolean {
+  if (row.isSuperAdmin && row.uid !== actor.id) return false;
   if (isSuperAdmin(actor)) return true;
-  if (isAdmin(actor) && platformMatches(actor.platformId, row.platformId)) return true;
+  if (isAdmin(actor) && !row.isSuperAdmin && !row.isAdmin && platformMatches(actor.platformId, row.platformId)) return true;
   return (
     row.uid === actor.id &&
     row.isSuperAdmin === false &&
     row.isAdmin === false &&
-    (['landlord', 'tenant', 'hunter'] as string[]).includes(row.role)
+    (['landlord', 'tenant', 'hunter', 'caretaker'] as string[]).includes(row.role)
   );
 }
 
@@ -125,6 +142,7 @@ export async function canManageBuilding(
   if (building.landlordId === actor.id) return true;
   if (isSuperAdmin(actor)) return true;
   if (isAdmin(actor) && platformMatches(actor.platformId, building.platformId)) return true;
+  if (await isAgencyManagerOfLandlord(actor, building.landlordId)) return true;
   return isBuildingManager(actor, building.id);
 }
 
@@ -136,9 +154,11 @@ type PropertyRow = typeof schema.properties.$inferSelect;
 export async function canViewProperty(actor: Actor, property: PropertyRow): Promise<boolean> {
   if (property.status === 'available') return true;
   if (property.landlordId === actor.id) return true;
+  if (isCaretakerOfLandlord(actor, property.landlordId)) return true;
   if (email(property.tenantId ?? '') === email(actor.email)) return true;
   if (isSuperAdmin(actor)) return true;
   if (isAdmin(actor) && platformMatches(actor.platformId, property.platformId)) return true;
+  if (await isAgencyManagerOfLandlord(actor, property.landlordId)) return true;
   return isPropertyManager(actor, property.id);
 }
 
@@ -149,6 +169,7 @@ export async function canManageProperty(
   if (property.landlordId === actor.id) return true;
   if (isSuperAdmin(actor)) return true;
   if (isAdmin(actor) && platformMatches(actor.platformId, property.platformId)) return true;
+  if (await isAgencyManagerOfLandlord(actor, property.landlordId)) return true;
   return isPropertyManager(actor, property.id);
 }
 
@@ -195,6 +216,7 @@ type MaintenanceRow = typeof schema.maintenanceRequests.$inferSelect;
 
 export async function canViewMaintenanceRequest(actor: Actor, row: MaintenanceRow): Promise<boolean> {
   if (row.tenantId === actor.id || row.landlordId === actor.id) return true;
+  if (isCaretakerOfLandlord(actor, row.landlordId)) return true;
   if (isSuperAdmin(actor)) return true;
   return isPropertyManager(actor, row.propertyId);
 }
@@ -208,10 +230,33 @@ export async function canUpdateMaintenanceRequest(
   row: { landlordId: string; propertyId: string; platformId: string | null },
 ): Promise<boolean> {
   if (row.landlordId === actor.id) return true;
+  if (isCaretakerOfLandlord(actor, row.landlordId)) return true;
   if (isSuperAdmin(actor)) return true;
   if (isAdmin(actor) && platformMatches(actor.platformId, row.platformId)) return true;
+  if (await isAgencyManagerOfLandlord(actor, row.landlordId)) return true;
   return isPropertyManager(actor, row.propertyId);
 }
+
+// ---------------------------------------------------------------------------
+// caretaker_reports — caretakers file reports to their landlord; landlords and
+// platform/super admins review, acknowledge, and resolve them.
+// ---------------------------------------------------------------------------
+export const canViewCaretakerReport = (
+  actor: Actor,
+  row: { landlordId: string; caretakerId: string; platformId: string | null },
+) =>
+  row.landlordId === actor.id ||
+  row.caretakerId === actor.id ||
+  isSuperAdmin(actor) ||
+  (isAdmin(actor) && platformMatches(actor.platformId, row.platformId));
+
+export const canUpdateCaretakerReport = (
+  actor: Actor,
+  row: { landlordId: string; platformId: string | null },
+) =>
+  row.landlordId === actor.id ||
+  isSuperAdmin(actor) ||
+  (isAdmin(actor) && platformMatches(actor.platformId, row.platformId));
 
 // ---------------------------------------------------------------------------
 // rentPayments — tenants have NO write access at all (mutations are landlord/
@@ -224,6 +269,7 @@ export async function canViewRentPayment(actor: Actor, row: RentPaymentRow): Pro
   if (email(row.tenantId) === email(actor.email) || row.tenantId === actor.id) return true;
   if (isSuperAdmin(actor)) return true;
   if (isAdmin(actor) && platformMatches(actor.platformId, row.platformId)) return true;
+  if (await isAgencyManagerOfLandlord(actor, row.landlordId)) return true;
   return isPropertyManager(actor, row.propertyId);
 }
 
@@ -234,6 +280,7 @@ export async function canManageRentPayment(
   if (row.landlordId === actor.id) return true;
   if (isSuperAdmin(actor)) return true;
   if (isAdmin(actor) && platformMatches(actor.platformId, row.platformId)) return true;
+  if (await isAgencyManagerOfLandlord(actor, row.landlordId)) return true;
   return isPropertyManager(actor, row.propertyId);
 }
 
@@ -266,6 +313,7 @@ export async function canManageExpense(
   if (row.landlordId === actor.id) return true;
   if (isSuperAdmin(actor)) return true;
   if (isAdmin(actor) && platformMatches(actor.platformId, row.platformId)) return true;
+  if (await isAgencyManagerOfLandlord(actor, row.landlordId)) return true;
   return row.propertyId !== null && (await isPropertyManager(actor, row.propertyId));
 }
 
@@ -299,9 +347,14 @@ export async function canSendNotification(
     .select({ id: schema.properties.id })
     .from(schema.properties)
     .leftJoin(schema.propertyManagers, eq(schema.propertyManagers.propertyId, schema.properties.id))
+    .leftJoin(schema.users, eq(schema.users.uid, schema.properties.landlordId))
     .where(
       and(
-        or(eq(schema.properties.landlordId, actor.id), eq(schema.propertyManagers.userId, actor.id)),
+        or(
+          eq(schema.properties.landlordId, actor.id),
+          eq(schema.propertyManagers.userId, actor.id),
+          eq(schema.users.managedByAdminId, actor.id),
+        ),
         sql`lower(coalesce(${schema.properties.tenantId}, '')) = ${recipient}`,
       ),
     )
@@ -312,9 +365,14 @@ export async function canSendNotification(
     .select({ id: schema.rentPayments.id })
     .from(schema.rentPayments)
     .leftJoin(schema.propertyManagers, eq(schema.propertyManagers.propertyId, schema.rentPayments.propertyId))
+    .leftJoin(schema.users, eq(schema.users.uid, schema.rentPayments.landlordId))
     .where(
       and(
-        or(eq(schema.rentPayments.landlordId, actor.id), eq(schema.propertyManagers.userId, actor.id)),
+        or(
+          eq(schema.rentPayments.landlordId, actor.id),
+          eq(schema.propertyManagers.userId, actor.id),
+          eq(schema.users.managedByAdminId, actor.id),
+        ),
         sql`lower(${schema.rentPayments.tenantId}) = ${recipient}`,
       ),
     )
@@ -389,6 +447,7 @@ export async function canAdministerProperty(
   if (property.landlordId === actor.id) return true;
   if (isSuperAdmin(actor)) return true;
   if (isAdmin(actor) && platformMatches(actor.platformId, property.platformId)) return true;
+  if (await isAgencyManagerOfLandlord(actor, property.landlordId)) return true;
   return isPropertyCoOwner(actor, property.id);
 }
 

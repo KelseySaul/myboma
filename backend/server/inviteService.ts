@@ -10,9 +10,12 @@ import * as schema from '../db/schema/index.js';
 import {appBaseUrl} from './http/config.ts';
 import {addPlatformMembership, membershipRoleFor} from './memberships.ts';
 import {buildInviteEmail, sendEmail} from './services/email.ts';
+import {ensureAccountLifecycleColumns} from './services/accountLifecycleSchema.ts';
 import {
   INVITE_IDENTIFIER_PREFIX,
+  beginInviteVerifiedSignup,
   buildInviteSignupBody,
+  endInviteVerifiedSignup,
   generateInviteToken,
   inviteExpiry,
   inviteIdentifier,
@@ -81,8 +84,15 @@ export const lookupInvite = async (token: unknown): Promise<LookupResult> => {
 
 /** Gives an account everything its invitation promised: role, platform, profile fields, leases. */
 export const applyInvitationToAccount = async (uid: string, payload: InvitePayload, details: {name: string; phone?: string | null}) => {
+  await ensureAccountLifecycleColumns();
   const isAdmin = payload.role === 'admin';
-  const {subscriptionExpiresAt, ...profile} = payload.profile ?? {};
+  const {subscriptionExpiresAt, propertyIds, ...profile} = payload.profile ?? {};
+  const managedByAdminId =
+    profile.managedByAdminId !== undefined
+      ? profile.managedByAdminId
+      : payload.role === 'caretaker'
+        ? payload.landlordId
+        : undefined;
   await db
     .update(schema.users)
     .set({
@@ -92,7 +102,10 @@ export const applyInvitationToAccount = async (uid: string, payload: InvitePaylo
       displayName: details.name || payload.displayName || 'User',
       phone: details.phone?.trim() || payload.phone || null,
       mustChangePassword: false,
+      registrationSource: 'invited',
+      invitedByUserId: payload.invitedBy ?? payload.landlordId ?? null,
       ...profile,
+      ...(managedByAdminId !== undefined ? {managedByAdminId} : {}),
       ...(subscriptionExpiresAt !== undefined
         ? {subscriptionExpiresAt: subscriptionExpiresAt ? new Date(subscriptionExpiresAt) : null}
         : {}),
@@ -100,6 +113,22 @@ export const applyInvitationToAccount = async (uid: string, payload: InvitePaylo
     .where(eq(schema.users.uid, uid));
 
   await addPlatformMembership(payload.platformId, uid, isAdmin ? 'admin' : membershipRoleFor({role: payload.role}));
+
+  // If a landlord invited a caretaker with specific properties assigned, link them in property_managers.
+  if (payload.role === 'caretaker' && payload.landlordId && Array.isArray(propertyIds) && propertyIds.length > 0) {
+    const ownedProperties = await db
+      .select({id: schema.properties.id})
+      .from(schema.properties)
+      .where(eq(schema.properties.landlordId, payload.landlordId));
+    const ownedSet = new Set(ownedProperties.map((p) => p.id));
+    const validIds = propertyIds.filter((id) => ownedSet.has(id));
+    for (const propertyId of validIds) {
+      await db
+        .insert(schema.propertyManagers)
+        .values({propertyId, userId: uid, landlordId: payload.landlordId, role: 'manager'})
+        .onConflictDoNothing();
+    }
+  }
 
   await db
     .update(schema.leases)
@@ -141,9 +170,17 @@ export const acceptInvite = async (input: {token: string; name: string; phone?: 
   });
   if (existing) throw new InviteError(409, 'This email already has an account. Sign in instead.');
 
-  const created = await auth.api.signUpEmail({
-    body: buildInviteSignupBody(payload, input) as Parameters<typeof auth.api.signUpEmail>[0]['body'],
-  });
+  // Opening the single-use invite link from their inbox already proved email ownership,
+  // so suppress Better-Auth's redundant sign-up verification email during creation.
+  let created;
+  beginInviteVerifiedSignup(payload.email);
+  try {
+    created = await auth.api.signUpEmail({
+      body: buildInviteSignupBody(payload, input) as Parameters<typeof auth.api.signUpEmail>[0]['body'],
+    });
+  } finally {
+    endInviteVerifiedSignup(payload.email);
+  }
   const uid = created.user.id;
 
   await db.update(schema.authUser).set({emailVerified: true}).where(eq(schema.authUser.id, uid));

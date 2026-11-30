@@ -12,6 +12,9 @@ interface State {
   error: Error | null;
 }
 
+const STALE_MODULE_RE = /does not provide an export named|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i;
+const RELOAD_KEY = 'myboma:stale-module-reload';
+
 export default class ErrorBoundary extends React.Component<Props, State> {
   constructor(props: Props) {
     super(props);
@@ -27,6 +30,29 @@ export default class ErrorBoundary extends React.Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error:', error, errorInfo);
+    // A new deploy (or a dev-server hot reload) can leave the browser holding stale modules,
+    // e.g. "does not provide an export named …" or "Failed to fetch dynamically imported module".
+    // Reload once to pick up the fresh code instead of showing an error screen.
+    if (STALE_MODULE_RE.test(error?.message || '')) {
+      try {
+        if (!sessionStorage.getItem(RELOAD_KEY)) {
+          sessionStorage.setItem(RELOAD_KEY, '1');
+          window.location.reload();
+        }
+      } catch {
+        /* storage blocked: fall through to the error screen */
+      }
+    }
+  }
+
+  public componentDidMount() {
+    window.setTimeout(() => {
+      try {
+        sessionStorage.removeItem(RELOAD_KEY);
+      } catch {
+        /* ignore */
+      }
+    }, 10_000);
   }
 
   public render() {
@@ -50,13 +76,15 @@ export default class ErrorBoundary extends React.Component<Props, State> {
               </div>
               <CardTitle className="text-xl font-bold text-zinc-900">Something went wrong</CardTitle>
               <CardDescription>
-                We encountered an error while processing your request.
+                This page hit a problem. Reloading usually fixes it — your data is safe.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="rounded-md bg-zinc-100 p-4 font-mono text-xs text-zinc-700">
-                {errorMessage}
-              </div>
+              {import.meta.env.DEV && (
+                <div className="rounded-md bg-zinc-100 p-4 font-mono text-xs text-zinc-700">
+                  {errorMessage}
+                </div>
+              )}
               <Button 
                 className="w-full" 
                 onClick={() => window.location.reload()}

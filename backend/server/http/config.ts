@@ -4,16 +4,56 @@ import {isEmailConfigured} from '../services/email.ts';
 export const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3002);
 export const isProduction = process.env.NODE_ENV === 'production';
 export const defaultCorsOrigins = 'http://localhost:5173,http://localhost:4173';
-export const officialAppUrl = 'https://myboma.kelseysaul.dev';
+export const officialAppUrl = 'https://myboma.org';
 
-// The previous public Render hostname is still safe for API transport, but must not
-// be used in user-facing links or stored file URLs: it is a different browser origin
-// from the official site and causes its image resources to be blocked.
-const isLegacyRenderUrl = (value?: string) => Boolean(value && /(^|\/\/)myboma\.onrender\.com\/?$/i.test(value.trim()));
+// Legacy hostnames (Render preview or earlier custom domain) must never be used in
+// user-facing links, payment callbacks, or stored file URLs in production.
+const LEGACY_HOSTS_RE = /(^|\/\/)(myboma\.onrender\.com|myboma\.kelseysaul\.dev)(\/|$)/i;
+export const isLegacyHostUrl = (value?: string | null) => Boolean(value && LEGACY_HOSTS_RE.test(value.trim()));
+
 export const appBaseUrl =
-  isProduction && (!process.env.APP_BASE_URL || isLegacyRenderUrl(process.env.APP_BASE_URL))
+  isProduction && (!process.env.APP_BASE_URL || isLegacyHostUrl(process.env.APP_BASE_URL))
     ? officialAppUrl
-    : process.env.APP_BASE_URL || `http://localhost:${PORT}`;
+    : (process.env.APP_BASE_URL || `http://localhost:${PORT}`).replace(/\/+$/, '');
+
+/**
+ * Resolves a callback/webhook URL from env, automatically rewriting legacy domains
+ * (e.g. myboma.kelseysaul.dev or myboma.onrender.com) to https://myboma.org in production.
+ */
+export const canonicalCallbackUrl = (rawEnvValue: string | undefined | null, fallbackPath: string): string => {
+  const cleanPath = fallbackPath.startsWith('/') ? fallbackPath : `/${fallbackPath}`;
+  const trimmed = (rawEnvValue || '').trim();
+  const isPlaceholder = !trimmed || /^your[-_]/i.test(trimmed) || trimmed.includes('your-domain.com');
+  if (isPlaceholder) {
+    return `${appBaseUrl.replace(/\/+$/, '')}${cleanPath}`;
+  }
+  if (isProduction && isLegacyHostUrl(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return `${officialAppUrl}${parsed.pathname}${parsed.search}`;
+    } catch {
+      return `${officialAppUrl}${cleanPath}`;
+    }
+  }
+  return trimmed;
+};
+
+/**
+ * Builds an account-scoped link so clicking "Open MyBoma" from any email opens that
+ * exact user's account (and forces a clean account switch if another user is signed in).
+ */
+export const buildAccountPortalUrl = (
+  email: string,
+  options?: {tab?: string; baseUrl?: string},
+): string => {
+  const base = (options?.baseUrl || appBaseUrl).replace(/\/+$/, '');
+  const params = new URLSearchParams();
+  const normalized = email.trim().toLowerCase();
+  if (normalized) params.set('account', normalized);
+  if (options?.tab) params.set('tab', options.tab);
+  const qs = params.toString();
+  return qs ? `${base}/?${qs}` : base;
+};
 
 export const buildDeploymentOrigins = (): string[] => {
   const origins = new Set<string>();
@@ -56,7 +96,7 @@ export const nonSecretConfigStatus = () => ({
   pesapal: Boolean(
     process.env.PESAPAL_CONSUMER_KEY &&
       process.env.PESAPAL_CONSUMER_SECRET &&
-      (process.env.PESAPAL_NOTIFICATION_ID || process.env.PESAPAL_IPN_URL),
+      !/^your[-_]/i.test(process.env.PESAPAL_CONSUMER_KEY),
   ),
   mpesa: Boolean(
     process.env.MPESA_CONSUMER_KEY &&

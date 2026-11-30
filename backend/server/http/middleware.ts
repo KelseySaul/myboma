@@ -96,10 +96,12 @@ export const hasActiveSubscription = (profile: UserProfileRecord) =>
   profile.subscriptionStatus === 'active' &&
   (!profile.subscriptionExpiresAt || new Date(profile.subscriptionExpiresAt).getTime() > Date.now());
 
-/** Pro Plus "agency admin": role 'admin' earned by a paid, unexpired Pro Plus plan (not a platform admin). */
+/** Pro Plus / Agency "property manager": role 'admin' earned by an active paid agency plan (not a staff admin). */
 export const isAgencyAdmin = (profile: UserProfileRecord) =>
   profile.role === 'admin' &&
-  parseSubscriptionPlan(profile.subscriptionPlan)?.tier === 'proplus' &&
+  !profile.isAdmin &&
+  !profile.isSuperAdmin &&
+  !isFreePlan(profile.subscriptionPlan) &&
   hasActiveSubscription(profile);
 
 /** Unit limit for the caller's plan; null = unlimited. Platform admins are unlimited. */
@@ -107,14 +109,24 @@ export const unitLimitFor = (profile: UserProfileRecord): number | null => {
   if (profile.isSuperAdmin || profile.isAdmin) return null;
   const parsed = parseSubscriptionPlan(profile.subscriptionPlan);
   if (!parsed || !hasActiveSubscription(profile)) return 0;
-  return SUBSCRIPTION_TIERS[parsed.tier].features.maxListings;
+  const builtIn = SUBSCRIPTION_TIERS[parsed.tier as keyof typeof SUBSCRIPTION_TIERS];
+  return builtIn ? builtIn.features.maxListings : null;
 };
 
-/** Free-plan landlords get a single house unit and cannot create buildings. Platform admins never are. */
+/** Building limit for the caller's plan; null = unlimited. Platform admins are unlimited. */
+export const buildingLimitFor = (profile: UserProfileRecord): number | null => {
+  if (profile.isSuperAdmin || profile.isAdmin) return null;
+  const parsed = parseSubscriptionPlan(profile.subscriptionPlan);
+  if (!parsed || !hasActiveSubscription(profile)) return 0;
+  const builtIn = SUBSCRIPTION_TIERS[parsed.tier as keyof typeof SUBSCRIPTION_TIERS];
+  return builtIn ? builtIn.features.maxBuildings : null;
+};
+
+/** Free-plan landlords get up to 2 units and 1 building. Platform admins never are. */
 export const isOnFreePlan = (profile: UserProfileRecord) =>
   !profile.isSuperAdmin && !profile.isAdmin && isFreePlan(profile.subscriptionPlan);
 
-export const FREE_PLAN_BUILDING_ERROR = 'The free plan covers one house unit without buildings. Upgrade your plan to add buildings.';
+export const FREE_PLAN_BUILDING_ERROR = 'Your current plan building limit has been reached. Upgrade your plan to add more buildings.';
 
 export const requireAuth = asyncHandler(async (req, res, next) => {
   // Native clients send `Authorization: Bearer <token>` (resolved by the bearer
@@ -169,6 +181,10 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
       res.status(404).json({error: 'Impersonated user not found'});
       return;
     }
+    if (target.isSuperAdmin) {
+      res.status(403).json({error: 'Super admin accounts cannot be impersonated.'});
+      return;
+    }
     req.impersonator = profile;
     profile = target as unknown as UserProfileRecord;
   }
@@ -176,6 +192,10 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
   req.authUser = {id: session.user.id, email: session.user.email};
   req.profile = profile;
   req.clientKind = getClientKind(req);
+  // Strict per-user cache isolation: never allow browsers or proxies to reuse an
+  // authenticated API response across accounts or sessions.
+  res.setHeader('Cache-Control', 'no-store, private');
+  res.setHeader('Vary', 'Cookie, Authorization');
   Sentry.setUser({id: session.user.id});
 
   // Database-enforced tenant boundary (backend/migrations/08-row-level-security.sql): the rest
@@ -257,11 +277,48 @@ export const apiLimiter = limiter('apiLimiter', {
 });
 
 export const credentialLimiter = limiter('credentialLimiter', {
-  windowMs: 5 * MINUTE,
-  limit: 10,
-  // Successful sign-ins do not count, so only repeated wrong passwords get blocked.
+  windowMs: 15 * MINUTE,
+  limit: 8,
+  // Successful sign-ins do not count here; repeated failed passwords / bad tokens are blocked.
   skipSuccessfulRequests: true,
-  error: 'Too many sign-in attempts. Please wait 5 minutes and try again.',
+  error: 'Too many failed sign-in attempts. Please wait 15 minutes and try again.',
+});
+
+/** Hard ceiling on total sign-in / sign-up bursts from a single IP (even if some succeed). */
+export const signInBurstLimiter = limiter('signInBurstLimiter', {
+  windowMs: 15 * MINUTE,
+  limit: 20,
+  error: 'Too many authentication requests from your connection. Please wait a few minutes and try again.',
+});
+
+/**
+ * Strict cap on verification emails, password-reset links, and OTP code exchanges.
+ * Crucially does NOT skip successful (200) responses, preventing inbox/SMS bombing.
+ */
+export const codeResendLimiter = limiter('codeResendLimiter', {
+  windowMs: 10 * MINUTE,
+  limit: 4,
+  error: 'Too many verification or reset code requests. Please wait 10 minutes before requesting another code.',
+});
+
+export const codeResendHourlyLimiter = limiter('codeResendHourlyLimiter', {
+  windowMs: 60 * MINUTE,
+  limit: 10,
+  error: 'Hourly limit reached for verification and reset codes. Please try again in an hour.',
+});
+
+export const inviteResendLimiter = limiter('inviteResendLimiter', {
+  windowMs: 15 * MINUTE,
+  limit: 5,
+  key: 'session',
+  error: 'Too many invitation resends in a short time. Please wait 15 minutes and try again.',
+});
+
+export const reminderLimiter = limiter('reminderLimiter', {
+  windowMs: 15 * MINUTE,
+  limit: 15,
+  key: 'session',
+  error: 'Too many rent reminders sent recently. Please wait a few minutes before sending more.',
 });
 
 export const publicLimiter = limiter('publicLimiter', {

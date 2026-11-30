@@ -24,12 +24,19 @@ export interface UserProfileRecord {
   displayName?: string;
   role?: string;
   platformId?: string | null;
+  managedByAdminId?: string | null;
   phone?: string | null;
+  avatarUrl?: string | null;
   isAdmin?: boolean;
   isSuperAdmin?: boolean;
   stripeAccountId?: string | null;
   mpesaSettlementPhone?: string | null;
   mpesaSettlementShortCode?: string | null;
+  mpesaAccountType?: string | null;
+  mpesaPaybillNumber?: string | null;
+  mpesaPaybillAccount?: string | null;
+  mpesaTillNumber?: string | null;
+  rentOnlineCheckoutEnabled?: boolean;
   subscriptionPlan?: string | null;
   subscriptionStatus?: string | null;
   subscriptionExpiresAt?: string | null;
@@ -43,10 +50,14 @@ export const toActor = (profile: UserProfileRecord): Actor => ({
   isAdmin: Boolean(profile.isAdmin),
   isSuperAdmin: Boolean(profile.isSuperAdmin),
   platformId: profile.platformId ?? null,
+  managedByAdminId: profile.managedByAdminId ?? null,
 });
 
 export interface RentPaymentRecord {
   id: string;
+  leaseId?: string | null;
+  invoiceType?: string | null;
+  depositPortion?: number | string | null;
   paymentMetadata?: Record<string, unknown> | null;
   tenantId: string;
   propertyId: string;

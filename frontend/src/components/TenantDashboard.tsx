@@ -30,7 +30,7 @@ import {
   formatMoney,
   isOverdue,
   parseDate,
-  receiptDownload,
+  downloadRentReceipt,
   REPAIR_STATUS_LABELS,
   PRIORITY_LABELS,
   rentState,
@@ -96,10 +96,19 @@ export default function TenantDashboard({ profile, activeTab, setActiveTab }: Te
   );
   const property = dashboard?.property ?? null;
   const landlord = dashboard?.landlord ?? null;
+  const allLeases = dashboard?.leases ?? [];
   const lease = useMemo(() => {
-    const leases = dashboard?.leases ?? [];
-    return leases.find((l) => l.propertyId === property?.id && l.status === 'active') ?? leases.find((l) => l.propertyId === property?.id) ?? null;
-  }, [dashboard?.leases, property?.id]);
+    return allLeases.find((l) => l.propertyId === property?.id && l.status === 'active') ?? allLeases.find((l) => l.propertyId === property?.id) ?? null;
+  }, [allLeases, property?.id]);
+  const recentMoveOutSettlement = useMemo(() => {
+    return allLeases.find(
+      (l) =>
+        l.status === 'ended' &&
+        (Number(l.depositAmount || 0) > 0 ||
+          Number(l.depositDeductionsTotal || 0) > 0 ||
+          Number(l.depositRefundAmount || 0) > 0),
+    ) ?? null;
+  }, [allLeases]);
   const repairsEnabled = Boolean(dashboard?.repairsEnabled);
   const state = rentState(payments);
 
@@ -128,7 +137,7 @@ export default function TenantDashboard({ profile, activeTab, setActiveTab }: Te
       subtitle={heading.subtitle}
       action={
         tab === 'maintenance' && property && repairsEnabled ? (
-          <Button onClick={() => setRepairOpen(true)}>
+          <Button data-tour="tenant-report-repair" size="sm" onClick={() => setRepairOpen(true)}>
             <Plus /> Report a repair
           </Button>
         ) : undefined
@@ -140,6 +149,7 @@ export default function TenantDashboard({ profile, activeTab, setActiveTab }: Te
           property={property}
           landlord={landlord}
           lease={lease}
+          recentMoveOutSettlement={recentMoveOutSettlement}
           payments={payments}
           state={state}
           repairsEnabled={repairsEnabled}
@@ -196,21 +206,28 @@ export default function TenantDashboard({ profile, activeTab, setActiveTab }: Te
 
 function Shell({ title, subtitle, action, children }: { title: string; subtitle: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="db w-full min-w-0 pb-24 animate-in fade-in duration-300 sm:pb-10">
-      <header className="flex flex-col gap-4 border-b border-zinc-200 bg-white px-5 py-6 dark:border-zinc-800 dark:bg-zinc-900 sm:flex-row sm:items-end sm:justify-between md:px-8">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white md:text-3xl">{title}</h1>
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{subtitle}</p>
+    <div className="db w-full min-w-0 pb-20 animate-in fade-in duration-300 sm:pb-10">
+      <header className="flex flex-row items-center justify-between gap-3 border-b border-zinc-200/80 bg-white px-3.5 py-3 dark:border-white/[0.08] dark:bg-[#181922] sm:px-6 sm:py-5 md:px-8">
+        <div className="min-w-0">
+          <h1 className="truncate text-lg font-bold tracking-tight text-zinc-950 dark:text-white sm:text-2xl">{title}</h1>
+          <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400 sm:text-sm">{subtitle}</p>
         </div>
-        {action}
+        {action && <div className="shrink-0">{action}</div>}
       </header>
-      <div className="mx-auto w-full max-w-6xl px-5 pt-6 md:px-8">{children}</div>
+      <div className="mx-auto w-full max-w-6xl px-3 pt-3.5 sm:px-6 sm:pt-5 md:px-8">{children}</div>
     </div>
   );
 }
 
-function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-  return <section className={`rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900 sm:p-6 ${className}`}>{children}</section>;
+function Card({ children, className = '', ...rest }: { children: React.ReactNode; className?: string; 'data-tour'?: string }) {
+  return (
+    <section
+      {...rest}
+      className={`rounded-xl border border-zinc-200/85 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900 sm:rounded-2xl sm:p-5 ${className}`}
+    >
+      {children}
+    </section>
+  );
 }
 
 function EmptyState({ icon: Icon, title, body, children }: { icon: typeof Home; title: string; body: string; children?: React.ReactNode }) {
@@ -243,11 +260,84 @@ function DashboardSkeleton() {
 
 /* Home ------------------------------------------------------------------ */
 
+function depositStatusLabel(status?: TenantLease['depositStatus']) {
+  if (status === 'held') return 'Held (refundable)';
+  if (status === 'unpaid') return 'Due at move-in';
+  if (status === 'refunded') return 'Refunded';
+  if (status === 'partially_refunded') return 'Partially refunded';
+  if (status === 'forfeited') return 'Applied to deductions';
+  return null;
+}
+
+function MoveOutStatementCard({ settlement }: { settlement: TenantLease }) {
+  const deductions = Array.isArray(settlement.moveOutDeductions) ? settlement.moveOutDeductions : [];
+  const held = Number(settlement.depositAmount || 0);
+  const totalDed = Number(settlement.depositDeductionsTotal || 0);
+  const refund = Number(settlement.depositRefundAmount || 0);
+  const owed = Number(settlement.depositBalanceOwed || 0);
+  const refundStatus = settlement.depositRefundStatus;
+
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Move-out deposit settlement</p>
+          <h3 className="mt-1 text-base font-bold text-zinc-950 dark:text-white">
+            Ended {formatDate(settlement.endDate)}
+          </h3>
+        </div>
+        <span
+          className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+            refundStatus === 'refunded' || refundStatus === 'settled'
+              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+              : 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+          }`}
+        >
+          {refundStatus === 'refunded'
+            ? 'Deposit refunded'
+            : refundStatus === 'pending'
+              ? 'Refund pending'
+              : 'Settled'}
+        </span>
+      </div>
+
+      <dl className="mt-4 grid grid-cols-3 gap-3 rounded-xl bg-zinc-50 p-3.5 text-sm dark:bg-zinc-800/50">
+        <Detail label="Deposit held" value={formatMoney(held)} />
+        <Detail label="Deductions" value={totalDed > 0 ? `- ${formatMoney(totalDed)}` : formatMoney(0)} />
+        <Detail
+          label={owed > 0 ? 'Balance owed' : 'Net refund'}
+          value={owed > 0 ? formatMoney(owed) : formatMoney(refund)}
+        />
+      </dl>
+
+      {deductions.length > 0 && (
+        <ul className="mt-3 divide-y divide-zinc-100 rounded-xl border border-zinc-200/80 text-xs dark:divide-zinc-800 dark:border-zinc-800">
+          {deductions.map((d, idx) => (
+            <li key={d.id || idx} className="flex items-center justify-between gap-3 px-3.5 py-2">
+              <span className="text-zinc-700 dark:text-zinc-300">{d.description}</span>
+              <span className="font-semibold tabular-nums text-rose-600">- {formatMoney(d.amount)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {settlement.depositRefundReference && (
+        <p className="mt-3 text-xs text-zinc-500">
+          Refund reference: <span className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">{settlement.depositRefundReference}</span>
+          {settlement.depositRefundMethod ? ` (${settlement.depositRefundMethod.toUpperCase()})` : ''}
+        </p>
+      )}
+      {settlement.moveOutNotes && <p className="mt-2 text-xs text-zinc-500">Notes: {settlement.moveOutNotes}</p>}
+    </Card>
+  );
+}
+
 function HomeTab({
   profile,
   property,
   landlord,
   lease,
+  recentMoveOutSettlement,
   payments,
   state,
   repairsEnabled,
@@ -260,6 +350,7 @@ function HomeTab({
   property: TenantProperty | null;
   landlord: TenantLandlord | null;
   lease: TenantLease | null;
+  recentMoveOutSettlement: TenantLease | null;
   payments: RentPayment[];
   state: ReturnType<typeof rentState>;
   repairsEnabled: boolean;
@@ -270,20 +361,24 @@ function HomeTab({
 }) {
   if (!property) {
     return (
-      <EmptyState
-        icon={Home}
-        title="No home linked yet"
-        body={`When your landlord adds you to a lease using ${profile.email}, your home, rent and receipts appear here.`}
-      />
+      <div className="space-y-4">
+        <EmptyState
+          icon={Home}
+          title="No home linked yet"
+          body={`When your landlord adds you to a lease using ${profile.email}, your home, rent and receipts appear here.`}
+        />
+        {recentMoveOutSettlement && <MoveOutStatementCard settlement={recentMoveOutSettlement} />}
+      </div>
     );
   }
 
   const recent = payments.slice(0, 3);
+  const depBadge = depositStatusLabel(lease?.depositStatus);
 
   return (
     <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-        <RentCard state={state} landlord={landlord} phone={profile.phone} onPaid={onPaid} />
+        <RentCard state={state} landlord={landlord} property={property} phone={profile.phone} onPaid={onPaid} />
 
         <Card>
           <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Your home</p>
@@ -293,7 +388,25 @@ function HomeTab({
           </p>
           <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-zinc-100 pt-5 text-sm dark:border-zinc-800">
             <Detail label="Monthly rent" value={lease ? formatMoney(lease.rentAmount) : '—'} />
-            <Detail label="Deposit" value={lease && Number(lease.depositAmount) > 0 ? formatMoney(lease.depositAmount ?? 0) : '—'} />
+            <div>
+              <dt className="text-xs text-zinc-500">Security deposit</dt>
+              <dd className="mt-0.5 font-semibold text-zinc-950 dark:text-white">
+                {lease && Number(lease.depositAmount) > 0 ? formatMoney(lease.depositAmount ?? 0) : '—'}
+              </dd>
+              {depBadge && Number(lease?.depositAmount) > 0 && (
+                <span
+                  className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    lease?.depositStatus === 'held'
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      : lease?.depositStatus === 'unpaid'
+                        ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                        : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                  }`}
+                >
+                  {depBadge}
+                </span>
+              )}
+            </div>
             <Detail label="Lease started" value={formatDate(lease?.startDate)} />
             <Detail label="Lease ends" value={lease?.endDate ? formatDate(lease.endDate) : 'No end date'} />
           </dl>
@@ -375,11 +488,13 @@ function Detail({ label, value }: { label: string; value: string }) {
 function RentCard({
   state,
   landlord,
+  property,
   phone,
   onPaid,
 }: {
   state: ReturnType<typeof rentState>;
   landlord: TenantLandlord | null;
+  property: TenantProperty | null;
   phone?: string;
   onPaid: () => void;
 }) {
@@ -395,10 +510,10 @@ function RentCard({
 
   if (state.kind === 'paid' || state.kind === 'verifying') {
     return (
-      <Card className="flex flex-col justify-center bg-zinc-950 text-white dark:bg-zinc-900">
-        <CheckCircle2 className="h-7 w-7" />
-        <h2 className="mt-3 text-2xl font-bold">{state.kind === 'paid' ? 'You are all paid up' : 'Payment being checked'}</h2>
-        <p className="mt-1 text-sm text-zinc-300">
+      <Card data-tour="tenant-rent-card" className="flex flex-col justify-center !border-zinc-800 !bg-[#14141A] text-white">
+        <CheckCircle2 className="h-6 w-6 text-violet-300" />
+        <h2 className="mt-2.5 text-xl font-bold sm:text-2xl">{state.kind === 'paid' ? 'You are all paid up' : 'Payment being checked'}</h2>
+        <p className="mt-1 text-xs leading-5 text-zinc-300 sm:text-sm">
           {state.kind === 'paid'
             ? 'Nothing is due right now. We will remind you before your next rent is due.'
             : `Your landlord is confirming your payment of ${formatMoney(state.payment.amount)}.`}
@@ -409,15 +524,23 @@ function RentCard({
 
   const overdue = state.kind === 'overdue';
   const amount = overdue ? state.total : state.payment.amount;
+  const depositPortion = Number(state.payment.depositPortion ?? 0);
+  const isMoveIn = state.payment.invoiceType === 'move_in' && depositPortion > 0;
+  const rentPortion = Math.max(0, Number(state.payment.amount) - depositPortion);
+
   return (
-    <Card className={overdue ? 'border-rose-300 dark:border-rose-900' : ''}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">{overdue ? 'Overdue rent' : 'Next rent'}</p>
-          <p className="mt-2 text-4xl font-bold tabular-nums tracking-tight text-zinc-950 dark:text-white">{formatMoney(amount)}</p>
+    <Card data-tour="tenant-rent-card" className={overdue ? 'border-rose-300 dark:border-rose-900' : ''}>
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+            {isMoveIn ? 'Move-in rent & deposit' : overdue ? 'Overdue rent' : 'Next rent'}
+          </p>
+          <p className="mt-1 whitespace-nowrap text-2xl font-bold tabular-nums tracking-tight text-zinc-950 dark:text-white sm:mt-2 sm:text-4xl">
+            {formatMoney(amount)}
+          </p>
         </div>
         <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+          className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold ${
             overdue
               ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
               : state.days <= 3
@@ -425,12 +548,18 @@ function RentCard({
                 : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
           }`}
         >
-          {overdue ? <AlertCircle className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
+          {overdue ? <AlertCircle className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
           {overdue ? `${state.days} day${state.days === 1 ? '' : 's'} late` : dueLabel(state.days)}
         </span>
       </div>
-      <p className="mt-2 flex items-center gap-1.5 text-sm text-zinc-500">
-        <CalendarDays className="h-4 w-4" />
+      {isMoveIn && (
+        <div className="mt-2.5 rounded-xl border border-violet-200/80 bg-violet-50/70 px-3 py-2 text-xs text-violet-950 dark:border-violet-500/25 dark:bg-violet-500/10 dark:text-violet-200">
+          Includes <strong>{formatMoney(depositPortion)}</strong> refundable security deposit +{' '}
+          <strong>{formatMoney(rentPortion)}</strong> first month rent. The deposit is refunded at move-out after inspection.
+        </div>
+      )}
+      <p className="mt-1.5 flex items-center gap-1.5 text-xs text-zinc-500 sm:mt-2 sm:text-sm">
+        <CalendarDays className="h-3.5 w-3.5 shrink-0" />
         {overdue
           ? `${state.count} unpaid invoice${state.count === 1 ? '' : 's'}, oldest due ${formatDate(state.payment.dueDate)}`
           : `Due ${formatDate(state.payment.dueDate)}`}
@@ -438,8 +567,8 @@ function RentCard({
       {overdue && state.count > 1 && (
         <p className="mt-1 text-xs text-zinc-500">Pay the oldest invoice first: {formatMoney(state.payment.amount)}.</p>
       )}
-      <div className="mt-6">
-        <PayRent payment={state.payment} landlord={landlord} defaultPhone={phone} onSubmitted={onPaid} />
+      <div className="mt-4 sm:mt-5">
+        <PayRent payment={state.payment} landlord={landlord} property={property} defaultPhone={phone} onSubmitted={onPaid} />
       </div>
     </Card>
   );
@@ -462,7 +591,7 @@ function PaymentRow({
 }) {
   const late = isOverdue(payment);
   const status = late && payment.status !== 'paid' ? 'Overdue' : STATUS_LABELS[payment.status];
-  const receipt = payment.status === 'paid' ? receiptDownload(payment, profile.displayName || profile.email, profile.email, property?.title) : null;
+  const canDownloadReceipt = payment.status === 'paid';
 
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -477,7 +606,7 @@ function PaymentRow({
         <span
           className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
             payment.status === 'paid'
-              ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+              ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-600/20 dark:bg-violet-500/20 dark:text-violet-300'
               : late
                 ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
                 : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
@@ -485,16 +614,18 @@ function PaymentRow({
         >
           {status}
         </span>
-        {!compact && receipt && (
-          <a
-            href={receipt.href}
-            download={receipt.fileName}
-            target={receipt.fileName ? undefined : '_blank'}
-            rel="noreferrer"
+        {!compact && canDownloadReceipt && (
+          <button
+            type="button"
+            onClick={() =>
+              downloadRentReceipt(payment, profile.displayName || profile.email, profile.email, property?.title).catch(() =>
+                toast.error('Could not create the receipt PDF. Please try again.'),
+              )
+            }
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800"
           >
             <Download className="h-3.5 w-3.5" /> Receipt
-          </a>
+          </button>
         )}
         {action}
       </div>
@@ -600,6 +731,7 @@ function PaymentsTab({
             <PayRent
               payment={paying}
               landlord={landlord}
+              property={property}
               defaultPhone={profile.phone}
               onSubmitted={() => {
                 setPaying(null);

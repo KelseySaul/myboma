@@ -8,13 +8,14 @@ import { rootDb as db } from '../db/client.js';
 import * as schema from '../db/schema/index.js';
 import {sendEmail} from './services/email.ts';
 import {deploymentOrigins} from './http/config.ts';
-import {resolveSignupProfile} from './invitePolicy.ts';
+import {resolveSignupProfile, shouldSkipVerificationEmail} from './invitePolicy.ts';
+import {ensureAccountLifecycleColumns} from './services/accountLifecycleSchema.ts';
 
 // Roles a person may pick for themselves at signup. 'admin' is deliberately absent:
 // admin rights are only ever granted by a super admin (provisioning / role endpoint)
 // or by an admin invitation once the invitee has proven ownership of the mailbox.
 const SELF_SIGNUP_ROLES = ['landlord', 'tenant', 'hunter'] as const;
-type Role = (typeof SELF_SIGNUP_ROLES)[number] | 'admin';
+type Role = (typeof SELF_SIGNUP_ROLES)[number] | 'admin' | 'caretaker';
 
 /**
  * Ports supabase-setup.sql's handle_new_user() trigger: on every new auth user
@@ -57,6 +58,8 @@ async function seedProfileForNewAuthUser(
   const termsVersion = (requestBody?.terms_version as string | undefined) ?? null;
   const privacyVersion = (requestBody?.privacy_version as string | undefined) ?? null;
 
+  await ensureAccountLifecycleColumns();
+
   const existing = await db.query.users.findFirst({ where: eq(schema.users.uid, authUser.id) });
   if (existing) {
     // Mirrors the trigger's ON CONFLICT merge: never clobber values the profile already has.
@@ -72,9 +75,12 @@ async function seedProfileForNewAuthUser(
     return;
   }
 
+  const isInvitedSignup = Boolean(resolved.applyInvitation && invited);
+
   await db.insert(schema.users).values({
     uid: authUser.id,
     platformId: invitedPlatformId,
+    managedByAdminId: isInvitedSignup && invited?.role === 'caretaker' ? (invited.landlordId ?? null) : null,
     email: normalizedEmail,
     displayName,
     role: resolvedRole,
@@ -85,6 +91,8 @@ async function seedProfileForNewAuthUser(
     termsAcceptedAt: termsAcceptedAt ? new Date(termsAcceptedAt) : null,
     termsVersion,
     privacyVersion,
+    registrationSource: isInvitedSignup ? 'invited' : 'self_registered',
+    invitedByUserId: isInvitedSignup ? (invited?.landlordId ?? null) : null,
   });
 
   if (!resolved.linkLeases) return;
@@ -112,14 +120,26 @@ async function applyInvitationAfterVerification(authUser: { id: string; email?: 
     if (invited.role === 'admin') {
       await db
         .update(schema.users)
-        .set({ role: 'admin', isAdmin: true, platformId: invited.platformId ?? null })
+        .set({
+          role: 'admin',
+          isAdmin: true,
+          platformId: invited.platformId ?? null,
+          registrationSource: 'invited',
+          invitedByUserId: invited.landlordId ?? null,
+        })
         .where(eq(schema.users.uid, authUser.id));
-    } else if (profile.role === 'hunter' && (invited.role === 'tenant' || invited.role === 'landlord')) {
+    } else if (profile.role === 'hunter' && (invited.role === 'tenant' || invited.role === 'landlord' || invited.role === 'caretaker')) {
       // Only a plain account is upgraded; a role the person already earned (e.g. a paid
       // landlord) is never replaced by an invitation.
       await db
         .update(schema.users)
-        .set({ role: invited.role, platformId: profile.platformId ?? invited.platformId ?? null })
+        .set({
+          role: invited.role,
+          platformId: profile.platformId ?? invited.platformId ?? null,
+          registrationSource: 'invited',
+          invitedByUserId: invited.landlordId ?? null,
+          ...(invited.role === 'caretaker' && invited.landlordId ? { managedByAdminId: invited.landlordId } : {}),
+        })
         .where(eq(schema.users.uid, authUser.id));
     }
   }
@@ -157,15 +177,14 @@ export const auth = betterAuth({
         to: user.email,
         subject: 'Reset your MyBoma password',
         template: {
-          preheader: 'Use this link to choose a new password. It expires in one hour.',
+          preheader: 'The link expires in 1 hour.',
           heading: 'Reset your password',
-          paragraphs: ['We received a request to reset the password for your MyBoma account.'],
-          button: {label: 'Choose a new password', url},
-          closing: [
-            'This link works once and expires in one hour.',
-            "If you didn't ask for this, ignore this email. Your password stays the same.",
+          paragraphs: [
+            'Someone asked to reset the password for your MyBoma account. If that was you, use the button below to choose a new one. The link works once and expires in 1 hour.',
           ],
-          footerNote: 'You received this because a password reset was requested for this email address.',
+          button: {label: 'Choose a new password', url},
+          closing: ["If you didn't ask for this, ignore this email and your password stays the same."],
+          footerNote: `Sent to ${user.email} because a password reset was requested.`,
         },
       });
     },
@@ -174,16 +193,17 @@ export const auth = betterAuth({
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
     sendVerificationEmail: async ({ user, url }) => {
+      if (shouldSkipVerificationEmail(user.email, user.emailVerified)) return;
       await sendEmail({
         to: user.email,
         subject: 'Verify your MyBoma email',
         template: {
-          preheader: 'Confirm your email address to finish setting up MyBoma.',
+          preheader: 'Confirm your email to finish signing up.',
           heading: 'Confirm your email address',
-          paragraphs: ['Welcome to MyBoma. Confirm your email address to finish setting up your account.'],
-          button: {label: 'Verify email address', url},
-          closing: ['If you did not create a MyBoma account, you can safely ignore this email.'],
-          footerNote: 'You received this because an account was created with this email address.',
+          paragraphs: ['Please confirm this email address to finish creating your MyBoma account.'],
+          button: {label: 'Confirm email', url},
+          closing: ['If you did not sign up for MyBoma, you can ignore this email.'],
+          footerNote: `Sent to ${user.email} because an account was created with this address.`,
         },
       });
     },
@@ -191,7 +211,23 @@ export const auth = betterAuth({
       await applyInvitationAfterVerification(user);
     },
   },
+  rateLimit: {
+    enabled: true,
+    window: 60,
+    max: 30,
+    customRules: {
+      '/sign-in/email': { window: 60, max: 5 },
+      '/sign-up/email': { window: 300, max: 5 },
+      '/forget-password': { window: 300, max: 3 },
+      '/request-password-reset': { window: 300, max: 3 },
+      '/send-verification-email': { window: 300, max: 3 },
+      '/reset-password': { window: 300, max: 5 },
+    },
+  },
   session: {
+    // Keep remembered sessions signed in for 30 days and refresh daily on active use.
+    expiresIn: 60 * 60 * 24 * 30,
+    updateAge: 60 * 60 * 24,
     // Avoids a session-table round trip on every API request; revocation takes effect
     // within maxAge.
     cookieCache: { enabled: true, maxAge: 5 * 60 },
