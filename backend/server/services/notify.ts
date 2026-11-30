@@ -1,6 +1,12 @@
 import {eq, sql} from 'drizzle-orm';
 import {db, schema} from '../../db/client.ts';
 import type {RentPaymentRecord, UserProfileRecord} from '../types.ts';
+import {
+  DEDUCTION_CATEGORY_LABELS,
+  type DeductionCategory,
+  type MoveOutDeduction,
+  type MoveOutSettlementSummary,
+} from '../../../shared/depositSettlement.ts';
 import {appBaseUrl, buildAccountPortalUrl} from '../http/config.ts';
 import {buildOfficialReceiptAttachment, sendEmail} from './email.ts';
 
@@ -114,7 +120,11 @@ export const notifyRentPaymentSuccess = async ({
   property?: {title?: string; unitNumber?: string; location?: string} | null;
   providerReference?: string | null;
 }) => {
-  const amount = Number(payment.amount).toLocaleString('en-KE');
+  const totalNum = Number(payment.amount);
+  const depositPortionNum = Number(payment.depositPortion ?? 0);
+  const isMoveInInvoice = payment.invoiceType === 'move_in' && depositPortionNum > 0;
+  const rentPortionNum = isMoveInInvoice ? Math.max(0, totalNum - depositPortionNum) : totalNum;
+  const amount = totalNum.toLocaleString('en-KE');
   const formattedAmount = `KES ${amount}`;
   const propertyLabel = property?.title || property?.unitNumber || 'your unit';
   const tenantEmail = tenant?.email || payment.tenantId;
@@ -145,9 +155,16 @@ export const notifyRentPaymentSuccess = async ({
     /* manager lookup should never block receipts */
   }
 
+  const moveInBreakdownRows: [string, string][] = isMoveInInvoice
+    ? [
+        ['First month rent', `KES ${rentPortionNum.toLocaleString('en-KE')}`],
+        ['Refundable security deposit (held)', `KES ${depositPortionNum.toLocaleString('en-KE')}`],
+      ]
+    : [];
+
   const rentReceiptAttachment = buildOfficialReceiptAttachment({
     receiptNumber,
-    title: `Rent Payment — ${propertyLabel}`,
+    title: isMoveInInvoice ? `Move-In Rent & Deposit — ${propertyLabel}` : `Rent Payment — ${propertyLabel}`,
     recipientName: tenantName,
     recipientEmail: tenantEmail,
     accountType: 'Tenant',
@@ -160,9 +177,12 @@ export const notifyRentPaymentSuccess = async ({
       ['Landlord', landlord.displayName || landlord.email],
       ['Date paid', paidDateStr],
       ...(providerReference ? [['Reference', providerReference] as [string, string]] : []),
-      ['Amount paid', formattedAmount],
+      ...moveInBreakdownRows,
+      ['Total paid', formattedAmount],
     ],
-    footer: 'Official rent payment receipt issued via MyBoma.',
+    footer: isMoveInInvoice
+      ? 'Official move-in rent & refundable security deposit receipt issued via MyBoma.'
+      : 'Official rent payment receipt issued via MyBoma.',
   });
 
   const tasks: Promise<unknown>[] = [
@@ -271,4 +291,229 @@ export const notifyRentPaymentSuccess = async ({
   }
 
   await Promise.all(tasks);
+};
+
+const fmtKes = (n: number) => `KES ${Math.round(Number(n) || 0).toLocaleString('en-KE')}`;
+
+/**
+ * Emails an official printable Move-Out & Security Deposit Settlement Statement
+ * to the tenant, landlord, and managing property manager (if any).
+ */
+export const notifyMoveOutSettlement = async (input: {
+  leaseId: string;
+  propertyId: string;
+  propertyTitle: string;
+  propertyLocation?: string | null;
+  platformId?: string | null;
+  tenantEmail: string;
+  tenantName: string;
+  landlord: {uid: string; email: string; displayName?: string | null};
+  deductions: MoveOutDeduction[];
+  summary: MoveOutSettlementSummary;
+  refundStatus: string;
+  refundMethod?: string | null;
+  refundReference?: string | null;
+  moveOutNotes?: string | null;
+}) => {
+  const statementNumber = `MB-DEP-${input.leaseId.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase()}`;
+  const settledAt = new Date();
+  const dateStr = settledAt.toLocaleDateString('en-KE', {day: 'numeric', month: 'long', year: 'numeric'});
+  const methodLabel =
+    input.refundMethod === 'mpesa'
+      ? 'M-Pesa'
+      : input.refundMethod === 'bank'
+        ? 'Bank transfer'
+        : input.refundMethod === 'cash'
+          ? 'Cash'
+          : null;
+
+  const deductionRows: [string, string][] = input.deductions.map((d) => {
+    const catLabel = DEDUCTION_CATEGORY_LABELS[d.category as DeductionCategory] || 'Deduction';
+    return [`Less: ${catLabel} — ${d.description}`, `- ${fmtKes(d.amount)}`];
+  });
+
+  const refundStatusLabel =
+    input.summary.refundDue <= 0
+      ? input.summary.tenantOwes > 0
+        ? `Balance owed by tenant: ${fmtKes(input.summary.tenantOwes)}`
+        : 'Fully settled (no balance remaining)'
+      : input.refundStatus === 'refunded'
+        ? `Refunded${methodLabel ? ` via ${methodLabel}` : ''}${input.refundReference ? ` (Ref: ${input.refundReference})` : ''}`
+        : 'Pending refund disbursement';
+
+  const attachment = buildOfficialReceiptAttachment({
+    receiptNumber: statementNumber,
+    title: `Move-Out & Security Deposit Settlement — ${input.propertyTitle}`,
+    recipientName: input.tenantName,
+    recipientEmail: input.tenantEmail,
+    accountType: 'Tenant',
+    amountFormatted: input.summary.refundDue > 0 ? fmtKes(input.summary.refundDue) : fmtKes(0),
+    paidAt: settledAt,
+    rows: [
+      ['Property / unit', input.propertyTitle],
+      ...(input.propertyLocation ? [['Location', input.propertyLocation] as [string, string]] : []),
+      ['Tenant', input.tenantName],
+      ['Landlord', input.landlord.displayName || input.landlord.email],
+      ['Move-out date', dateStr],
+      ['Security deposit held', fmtKes(input.summary.depositHeld)],
+      ...deductionRows,
+      ['Total deductions', fmtKes(input.summary.totalDeductions)],
+      ['Net deposit refund due', fmtKes(input.summary.refundDue)],
+      ...(input.summary.tenantOwes > 0 ? [['Balance owed by tenant', fmtKes(input.summary.tenantOwes)] as [string, string]] : []),
+      ['Settlement status', refundStatusLabel],
+      ...(input.moveOutNotes ? [['Inspection notes', input.moveOutNotes] as [string, string]] : []),
+    ],
+    footer: 'Official move-out inspection & security deposit settlement statement issued via MyBoma.',
+  });
+
+  const headline =
+    input.summary.refundDue > 0
+      ? input.refundStatus === 'refunded'
+        ? `Deposit refund of ${fmtKes(input.summary.refundDue)} sent`
+        : `Deposit refund of ${fmtKes(input.summary.refundDue)} scheduled`
+      : input.summary.tenantOwes > 0
+        ? `Move-out settlement: ${fmtKes(input.summary.tenantOwes)} balance due`
+        : 'Move-out & deposit settlement complete';
+
+  const details: [string, string][] = [
+    ['Statement number', statementNumber],
+    ['Property', input.propertyTitle],
+    ['Security deposit held', fmtKes(input.summary.depositHeld)],
+    ['Total deductions', fmtKes(input.summary.totalDeductions)],
+    ['Net refund to tenant', fmtKes(input.summary.refundDue)],
+    ...(input.summary.tenantOwes > 0 ? [['Balance owed by tenant', fmtKes(input.summary.tenantOwes)] as [string, string]] : []),
+    ['Status', refundStatusLabel],
+  ];
+
+  const tasks: Promise<unknown>[] = [
+    insertNotification({
+      recipientEmail: input.tenantEmail.toLowerCase(),
+      platformId: input.platformId ?? null,
+      type: 'receipt',
+      title: 'Move-out deposit statement',
+      message: `${headline} for ${input.propertyTitle}. Held ${fmtKes(input.summary.depositHeld)}, deductions ${fmtKes(input.summary.totalDeductions)}, net refund ${fmtKes(input.summary.refundDue)}.`,
+      propertyId: input.propertyId,
+      read: false,
+      url: buildAccountPortalUrl(input.tenantEmail, {tab: 'dashboard'}),
+    }),
+    sendEmail({
+      to: input.tenantEmail,
+      subject: `Move-out & deposit settlement (${statementNumber}) — ${input.propertyTitle}`,
+      attachments: [attachment],
+      template: {
+        preheader: `${headline}. Official printable settlement statement attached.`,
+        heading: 'Move-out & deposit settlement',
+        paragraphs: [
+          `Your tenancy at ${input.propertyTitle} has ended and your security deposit calculation is complete. Your printable itemized settlement statement (${statementNumber}) is attached.`,
+        ],
+        callout: {
+          label: input.summary.tenantOwes > 0 ? 'Balance owed after deposit' : 'Net security deposit refund',
+          value: input.summary.tenantOwes > 0 ? fmtKes(input.summary.tenantOwes) : fmtKes(input.summary.refundDue),
+          sublabel: `${statementNumber} · ${refundStatusLabel}`,
+        },
+        details,
+        button: {label: 'Open your MyBoma account', url: buildAccountPortalUrl(input.tenantEmail, {tab: 'dashboard'})},
+        footerNote: 'Sent because your lease move-out settlement was finalized on MyBoma.',
+      },
+    }),
+    sendEmail({
+      to: input.landlord.email,
+      subject: `Move-out statement (${statementNumber}): ${input.tenantName} — ${input.propertyTitle}`,
+      attachments: [attachment],
+      template: {
+        preheader: `${input.tenantName} moved out of ${input.propertyTitle}. Settlement statement attached.`,
+        heading: 'Tenant move-out settlement recorded',
+        paragraphs: [
+          `${input.tenantName} has been moved out of ${input.propertyTitle} and the unit is now vacant. A copy of the itemized security deposit settlement (${statementNumber}) is attached for your records.`,
+        ],
+        callout: {
+          label: 'Net deposit refund',
+          value: fmtKes(input.summary.refundDue),
+          sublabel: `${statementNumber} · ${refundStatusLabel}`,
+        },
+        details,
+        button: {label: 'Open Tenants & Leases', url: buildAccountPortalUrl(input.landlord.email, {tab: 'tenants'})},
+        footerNote: 'Sent because you finalized a move-out settlement on MyBoma.',
+      },
+    }),
+  ];
+
+  await Promise.allSettled(tasks);
+};
+
+/**
+ * Emails official confirmation when a previously pending move-out security deposit refund is disbursed.
+ */
+export const notifyDepositRefundCompleted = async (input: {
+  leaseId: string;
+  propertyId: string;
+  propertyTitle: string;
+  platformId?: string | null;
+  tenantEmail: string;
+  tenantName: string;
+  landlord: {uid: string; email: string; displayName?: string | null};
+  refundAmount: number;
+  refundMethod: 'mpesa' | 'bank' | 'cash';
+  refundReference?: string | null;
+}) => {
+  const receiptNumber = `MB-REF-${input.leaseId.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase()}`;
+  const paidAt = new Date();
+  const dateStr = paidAt.toLocaleDateString('en-KE', {day: 'numeric', month: 'long', year: 'numeric'});
+  const methodLabel = input.refundMethod === 'mpesa' ? 'M-Pesa' : input.refundMethod === 'bank' ? 'Bank transfer' : 'Cash';
+  const formatted = fmtKes(input.refundAmount);
+
+  const attachment = buildOfficialReceiptAttachment({
+    receiptNumber,
+    title: `Security Deposit Refund Receipt — ${input.propertyTitle}`,
+    recipientName: input.tenantName,
+    recipientEmail: input.tenantEmail,
+    accountType: 'Tenant',
+    amountFormatted: formatted,
+    paidAt,
+    rows: [
+      ['Property / unit', input.propertyTitle],
+      ['Tenant', input.tenantName],
+      ['Landlord', input.landlord.displayName || input.landlord.email],
+      ['Refund date', dateStr],
+      ['Refund method', methodLabel],
+      ...(input.refundReference ? [['Reference', input.refundReference] as [string, string]] : []),
+      ['Amount refunded', formatted],
+    ],
+    footer: 'Official security deposit refund confirmation issued via MyBoma.',
+  });
+
+  await Promise.allSettled([
+    insertNotification({
+      recipientEmail: input.tenantEmail.toLowerCase(),
+      platformId: input.platformId ?? null,
+      type: 'receipt',
+      title: 'Security deposit refunded',
+      message: `Your security deposit refund of ${formatted} for ${input.propertyTitle} was sent via ${methodLabel}${input.refundReference ? ` (${input.refundReference})` : ''}.`,
+      propertyId: input.propertyId,
+      read: false,
+      url: buildAccountPortalUrl(input.tenantEmail, {tab: 'dashboard'}),
+    }),
+    sendEmail({
+      to: input.tenantEmail,
+      subject: `Deposit refund receipt (${receiptNumber}): ${formatted} — ${input.propertyTitle}`,
+      attachments: [attachment],
+      template: {
+        preheader: `${formatted} refunded via ${methodLabel}. Official receipt attached.`,
+        heading: 'Security deposit refunded',
+        paragraphs: [
+          `Your security deposit refund for ${input.propertyTitle} has been marked as sent via ${methodLabel}. Your official printable receipt (${receiptNumber}) is attached.`,
+        ],
+        callout: {label: 'Deposit refunded', value: formatted, sublabel: `${receiptNumber} · ${methodLabel}`},
+        details: [
+          ['Receipt number', receiptNumber],
+          ['Property', input.propertyTitle],
+          ['Method', methodLabel],
+          ...(input.refundReference ? [['Reference', input.refundReference] as [string, string]] : []),
+          ['Date', dateStr],
+        ],
+        button: {label: 'Open your MyBoma account', url: buildAccountPortalUrl(input.tenantEmail, {tab: 'dashboard'})},
+        footerNote: 'Sent because your security deposit refund was recorded on MyBoma.',
+      },
+    }),
+  ]);
 };

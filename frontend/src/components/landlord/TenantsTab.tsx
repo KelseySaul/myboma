@@ -1,20 +1,24 @@
 import { useMemo, useState } from 'react';
-import { Download, MoreVertical, Send, Trash2, UserMinus, UserPlus, Users } from 'lucide-react';
+import { CheckCircle2, Download, MoreVertical, Send, ShieldCheck, Trash2, UserMinus, UserPlus, Users } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Pagination, usePagination } from '@/components/ui/pagination';
-import type { Tenant } from './types';
+import type { Lease, Tenant } from './types';
 import { ActionButton, EmptyBlock, FilterChips, Panel, SearchInput, StatusPill, kes, shortDate } from './ui';
 
 type Filter = 'all' | 'active' | 'invited' | 'overdue';
 
 interface TenantsTabProps {
   tenants: Tenant[];
+  endedLeases?: Lease[];
+  tenantName?: (email: string) => string;
+  propertyName?: (id: string) => string;
   isBusy: (key: string) => boolean;
   onInvite: () => void;
   onResend: (tenant: Tenant) => void;
   onAssign: (tenant: Tenant) => void;
   onUnassign: (tenant: Tenant) => void;
   onRemove: (tenant: Tenant) => void;
+  onCompleteDepositRefund?: (lease: Lease) => void;
 }
 
 const csvCell = (value: unknown) => {
@@ -23,9 +27,37 @@ const csvCell = (value: unknown) => {
   return `"${safe.replace(/"/g, '""')}"`;
 };
 
-export default function TenantsTab({ tenants, isBusy, onInvite, onResend, onAssign, onUnassign, onRemove }: TenantsTabProps) {
+export default function TenantsTab({
+  tenants,
+  endedLeases = [],
+  tenantName,
+  propertyName,
+  isBusy,
+  onInvite,
+  onResend,
+  onAssign,
+  onUnassign,
+  onRemove,
+  onCompleteDepositRefund,
+}: TenantsTabProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+
+  const settledMoveOuts = useMemo(
+    () =>
+      endedLeases.filter(
+        (l) =>
+          Number(l.depositAmount || 0) > 0 ||
+          Number(l.depositDeductionsTotal || 0) > 0 ||
+          Number(l.depositRefundAmount || 0) > 0 ||
+          l.depositRefundStatus === 'pending',
+      ),
+    [endedLeases],
+  );
+  const pendingRefundCount = useMemo(
+    () => settledMoveOuts.filter((l) => l.depositRefundStatus === 'pending' && Number(l.depositRefundAmount || 0) > 0).length,
+    [settledMoveOuts],
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -41,10 +73,12 @@ export default function TenantsTab({ tenants, isBusy, onInvite, onResend, onAssi
   const { pageItems, ...pager } = usePagination(filtered, 10);
 
   const exportCsv = () => {
-    const header = ['Name', 'Email', 'Phone', 'Units', 'Lease start', 'Lease end', 'Monthly rent', 'Balance', 'Status'];
+    const header = ['Name', 'Email', 'Phone', 'Units', 'Lease start', 'Lease end', 'Monthly rent', 'Security deposit', 'Deposit status', 'Balance', 'Status'];
     const rows = filtered.map((t) => [
       t.name, t.email, t.phone, t.units.map((u) => u.title).join('; '),
-      t.lease?.startDate ?? '', t.lease?.endDate ?? '', t.lease?.rentAmount ?? '', t.balance, t.hasAccount ? t.status : 'invite sent',
+      t.lease?.startDate ?? '', t.lease?.endDate ?? '', t.lease?.rentAmount ?? '',
+      t.lease?.depositAmount ?? 0, t.lease?.depositStatus ?? 'none',
+      t.balance, t.hasAccount ? t.status : 'invite sent',
     ]);
     const csv = [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -127,6 +161,18 @@ export default function TenantsTab({ tenants, isBusy, onInvite, onResend, onAssi
                       <>
                         {shortDate(tenant.lease.startDate)} – {tenant.lease.endDate ? shortDate(tenant.lease.endDate) : 'ongoing'}
                         <span className="block text-xs text-zinc-500">Due on day {tenant.lease.dueDay}</span>
+                        {Number(tenant.lease.depositAmount || 0) > 0 && (
+                          <span
+                            className={`mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              tenant.lease.depositStatus === 'unpaid'
+                                ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                                : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                            }`}
+                          >
+                            <ShieldCheck className="h-3 w-3" />
+                            {tenant.lease.depositStatus === 'unpaid' ? 'Deposit due' : 'Deposit held'}: {kes(tenant.lease.depositAmount)}
+                          </span>
+                        )}
                       </>
                     ) : (
                       <span className="text-zinc-400">—</span>
@@ -148,6 +194,58 @@ export default function TenantsTab({ tenants, isBusy, onInvite, onResend, onAssi
           </>
         )}
       </Panel>
+
+      {/* Move-out & Deposit Refund Settlements */}
+      {settledMoveOuts.length > 0 && (
+        <Panel
+          title={`Deposit refunds & recent move-outs${pendingRefundCount > 0 ? ` (${pendingRefundCount} pending)` : ''}`}
+        >
+          <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+            {settledMoveOuts.slice(0, 12).map((lease) => {
+              const isPendingRefund = lease.depositRefundStatus === 'pending' && Number(lease.depositRefundAmount || 0) > 0;
+              const isRefunded = lease.depositRefundStatus === 'refunded';
+              const tenantLabel = tenantName ? tenantName(lease.tenantEmail) : lease.tenantEmail;
+              const unitLabel = propertyName ? propertyName(lease.propertyId) : 'Unit';
+              return (
+                <li key={lease.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{tenantLabel}</p>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          isPendingRefund
+                            ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                            : isRefunded
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                              : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                        }`}
+                      >
+                        {isPendingRefund ? 'Refund pending' : isRefunded ? 'Refunded' : 'Settled'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-zinc-500">
+                      {unitLabel} · Moved out {shortDate(lease.endDate)} · Deposit {kes(lease.depositAmount)} − Deductions {kes(lease.depositDeductionsTotal || 0)}
+                      {Number(lease.depositBalanceOwed || 0) > 0
+                        ? ` · Tenant owes ${kes(lease.depositBalanceOwed || 0)}`
+                        : ` · Refund ${kes(lease.depositRefundAmount || 0)}`}
+                      {lease.depositRefundReference ? ` · Ref: ${lease.depositRefundReference}` : ''}
+                    </p>
+                  </div>
+                  {isPendingRefund && onCompleteDepositRefund && (
+                    <ActionButton
+                      size="sm"
+                      icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                      onClick={() => onCompleteDepositRefund(lease)}
+                    >
+                      Record refund ({kes(lease.depositRefundAmount || 0)})
+                    </ActionButton>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </Panel>
+      )}
     </div>
   );
 }

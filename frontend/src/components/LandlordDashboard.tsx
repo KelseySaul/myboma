@@ -11,6 +11,7 @@ import {
   assignTenant,
   type AssignTenantOptions,
   cancelLandlordInvitation,
+  completeLeaseDepositRefund,
   createBuilding,
   createExpense,
   createProperties,
@@ -21,13 +22,14 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   markRentPaymentManual,
+  type MoveOutSettlementPayload,
   provisionUser,
   removeCaretaker,
   resendLandlordInvitation,
   sendBulkRentReminders,
   sendRentReminder,
+  settleTenantMoveOut,
   syncRentInvoices,
-  unassignTenant,
   updateBuilding,
   updateCaretakerReport,
   updateMaintenanceRequestStatus,
@@ -56,6 +58,7 @@ import {
   ManagerDialog,
   type ConfirmRequest,
 } from './landlord/dialogs';
+import { CompleteDepositRefundDialog, MoveOutSettlementDialog } from './landlord/MoveOutSettlementDialog';
 import { useBusy } from './landlord/ui';
 import type {
   Booking,
@@ -147,7 +150,7 @@ export default function LandlordDashboard({
     if (error) toast.error('Could not load your dashboard. Check your connection and try again.');
   }, [error]);
 
-  const raw = data as (typeof data & { leases?: Lease[]; registeredEmails?: string[]; caretakers?: CaretakerMember[]; caretakerReports?: CaretakerReport[] }) | undefined;
+  const raw = data as (typeof data & { leases?: Lease[]; endedLeases?: Lease[]; registeredEmails?: string[]; caretakers?: CaretakerMember[]; caretakerReports?: CaretakerReport[] }) | undefined;
   const properties = (raw?.properties ?? []) as Property[];
   const buildings = (raw?.buildings ?? []) as Building[];
   const requests = (raw?.requests ?? []) as MaintenanceRequest[];
@@ -157,6 +160,14 @@ export default function LandlordDashboard({
   const invitations = (raw?.invitations ?? []) as Invitation[];
   const notifications = (raw?.notifications ?? []) as Notification[];
   const leases = (raw?.leases ?? []) as Lease[];
+  const endedLeases = (raw?.endedLeases ?? []) as Lease[];
+  const depositsHeldTotal = useMemo(
+    () =>
+      leases
+        .filter((l) => l.depositStatus !== 'unpaid' && l.depositStatus !== 'none')
+        .reduce((sum, l) => sum + Number(l.depositAmount || 0), 0),
+    [leases],
+  );
   const caretakers = (raw?.caretakers ?? []) as CaretakerMember[];
   const caretakerReports = (raw?.caretakerReports ?? []) as CaretakerReport[];
   const registered = useMemo(() => new Set((raw?.registeredEmails ?? []).map((e) => e.toLowerCase())), [raw?.registeredEmails]);
@@ -229,6 +240,8 @@ export default function LandlordDashboard({
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [managerFor, setManagerFor] = useState<Property | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [moveOutTarget, setMoveOutTarget] = useState<Tenant | null>(null);
+  const [refundLeaseTarget, setRefundLeaseTarget] = useState<Lease | null>(null);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeForm, setUpgradeForm] = useState<PendingLandlordSubscription>(() => ({
     ...defaultLandlordSignupState(),
@@ -451,24 +464,40 @@ export default function LandlordDashboard({
         `Tenant assigned. ${options.prepaidMonths} ${options.prepaidMonths === 1 ? 'month' : 'months'} of rent recorded as paid${res.nextDueDate ? ` (next invoice due ${res.nextDueDate})` : ''}.`,
       );
     } else if (options?.depositPaid) {
-      toast.success('Tenant assigned with security deposit recorded.');
+      toast.success('Tenant assigned with security deposit recorded as held.');
+    } else if (options?.requireDeposit || options?.billDepositWithFirstRent) {
+      toast.success('Tenant assigned. Combined move-in invoice (deposit + 1st month rent) created.');
     } else {
       toast.success('Tenant assigned. Their first rent invoice has been created.');
     }
   };
 
-  const tenantMoveOut = (tenant: Tenant) =>
-    setConfirm({
-      title: 'Move tenant out',
-      body: `${tenant.name || tenant.email} will be removed from ${tenant.units.map((u) => u.title).join(', ')}. Unpaid invoices are cancelled and the unit becomes vacant.`,
-      confirmLabel: 'Move out',
-      danger: true,
-      action: async () => {
-        await unassignTenant(tenant.email);
-        await refresh();
-        toast.success('Tenant moved out');
-      },
-    });
+  const tenantMoveOut = (tenant: Tenant) => {
+    setMoveOutTarget(tenant);
+  };
+
+  const handleConfirmMoveOut = async (email: string, payload: MoveOutSettlementPayload) => {
+    const res = await settleTenantMoveOut(email, payload);
+    await refresh();
+    if (res.summary && res.summary.refundDue > 0) {
+      toast.success(
+        res.refundStatus === 'refunded'
+          ? `Tenant moved out. KES ${Math.round(res.summary.refundDue).toLocaleString('en-KE')} deposit refund recorded & statement emailed.`
+          : `Tenant moved out. KES ${Math.round(res.summary.refundDue).toLocaleString('en-KE')} deposit refund queued & statement emailed.`,
+      );
+    } else {
+      toast.success('Tenant moved out & move-out settlement statement emailed.');
+    }
+  };
+
+  const handleCompleteDepositRefund = async (
+    leaseId: string,
+    body: { refundMethod: 'mpesa' | 'bank' | 'cash'; refundReference?: string | null },
+  ) => {
+    await completeLeaseDepositRefund(leaseId, body);
+    await refresh();
+    toast.success('Deposit refund recorded and confirmation receipt emailed to the tenant.');
+  };
 
   const removeTenant = (tenant: Tenant) =>
     setConfirm({
@@ -674,12 +703,16 @@ export default function LandlordDashboard({
           {tab === 'tenants' && (
             <TenantsTab
               tenants={tenants}
+              endedLeases={endedLeases}
+              tenantName={tenantName}
+              propertyName={propertyName}
               isBusy={isBusy}
               onInvite={() => setInviteOpen(true)}
               onResend={resendInvite}
               onAssign={openAssignForTenant}
               onUnassign={tenantMoveOut}
               onRemove={removeTenant}
+              onCompleteDepositRefund={setRefundLeaseTarget}
             />
           )}
 
@@ -716,6 +749,7 @@ export default function LandlordDashboard({
               payments={payments}
               expenses={expenses}
               bookings={bookings}
+              depositsHeldTotal={depositsHeldTotal}
               tenantName={tenantName}
               propertyName={propertyName}
               isBusy={isBusy}
@@ -773,6 +807,14 @@ export default function LandlordDashboard({
       <BulkUnitsDialog open={bulkOpen} onClose={() => setBulkOpen(false)} buildings={buildings} remaining={remainingUnits} onCreate={createBulk} />
       <ExpenseDialog open={expenseOpen} onClose={() => setExpenseOpen(false)} properties={properties} onSave={saveExpense} />
       <ManagerDialog open={Boolean(managerFor)} property={managerFor} onClose={() => setManagerFor(null)} onAdd={addManager} />
+      <MoveOutSettlementDialog tenant={moveOutTarget} onClose={() => setMoveOutTarget(null)} onConfirm={handleConfirmMoveOut} />
+      <CompleteDepositRefundDialog
+        lease={refundLeaseTarget}
+        tenantName={refundLeaseTarget ? tenantName(refundLeaseTarget.tenantEmail) : ''}
+        propertyName={refundLeaseTarget ? propertyName(refundLeaseTarget.propertyId) : ''}
+        onClose={() => setRefundLeaseTarget(null)}
+        onSubmit={handleCompleteDepositRefund}
+      />
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
 
       <Dialog open={upgradeOpen} onOpenChange={setUpgradeOpen}>

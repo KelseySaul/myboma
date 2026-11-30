@@ -95,6 +95,12 @@ export interface UserProfile {
   bankAccountName?: string;
   rentPayoutMethod?: 'cash' | 'mpesa' | 'bank';
   cashPayoutNotes?: string;
+  mpesaSettlementPhone?: string | null;
+  mpesaAccountType?: 'phone' | 'paybill' | 'till' | null;
+  mpesaPaybillNumber?: string | null;
+  mpesaPaybillAccount?: string | null;
+  mpesaTillNumber?: string | null;
+  rentOnlineCheckoutEnabled?: boolean;
   subscriptionPlan?: 'monthly' | 'quarterly' | 'yearly';
   subscriptionStatus?: string;
   subscriptionExpiresAt?: string;

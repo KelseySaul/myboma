@@ -394,7 +394,14 @@ export default function Sidebar({
         <div className={collapsed ? 'px-2 pb-2' : 'px-3 pb-2.5'}>
           <button
             type="button"
-            onClick={() => handleNavClick('settings')}
+            onClick={() => {
+              try {
+                sessionStorage.setItem('myboma_settings_tab', 'billing');
+              } catch {
+                /* ignore */
+              }
+              handleNavClick('settings');
+            }}
             title={collapsed ? 'Upgrade or manage plan' : undefined}
             className={`flex w-full items-center rounded-xl border border-violet-200/80 bg-violet-50/70 text-xs font-semibold text-violet-800 transition hover:bg-violet-100/80 dark:border-violet-500/25 dark:bg-violet-500/10 dark:text-violet-200 dark:hover:bg-violet-500/20 ${
               collapsed ? 'justify-center p-2' : 'justify-between gap-2 px-3 py-2'

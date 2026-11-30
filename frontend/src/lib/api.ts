@@ -189,6 +189,7 @@ export const getLandlordDashboard = (accountIds?: string[]) => {
     invitations: Record<string, any>[];
     notifications: Record<string, any>[];
     leases?: Record<string, any>[];
+    endedLeases?: Record<string, any>[];
     registeredEmails?: string[];
     caretakers?: Record<string, any>[];
     caretakerReports?: Record<string, any>[];
@@ -243,6 +244,8 @@ export const addPropertyManager = (propertyId: string, email: string, role: 'man
 
 export interface AssignTenantOptions {
   depositPaid?: boolean;
+  requireDeposit?: boolean;
+  billDepositWithFirstRent?: boolean;
   depositAmount?: number;
   prepaidMonths?: number;
   paymentMethod?: 'mpesa' | 'cash' | 'bank';
@@ -258,6 +261,8 @@ export const assignTenant = (propertyId: string, email: string, options: AssignT
         propertyId,
         email,
         ...(options.depositPaid !== undefined ? {depositPaid: options.depositPaid} : {}),
+        ...(options.requireDeposit !== undefined ? {requireDeposit: options.requireDeposit} : {}),
+        ...(options.billDepositWithFirstRent !== undefined ? {billDepositWithFirstRent: options.billDepositWithFirstRent} : {}),
         ...(options.depositAmount !== undefined ? {depositAmount: options.depositAmount} : {}),
         ...(options.prepaidMonths !== undefined ? {prepaidMonths: options.prepaidMonths} : {}),
         ...(options.paymentMethod ? {paymentMethod: options.paymentMethod} : {}),
@@ -268,6 +273,46 @@ export const assignTenant = (propertyId: string, email: string, options: AssignT
 
 export const unassignTenant = (email: string) =>
   bffRequest<{unassigned: boolean}>(`/landlord/tenants/${encodeURIComponent(email)}/unassign`, {method: 'POST'});
+
+export interface MoveOutSettlementPayload {
+  propertyId?: string;
+  deductions: Array<{
+    id?: string;
+    category: 'damages' | 'repairs' | 'cleaning' | 'utilities' | 'unpaid_rent' | 'other';
+    description: string;
+    amount: number;
+  }>;
+  refundStatus: 'pending' | 'refunded';
+  refundMethod?: 'mpesa' | 'bank' | 'cash' | null;
+  refundReference?: string | null;
+  moveOutNotes?: string | null;
+}
+
+export const settleTenantMoveOut = (email: string, body: MoveOutSettlementPayload) =>
+  bffRequest<{
+    movedOut: boolean;
+    lease: Record<string, any> | null;
+    summary: {
+      depositHeld: number;
+      totalDeductions: number;
+      refundDue: number;
+      tenantOwes: number;
+      resultingDepositStatus: string;
+    } | null;
+    refundStatus: string;
+  }>(`/landlord/tenants/${encodeURIComponent(email)}/move-out`, {
+    method: 'POST',
+    body,
+  });
+
+export const completeLeaseDepositRefund = (
+  leaseId: string,
+  body: {refundMethod: 'mpesa' | 'bank' | 'cash'; refundReference?: string | null},
+) =>
+  bffRequest<{refunded: boolean; lease: Record<string, any>}>(`/landlord/leases/${leaseId}/deposit-refund`, {
+    method: 'PATCH',
+    body,
+  });
 
 export const deleteTenant = (email: string) =>
   bffRequest<{deleted: boolean}>(`/landlord/tenants/${encodeURIComponent(email)}`, {method: 'DELETE'});

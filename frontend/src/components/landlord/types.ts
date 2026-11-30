@@ -80,6 +80,8 @@ export interface RentPayment {
   propertyId: string;
   landlordId: string;
   amount: number;
+  invoiceType?: 'rent' | 'deposit' | 'move_in';
+  depositPortion?: number;
   status: 'paid' | 'pending' | 'overdue' | 'verifying';
   dueDate: string;
   paidAt?: string | null;
@@ -119,11 +121,26 @@ export interface Lease {
   id: string;
   propertyId: string;
   tenantEmail: string;
+  status?: 'active' | 'ended';
   startDate: string;
   endDate?: string | null;
+  endedAt?: string | null;
   rentAmount: number;
   dueDay: number;
   depositAmount: number;
+  depositStatus?: 'none' | 'unpaid' | 'held' | 'partially_refunded' | 'refunded' | 'forfeited';
+  depositPaidAt?: string | null;
+  depositPaymentMethod?: string | null;
+  depositPaymentReference?: string | null;
+  moveOutDeductions?: Array<{ id: string; category: string; description: string; amount: number }>;
+  depositDeductionsTotal?: number;
+  depositRefundAmount?: number;
+  depositBalanceOwed?: number;
+  depositRefundStatus?: 'none' | 'pending' | 'refunded' | 'settled';
+  depositRefundMethod?: 'mpesa' | 'bank' | 'cash' | null;
+  depositRefundReference?: string | null;
+  depositRefundedAt?: string | null;
+  moveOutNotes?: string | null;
 }
 
 export interface Notification {

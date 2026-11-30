@@ -4,12 +4,15 @@ export interface RentPayment {
   propertyId: string;
   landlordId: string;
   amount: number;
+  invoiceType?: 'rent' | 'deposit' | 'move_in';
+  depositPortion?: number;
   status: 'paid' | 'pending' | 'overdue' | 'verifying';
   dueDate: string;
   paidAt?: string;
   receiptUrl?: string;
   providerReference?: string;
   paymentProvider?: string;
+  paymentMetadata?: Record<string, unknown> | null;
 }
 
 export interface MaintenanceRequest {
@@ -38,7 +41,13 @@ export interface TenantLandlord {
   bankAccountNumber?: string;
   bankAccountName?: string;
   rentPayoutMethod?: 'cash' | 'mpesa' | 'bank' | null;
-  mpesaSettlementPhone?: string;
+  cashPayoutNotes?: string | null;
+  mpesaSettlementPhone?: string | null;
+  mpesaAccountType?: 'phone' | 'paybill' | 'till' | null;
+  mpesaPaybillNumber?: string | null;
+  mpesaPaybillAccount?: string | null;
+  mpesaTillNumber?: string | null;
+  rentOnlineCheckoutEnabled?: boolean;
 }
 
 export interface TenantLease {
@@ -49,6 +58,17 @@ export interface TenantLease {
   endDate?: string | null;
   rentAmount: number | string;
   depositAmount?: number | string;
+  depositStatus?: 'none' | 'unpaid' | 'held' | 'partially_refunded' | 'refunded' | 'forfeited';
+  depositPaidAt?: string | null;
+  moveOutDeductions?: Array<{ id: string; category: string; description: string; amount: number }>;
+  depositDeductionsTotal?: number | string;
+  depositRefundAmount?: number | string;
+  depositBalanceOwed?: number | string;
+  depositRefundStatus?: 'none' | 'pending' | 'refunded' | 'settled';
+  depositRefundMethod?: 'mpesa' | 'bank' | 'cash' | null;
+  depositRefundReference?: string | null;
+  depositRefundedAt?: string | null;
+  moveOutNotes?: string | null;
 }
 
 export interface TenantNotification {

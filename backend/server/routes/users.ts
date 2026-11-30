@@ -33,6 +33,7 @@ import {mediaUrlSchema, uuidSchema} from '../http/schemas.ts';
 import {streamStoredObject} from '../services/files.ts';
 import {ImageRejectedError, imageKindForSubpath, MAX_UPLOAD_BYTES, toWebp} from '../services/images.ts';
 import {insertNotification, sendEmail} from '../services/notify.ts';
+import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
 
 // Photos are re-encoded to WebP on the server (services/images.ts), so the stored file is
 // small no matter what the phone sends.
@@ -83,6 +84,11 @@ const selfProfileUpdateSchema = z
     cashPayoutNotes: z.string().max(280).nullable().optional(),
     mpesaSettlementPhone: z.string().max(20).nullable().optional(),
     mpesaSettlementShortCode: z.string().max(20).nullable().optional(),
+    mpesaAccountType: z.enum(['phone', 'paybill', 'till']).nullable().optional(),
+    mpesaPaybillNumber: z.string().max(24).nullable().optional(),
+    mpesaPaybillAccount: z.string().max(60).nullable().optional(),
+    mpesaTillNumber: z.string().max(24).nullable().optional(),
+    rentOnlineCheckoutEnabled: z.boolean().optional(),
     onboardingTourVersion: z.string().max(40).nullable().optional(),
   })
   .strict();
@@ -198,6 +204,7 @@ export function registerUserRoutes(bffRouter: Router) {
     requireAuth,
     validateBody(selfProfileUpdateSchema),
     asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
       const body = getValidatedBody<z.infer<typeof selfProfileUpdateSchema>>(req);
       await db.update(schema.users).set(body).where(eq(schema.users.uid, req.profile!.uid));
       res.json({updated: true});

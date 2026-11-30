@@ -32,6 +32,11 @@ export interface UserProfileRecord {
   stripeAccountId?: string | null;
   mpesaSettlementPhone?: string | null;
   mpesaSettlementShortCode?: string | null;
+  mpesaAccountType?: string | null;
+  mpesaPaybillNumber?: string | null;
+  mpesaPaybillAccount?: string | null;
+  mpesaTillNumber?: string | null;
+  rentOnlineCheckoutEnabled?: boolean;
   subscriptionPlan?: string | null;
   subscriptionStatus?: string | null;
   subscriptionExpiresAt?: string | null;
@@ -50,6 +55,9 @@ export const toActor = (profile: UserProfileRecord): Actor => ({
 
 export interface RentPaymentRecord {
   id: string;
+  leaseId?: string | null;
+  invoiceType?: string | null;
+  depositPortion?: number | string | null;
   paymentMetadata?: Record<string, unknown> | null;
   tenantId: string;
   propertyId: string;

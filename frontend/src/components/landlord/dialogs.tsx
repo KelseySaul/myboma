@@ -9,7 +9,7 @@ import { ActionButton, Field, inputClass } from './ui';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Shared shell: closes only when not busy, error line, cancel + primary action. */
-function FormDialog({
+export function FormDialog({
   open, onClose, title, description, children, submitLabel, onSubmit, error, busy, danger, size = 'md',
 }: {
   open: boolean;
@@ -99,10 +99,12 @@ export function ConfirmDialog({ request, onClose }: { request: ConfirmRequest | 
   );
 }
 
-/* Move-in advance payments helper ------------------------------------------ */
+/* Move-in deposit & advance payments helper -------------------------------- */
+
+type DepositMode = 'none' | 'bill_now' | 'paid';
 
 interface MoveInPaymentState {
-  depositPaid: boolean;
+  depositMode: DepositMode;
   depositAmount: string;
   advanceRentPaid: boolean;
   prepaidMonths: string;
@@ -111,7 +113,7 @@ interface MoveInPaymentState {
 }
 
 const defaultMoveInPayment = (unitRent?: number | null): MoveInPaymentState => ({
-  depositPaid: false,
+  depositMode: 'none',
   depositAmount: unitRent ? String(Math.round(Number(unitRent))) : '',
   advanceRentPaid: false,
   prepaidMonths: '1',
@@ -121,13 +123,18 @@ const defaultMoveInPayment = (unitRent?: number | null): MoveInPaymentState => (
 
 const toAssignTenantOptions = (state: MoveInPaymentState): AssignTenantOptions => {
   const months = state.advanceRentPaid ? Math.max(1, Math.min(24, Math.floor(Number(state.prepaidMonths) || 1))) : 0;
-  const depositNum = state.depositPaid ? Math.max(0, Number(state.depositAmount) || 0) : undefined;
+  const hasDeposit = state.depositMode !== 'none';
+  const depositNum = hasDeposit ? Math.max(0, Number(state.depositAmount) || 0) : undefined;
+  const depositPaid = state.depositMode === 'paid';
+  const requireDeposit = state.depositMode === 'bill_now';
   return {
-    depositPaid: state.depositPaid || undefined,
+    depositPaid: depositPaid || undefined,
+    requireDeposit: requireDeposit || undefined,
+    billDepositWithFirstRent: requireDeposit && months === 0 ? true : undefined,
     depositAmount: depositNum,
     prepaidMonths: months > 0 ? months : undefined,
-    paymentMethod: state.depositPaid || months > 0 ? state.paymentMethod : undefined,
-    paymentReference: (state.depositPaid || months > 0) && state.paymentReference.trim() ? state.paymentReference.trim() : undefined,
+    paymentMethod: depositPaid || months > 0 ? state.paymentMethod : undefined,
+    paymentReference: (depositPaid || months > 0) && state.paymentReference.trim() ? state.paymentReference.trim() : undefined,
   };
 };
 
@@ -148,50 +155,66 @@ function MoveInPaymentFields({
     year: 'numeric',
     timeZone: 'UTC',
   });
-  const showMethod = value.depositPaid || value.advanceRentPaid;
+  const rentNum = Number(unitRent || 0);
+  const depositNum = value.depositMode !== 'none' ? Math.max(0, Number(value.depositAmount) || rentNum) : 0;
+  const showMethod = value.depositMode === 'paid' || value.advanceRentPaid;
+
+  const setDepositMode = (mode: DepositMode) => {
+    onChange({
+      ...value,
+      depositMode: mode,
+      depositAmount:
+        mode !== 'none' && !value.depositAmount && rentNum > 0 ? String(Math.round(rentNum)) : value.depositAmount,
+    });
+  };
 
   return (
     <div className="space-y-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-900/60">
       <div>
-        <p className="text-xs font-semibold text-zinc-900 dark:text-white">Initial payments already received</p>
+        <p className="text-xs font-semibold text-zinc-900 dark:text-white">Security deposit &amp; move-in rent</p>
         <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">
-          Record deposit or advance rent so the tenant is never sent arrears emails for months already paid.
+          Bill a refundable security deposit + first month rent together (e.g. KES 10,000 + KES 10,000 = KES 20,000) or record what&apos;s already paid.
         </p>
       </div>
 
-      {/* Security Deposit Toggle */}
-      <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-zinc-800 dark:text-zinc-200">
-        <input
-          type="checkbox"
-          checked={value.depositPaid}
-          onChange={(e) =>
-            onChange({
-              ...value,
-              depositPaid: e.target.checked,
-              depositAmount:
-                e.target.checked && !value.depositAmount && unitRent ? String(Math.round(Number(unitRent))) : value.depositAmount,
-            })
-          }
-          className="h-4 w-4 rounded border-zinc-300 accent-[#5B21B6]"
-        />
-        Security deposit already paid
-      </label>
+      {/* Security Deposit 3-Way Selector */}
+      <div className="space-y-2">
+        <p className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">Security deposit (refundable at move-out)</p>
+        <div className="grid grid-cols-3 gap-1.5">
+          {[
+            { id: 'none' as const, label: 'No deposit' },
+            { id: 'bill_now' as const, label: 'Bill now (unpaid)' },
+            { id: 'paid' as const, label: 'Already paid' },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setDepositMode(opt.id)}
+              className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
+                value.depositMode === opt.id
+                  ? 'bg-[#5B21B6] text-white'
+                  : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
 
-      {value.depositPaid && (
-        <div className="pl-6">
-          <Field label="Deposit amount (KES)">
+        {value.depositMode !== 'none' && (
+          <Field label="Security deposit amount (KES)">
             <input
               type="number"
               min={0}
               inputMode="numeric"
               value={value.depositAmount}
               onChange={(e) => onChange({ ...value, depositAmount: e.target.value })}
-              placeholder={unitRent ? String(Math.round(Number(unitRent))) : 'e.g. 25000'}
+              placeholder={rentNum > 0 ? String(Math.round(rentNum)) : 'e.g. 10000'}
               className={inputClass}
             />
           </Field>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Advance Rent Months Toggle */}
       <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-zinc-800 dark:text-zinc-200">
@@ -201,7 +224,7 @@ function MoveInPaymentFields({
           onChange={(e) => onChange({ ...value, advanceRentPaid: e.target.checked })}
           className="h-4 w-4 rounded border-zinc-300 accent-[#5B21B6]"
         />
-        Rent already paid (first month or multiple months in advance)
+        First month (or advance months) rent already paid
       </label>
 
       {value.advanceRentPaid && (
@@ -267,9 +290,23 @@ function MoveInPaymentFields({
         </div>
       )}
 
+      {/* Live Move-in Breakdown Preview */}
+      {value.depositMode === 'bill_now' && !value.advanceRentPaid && depositNum > 0 && (
+        <p className="rounded-lg border border-violet-200/80 bg-violet-50/70 px-3 py-2 text-[11px] leading-4 text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200">
+          Creates a <strong>Move-in invoice of KES {(rentNum + depositNum).toLocaleString('en-KE')}</strong> due today (
+          <strong>KES {depositNum.toLocaleString('en-KE')}</strong> refundable deposit +{' '}
+          <strong>KES {rentNum.toLocaleString('en-KE')}</strong> 1st month rent). Deposit is marked <strong>Held</strong> automatically once paid.
+        </p>
+      )}
+
       {value.advanceRentPaid && (
         <p className="rounded-lg border border-violet-200/80 bg-violet-50/70 px-3 py-2 text-[11px] leading-4 text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200">
-          <strong>{monthsCount} {monthsCount === 1 ? 'month' : 'months'}</strong> will be marked as paid. Next rent invoice will be scheduled for{' '}
+          {value.depositMode === 'paid' && depositNum > 0 && (
+            <>
+              <strong>KES {depositNum.toLocaleString('en-KE')}</strong> security deposit (Held) +{' '}
+            </>
+          )}
+          <strong>{monthsCount} {monthsCount === 1 ? 'month' : 'months'}</strong> of rent will be marked as paid. Next rent invoice will be scheduled for{' '}
           <strong>{nextDueFormatted}</strong> — zero arrears notices before then.
         </p>
       )}

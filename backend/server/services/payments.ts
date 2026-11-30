@@ -23,6 +23,7 @@ import {allowedRedirectOrigins, appBaseUrl, canonicalCallbackUrl} from '../http/
 import {asyncHandler, getValidatedBody, recordAudit, sanitizeString} from '../http/middleware.ts';
 import {absoluteUrlSchema, phoneSchema, uuidSchema} from '../http/schemas.ts';
 import {insertNotification, notifyRentPaymentSuccess, sendEmail} from './notify.ts';
+import {markLeaseDepositHeld} from '../leases.ts';
 
 export const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
 let pesapalTokenCache: {token: string; expiresAt: number} | null = null;
@@ -240,6 +241,21 @@ export const markRentPaid = async ({
     .returning({id: schema.rentPayments.id});
 
   if (transitioned.length === 0) return false;
+
+  // If this invoice includes a move-in security deposit, automatically flip the lease deposit to 'held'.
+  const depositPortion = Number(payment.depositPortion ?? 0);
+  if (payment.invoiceType === 'move_in' || payment.invoiceType === 'deposit' || depositPortion > 0) {
+    await markLeaseDepositHeld({
+      leaseId: payment.leaseId ?? null,
+      propertyId: payment.propertyId,
+      depositAmount: depositPortion > 0 ? depositPortion : undefined,
+      paymentMethod: provider,
+      paymentReference: providerReference ?? null,
+    }).catch((err) => {
+      console.error('[Deposit Sync Error] Failed to mark lease deposit held:', err);
+      Sentry.captureException(err);
+    });
+  }
 
   // Awaited (not fire-and-forget): serverless runtimes may freeze the function as soon
   // as the response is sent. Failures are still swallowed so they never fail the payment.

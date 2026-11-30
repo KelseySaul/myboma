@@ -16,9 +16,11 @@ import {
 import {parseSubscriptionPlan, SUBSCRIPTION_TIERS} from '../../../shared/landlordSubscription.ts';
 import {resolveLivePlanEntitlements} from '../services/subscriptionPlans.ts';
 import {ensureRentInvoiceForProperty, recordInitialAssignmentInvoices, syncAutomaticRentInvoices} from '../rentInvoiceSync.ts';
-import {endLeaseForProperty, endLeasesForTenant, startLease} from '../leases.ts';
+import {endLeaseForProperty, endLeasesForTenant, settleLeaseOnMoveOut, startLease} from '../leases.ts';
 import {normalizeMediaArray, normalizeStoredFileUrl} from '../http/fileUrls.ts';
-import {insertNotification} from '../services/notify.ts';
+import {insertNotification, notifyDepositRefundCompleted, notifyMoveOutSettlement} from '../services/notify.ts';
+import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
+import {type MoveOutDeduction} from '../../../shared/depositSettlement.ts';
 import type {UserProfileRecord} from '../types.ts';
 import {toActor} from '../types.ts';
 import {
@@ -164,10 +166,40 @@ const assignTenantSchema = z
     propertyId: z.string().uuid(),
     email: emailSchema,
     depositPaid: z.boolean().optional(),
+    requireDeposit: z.boolean().optional(),
+    billDepositWithFirstRent: z.boolean().optional(),
     depositAmount: z.number().min(0).max(50_000_000).optional(),
     prepaidMonths: z.number().int().min(0).max(24).optional(),
     paymentMethod: z.enum(['mpesa', 'cash', 'bank']).optional(),
     paymentReference: z.string().trim().max(160).optional(),
+  })
+  .strict();
+
+const moveOutSettlementSchema = z
+  .object({
+    propertyId: z.string().uuid().optional(),
+    deductions: z
+      .array(
+        z.object({
+          id: z.string().max(64).optional(),
+          category: z.enum(['damages', 'repairs', 'cleaning', 'utilities', 'unpaid_rent', 'other']),
+          description: z.string().trim().min(1).max(240),
+          amount: z.number().min(0).max(50_000_000),
+        }),
+      )
+      .max(50)
+      .default([]),
+    refundStatus: z.enum(['pending', 'refunded']).default('pending'),
+    refundMethod: z.enum(['mpesa', 'bank', 'cash']).nullable().optional(),
+    refundReference: z.string().trim().max(160).nullable().optional(),
+    moveOutNotes: z.string().trim().max(2000).nullable().optional(),
+  })
+  .strict();
+
+const completeDepositRefundSchema = z
+  .object({
+    refundMethod: z.enum(['mpesa', 'bank', 'cash']),
+    refundReference: z.string().trim().max(160).nullable().optional(),
   })
   .strict();
 
@@ -202,6 +234,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
     '/landlord/dashboard',
     requireAuth,
     asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
       const actor = toActor(req.profile!);
       const superAdmin = isSuperAdmin(actor);
       const hasAccountFilterParam = req.query.accountIds !== undefined;
@@ -340,13 +373,46 @@ export function registerLandlordRoutes(bffRouter: Router) {
           : Promise.resolve([]),
       ]);
 
-      // Lease terms for the tenant list, registered accounts, caretakers, and caretaker reports.
+      // Lease terms for the tenant list, recently ended move-out settlements, registered accounts, caretakers, and caretaker reports.
       const invitedEmails = invitations.map((i) => i.email.toLowerCase());
-      const [leases, invitedAccounts, caretakers, caretakerReportRows] = await Promise.all([
+      const leaseColumns = {
+        id: true,
+        propertyId: true,
+        tenantEmail: true,
+        status: true,
+        startDate: true,
+        endDate: true,
+        rentAmount: true,
+        dueDay: true,
+        depositAmount: true,
+        depositStatus: true,
+        depositPaidAt: true,
+        depositPaymentMethod: true,
+        depositPaymentReference: true,
+        moveOutDeductions: true,
+        depositDeductionsTotal: true,
+        depositRefundAmount: true,
+        depositBalanceOwed: true,
+        depositRefundStatus: true,
+        depositRefundMethod: true,
+        depositRefundReference: true,
+        depositRefundedAt: true,
+        moveOutNotes: true,
+        endedAt: true,
+      } as const;
+      const [leases, endedLeases, invitedAccounts, caretakers, caretakerReportRows] = await Promise.all([
         propertyIds.length
           ? db.query.leases.findMany({
               where: and(inArray(schema.leases.propertyId, propertyIds), eq(schema.leases.status, 'active')),
-              columns: {id: true, propertyId: true, tenantEmail: true, startDate: true, endDate: true, rentAmount: true, dueDay: true, depositAmount: true},
+              columns: leaseColumns,
+            })
+          : Promise.resolve([]),
+        propertyIds.length
+          ? db.query.leases.findMany({
+              where: and(inArray(schema.leases.propertyId, propertyIds), eq(schema.leases.status, 'ended')),
+              columns: leaseColumns,
+              orderBy: desc(schema.leases.endedAt),
+              limit: 40,
             })
           : Promise.resolve([]),
         invitedEmails.length
@@ -377,6 +443,14 @@ export function registerLandlordRoutes(bffRouter: Router) {
       ]);
       const registeredEmails = invitedAccounts.map((u) => u.email.toLowerCase());
       const caretakerByUid = new Map(caretakers.map((c) => [c.uid, c]));
+      const normalizeLeaseRow = (l: (typeof leases)[number]) => ({
+        ...l,
+        rentAmount: Number(l.rentAmount),
+        depositAmount: Number(l.depositAmount ?? 0),
+        depositDeductionsTotal: Number(l.depositDeductionsTotal ?? 0),
+        depositRefundAmount: Number(l.depositRefundAmount ?? 0),
+        depositBalanceOwed: Number(l.depositBalanceOwed ?? 0),
+      });
 
       res.json({
         buildings,
@@ -388,6 +462,9 @@ export function registerLandlordRoutes(bffRouter: Router) {
         requests,
         payments: payments.map((p) => ({
           ...p,
+          amount: Number(p.amount),
+          invoiceType: p.invoiceType || 'rent',
+          depositPortion: Number(p.depositPortion ?? 0),
           receiptUrl: p.receiptUrl ? normalizeStoredFileUrl(req, p.receiptUrl) : p.receiptUrl,
         })),
         bookings,
@@ -398,7 +475,8 @@ export function registerLandlordRoutes(bffRouter: Router) {
         })),
         invitations,
         notifications,
-        leases: leases.map((l) => ({...l, rentAmount: Number(l.rentAmount), depositAmount: Number(l.depositAmount)})),
+        leases: leases.map(normalizeLeaseRow),
+        endedLeases: endedLeases.map(normalizeLeaseRow),
         registeredEmails,
         caretakers: caretakers.map((c) => ({
           ...c,
@@ -799,6 +877,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
     requireAuth,
     validateBody(assignTenantSchema),
     asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
       const actor = toActor(req.profile!);
       const body = getValidatedBody<z.infer<typeof assignTenantSchema>>(req);
       const property = await db.query.properties.findFirst({where: eq(schema.properties.id, body.propertyId)});
@@ -819,18 +898,30 @@ export function registerLandlordRoutes(bffRouter: Router) {
         .returning();
       invalidatePublicListings();
 
-      const depositAmount =
-        body.depositPaid
-          ? (body.depositAmount !== undefined ? body.depositAmount : Number(updated.price || 0))
-          : body.depositAmount;
-      const lease = await startLease(updated, tenantEmail, {depositAmount});
+      const hasDepositRequirement = Boolean(body.depositPaid || body.requireDeposit || body.billDepositWithFirstRent);
+      const depositAmount = hasDepositRequirement
+        ? (body.depositAmount !== undefined ? body.depositAmount : Number(updated.price || 0))
+        : body.depositAmount;
+      const depositStatus =
+        body.depositPaid && (depositAmount ?? 0) > 0
+          ? 'held'
+          : !body.depositPaid && hasDepositRequirement && (depositAmount ?? 0) > 0
+            ? 'unpaid'
+            : 'none';
+      const lease = await startLease(updated, tenantEmail, {
+        depositAmount,
+        depositStatus,
+        depositPaymentMethod: body.depositPaid ? (body.paymentMethod ?? 'cash') : null,
+        depositPaymentReference: body.depositPaid ? (body.paymentReference?.trim() || null) : null,
+        depositPaidAt: body.depositPaid ? new Date() : null,
+      });
 
       const payments = await db.query.rentPayments.findMany({where: eq(schema.rentPayments.propertyId, updated.id)});
       const prepaidMonths = body.prepaidMonths ?? 0;
       let nextDueDate: string | null = null;
       let paidRecorded = 0;
 
-      if (prepaidMonths > 0 || body.depositPaid) {
+      if (prepaidMonths > 0 || body.depositPaid || hasDepositRequirement) {
         const result = await recordInitialAssignmentInvoices(
           updated as any,
           tenantEmail,
@@ -838,6 +929,8 @@ export function registerLandlordRoutes(bffRouter: Router) {
           payments as any,
           {
             depositPaid: body.depositPaid,
+            requireDeposit: body.requireDeposit,
+            billDepositWithFirstRent: body.billDepositWithFirstRent,
             depositAmount,
             prepaidMonths,
             paymentMethod: body.paymentMethod,
@@ -858,7 +951,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
         nextDueDate = resInv.created ? resInv.dueDate : null;
       }
 
-      // Send a clear welcome / payment-status notification to the tenant so they know what's covered.
+      // Send a clear welcome / payment-status notification to the tenant so they know what's covered or due at move-in.
       if (prepaidMonths > 0 || body.depositPaid) {
         const parts: string[] = [];
         if (body.depositPaid) {
@@ -884,9 +977,228 @@ export function registerLandlordRoutes(bffRouter: Router) {
           propertyId: updated.id,
           read: false,
         }).catch(() => undefined);
+      } else if (hasDepositRequirement && (depositAmount ?? 0) > 0) {
+        const rentAmt = Number(updated.price || 0);
+        const totalDue = rentAmt + Number(depositAmount || 0);
+        void insertNotification({
+          recipientEmail: tenantEmail,
+          platformId: updated.platformId ?? null,
+          type: 'payment',
+          title: 'Move-in invoice ready',
+          message: `Welcome to ${updated.title}! Your move-in total of KES ${Math.round(totalDue).toLocaleString('en-KE')} (KES ${Math.round(depositAmount || 0).toLocaleString('en-KE')} refundable security deposit + KES ${Math.round(rentAmt).toLocaleString('en-KE')} first month rent) is ready on your dashboard.`,
+          propertyId: updated.id,
+          read: false,
+        }).catch(() => undefined);
       }
 
-      res.json({assigned: true, property: updated, paidRecorded, nextDueDate});
+      res.json({assigned: true, property: updated, lease, paidRecorded, nextDueDate});
+    }),
+  );
+
+  /** Full Kenyan move-out settlement: records itemized damage/repair/utility/arrears deductions
+   * against the held security deposit, calculates refund due or balance owed, vacates unit(s),
+   * cancels unpaid future invoices, and emails an official printable settlement statement. */
+  bffRouter.post(
+    '/landlord/tenants/:email/move-out',
+    requireAuth,
+    validateBody(moveOutSettlementSchema),
+    asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
+      const parsed = tenantEmailParamSchema.safeParse({email: req.params.email});
+      if (!parsed.success) {
+        res.status(400).json({error: 'Invalid email'});
+        return;
+      }
+      const actor = toActor(req.profile!);
+      const body = getValidatedBody<z.infer<typeof moveOutSettlementSchema>>(req);
+      const email = parsed.data.email.toLowerCase();
+
+      // Find matching tenant properties the caller is allowed to manage.
+      const candidateProperties = await db.query.properties.findMany({
+        where: body.propertyId
+          ? eq(schema.properties.id, body.propertyId)
+          : sql`lower(${schema.properties.tenantId}) = ${email}`,
+      });
+      const managedProperties = [];
+      for (const prop of candidateProperties) {
+        if (await canManageProperty(actor, prop)) {
+          managedProperties.push(prop);
+        }
+      }
+
+      if (managedProperties.length === 0) {
+        res.status(404).json({error: 'No assigned unit found for this tenant in your portfolio'});
+        return;
+      }
+
+      const propertyIds = managedProperties.map((p) => p.id);
+      const activeLeases = await db.query.leases.findMany({
+        where: and(inArray(schema.leases.propertyId, propertyIds), eq(schema.leases.status, 'active')),
+      });
+
+      const deductions: MoveOutDeduction[] = body.deductions.map((d, idx) => ({
+        id: d.id || `ded-${idx + 1}`,
+        category: d.category,
+        description: d.description,
+        amount: d.amount,
+      }));
+
+      // Settle the primary active lease (and cleanly end any additional active leases).
+      const primaryProperty = managedProperties[0];
+      const primaryLease =
+        activeLeases.find((l) => l.propertyId === primaryProperty.id) ?? activeLeases[0] ?? null;
+
+      let settledResult: Awaited<ReturnType<typeof settleLeaseOnMoveOut>> = null;
+      if (primaryLease) {
+        settledResult = await settleLeaseOnMoveOut({
+          leaseId: primaryLease.id,
+          deductions,
+          refundStatus: body.refundStatus,
+          refundMethod: body.refundMethod ?? null,
+          refundReference: body.refundReference ?? null,
+          moveOutNotes: body.moveOutNotes ?? null,
+        });
+      }
+
+      // Vacate the unit(s), cancel unpaid invoices, and end any remaining leases for this tenant.
+      await db
+        .update(schema.properties)
+        .set({tenantId: null, status: 'available'})
+        .where(inArray(schema.properties.id, propertyIds));
+      await db
+        .delete(schema.rentPayments)
+        .where(
+          and(
+            inArray(schema.rentPayments.propertyId, propertyIds),
+            sql`lower(${schema.rentPayments.tenantId}) = ${email}`,
+            ne(schema.rentPayments.status, 'paid'),
+          ),
+        );
+      for (const prop of managedProperties) {
+        await endLeaseForProperty(prop.id);
+      }
+      invalidatePublicListings();
+
+      // Fetch landlord + tenant display names and email official Move-Out Settlement Statement.
+      const [owner, tenantUser, inviteRow] = await Promise.all([
+        db.query.users.findFirst({
+          where: eq(schema.users.uid, primaryProperty.landlordId),
+          columns: {uid: true, email: true, displayName: true},
+        }),
+        db.query.users.findFirst({
+          where: sql`lower(${schema.users.email}) = ${email}`,
+          columns: {displayName: true, email: true},
+        }),
+        db.query.invitations.findFirst({
+          where: and(sql`lower(${schema.invitations.email}) = ${email}`, eq(schema.invitations.landlordId, primaryProperty.landlordId)),
+          columns: {displayName: true},
+        }),
+      ]);
+
+      const tenantName = tenantUser?.displayName || inviteRow?.displayName || email;
+      if (settledResult && owner) {
+        await notifyMoveOutSettlement({
+          leaseId: settledResult.lease.id,
+          propertyId: primaryProperty.id,
+          propertyTitle: primaryProperty.title,
+          propertyLocation: primaryProperty.location,
+          platformId: primaryProperty.platformId ?? null,
+          tenantEmail: email,
+          tenantName,
+          landlord: owner,
+          deductions,
+          summary: settledResult.summary,
+          refundStatus: settledResult.effectiveRefundStatus,
+          refundMethod: body.refundMethod ?? null,
+          refundReference: body.refundReference ?? null,
+          moveOutNotes: body.moveOutNotes ?? null,
+        });
+      }
+
+      await recordAudit(req.profile!, 'TENANT_MOVE_OUT_SETTLED', 'lease', settledResult?.lease.id ?? primaryProperty.id, {
+        tenantEmail: email,
+        propertyId: primaryProperty.id,
+        depositHeld: settledResult?.summary.depositHeld ?? 0,
+        totalDeductions: settledResult?.summary.totalDeductions ?? 0,
+        refundDue: settledResult?.summary.refundDue ?? 0,
+        tenantOwes: settledResult?.summary.tenantOwes ?? 0,
+        refundStatus: settledResult?.effectiveRefundStatus ?? 'settled',
+      });
+
+      res.json({
+        movedOut: true,
+        lease: settledResult?.lease ?? null,
+        summary: settledResult?.summary ?? null,
+        refundStatus: settledResult?.effectiveRefundStatus ?? 'settled',
+      });
+    }),
+  );
+
+  /** Marks a previously pending security deposit refund as disbursed and emails a receipt. */
+  bffRouter.patch(
+    '/landlord/leases/:leaseId/deposit-refund',
+    requireAuth,
+    validateBody(completeDepositRefundSchema),
+    asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
+      const lease = await db.query.leases.findFirst({where: eq(schema.leases.id, req.params.leaseId)});
+      if (!lease) {
+        res.status(404).json({error: 'Lease not found'});
+        return;
+      }
+      const property = await db.query.properties.findFirst({where: eq(schema.properties.id, lease.propertyId)});
+      if (!property || !(await canManageProperty(toActor(req.profile!), property))) {
+        res.status(403).json({error: 'Forbidden'});
+        return;
+      }
+
+      const body = getValidatedBody<z.infer<typeof completeDepositRefundSchema>>(req);
+      const now = new Date();
+      const [updated] = await db
+        .update(schema.leases)
+        .set({
+          depositRefundStatus: 'refunded',
+          depositRefundMethod: body.refundMethod,
+          depositRefundReference: body.refundReference?.trim() || null,
+          depositRefundedAt: now,
+        })
+        .where(eq(schema.leases.id, lease.id))
+        .returning();
+
+      const [owner, tenantUser] = await Promise.all([
+        db.query.users.findFirst({
+          where: eq(schema.users.uid, property.landlordId),
+          columns: {uid: true, email: true, displayName: true},
+        }),
+        db.query.users.findFirst({
+          where: sql`lower(${schema.users.email}) = ${lease.tenantEmail.toLowerCase()}`,
+          columns: {displayName: true},
+        }),
+      ]);
+
+      if (owner && Number(lease.depositRefundAmount || 0) > 0) {
+        await notifyDepositRefundCompleted({
+          leaseId: lease.id,
+          propertyId: property.id,
+          propertyTitle: property.title,
+          platformId: property.platformId ?? null,
+          tenantEmail: lease.tenantEmail,
+          tenantName: tenantUser?.displayName || lease.tenantEmail,
+          landlord: owner,
+          refundAmount: Number(lease.depositRefundAmount || 0),
+          refundMethod: body.refundMethod,
+          refundReference: body.refundReference ?? null,
+        });
+      }
+
+      await recordAudit(req.profile!, 'DEPOSIT_REFUND_COMPLETED', 'lease', lease.id, {
+        tenantEmail: lease.tenantEmail,
+        refundAmount: Number(lease.depositRefundAmount || 0),
+        refundMethod: body.refundMethod,
+        refundReference: body.refundReference ?? null,
+      });
+
+      res.json({refunded: true, lease: updated});
     }),
   );
 

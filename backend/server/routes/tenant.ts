@@ -8,6 +8,7 @@ import {normalizeMediaArray, normalizeStoredFileUrl} from '../http/fileUrls.ts';
 import {asyncHandler, getValidatedBody, hasActiveSubscription, requireAuth, validateBody} from '../http/middleware.ts';
 import {insertNotification} from '../services/notify.ts';
 import {resolveLivePlanEntitlements} from '../services/subscriptionPlans.ts';
+import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
 
 const createMaintenanceRequestSchema = z
   .object({
@@ -30,6 +31,7 @@ export function registerTenantRoutes(bffRouter: Router) {
     '/tenant/dashboard',
     requireAuth,
     asyncHandler(async (req, res) => {
+      await ensureAccountLifecycleColumns();
       const uid = req.profile!.uid;
       const email = req.profile!.email.toLowerCase();
       const tenantMatch = (column: typeof schema.properties.tenantId | typeof schema.rentPayments.tenantId) =>
@@ -45,21 +47,32 @@ export function registerTenantRoutes(bffRouter: Router) {
 
       let landlord = null;
       if (property) {
+        const landlordColumns = {
+          uid: true,
+          displayName: true,
+          email: true,
+          phone: true,
+          bankName: true,
+          bankAccountNumber: true,
+          bankAccountName: true,
+          rentRecipientId: true,
+          rentPayoutMethod: true,
+          cashPayoutNotes: true,
+          mpesaSettlementPhone: true,
+          mpesaAccountType: true,
+          mpesaPaybillNumber: true,
+          mpesaPaybillAccount: true,
+          mpesaTillNumber: true,
+          rentOnlineCheckoutEnabled: true,
+        } as const;
         const landlordRow = await db.query.users.findFirst({
           where: eq(schema.users.uid, property.landlordId),
-          columns: {
-            uid: true, displayName: true, email: true, phone: true, bankName: true,
-            bankAccountNumber: true, bankAccountName: true, rentRecipientId: true,
-            rentPayoutMethod: true, mpesaSettlementPhone: true,
-          },
+          columns: landlordColumns,
         });
         if (landlordRow?.rentRecipientId && landlordRow.rentRecipientId !== landlordRow.uid) {
           landlord = (await db.query.users.findFirst({
             where: eq(schema.users.uid, landlordRow.rentRecipientId),
-            columns: {
-              uid: true, displayName: true, email: true, phone: true, bankName: true,
-              bankAccountNumber: true, bankAccountName: true, rentPayoutMethod: true, mpesaSettlementPhone: true,
-            },
+            columns: landlordColumns,
           })) ?? landlordRow;
         } else {
           landlord = landlordRow ?? null;
@@ -101,13 +114,23 @@ export function registerTenantRoutes(bffRouter: Router) {
       const normalizedPayments = payments.map((p) => ({
         ...p,
         amount: Number(p.amount),
+        invoiceType: p.invoiceType || 'rent',
+        depositPortion: Number(p.depositPortion ?? 0),
         receiptUrl: p.receiptUrl ? normalizeStoredFileUrl(req, p.receiptUrl) : p.receiptUrl,
+      }));
+      const normalizedLeases = leases.map((l) => ({
+        ...l,
+        rentAmount: Number(l.rentAmount),
+        depositAmount: Number(l.depositAmount ?? 0),
+        depositDeductionsTotal: Number(l.depositDeductionsTotal ?? 0),
+        depositRefundAmount: Number(l.depositRefundAmount ?? 0),
+        depositBalanceOwed: Number(l.depositBalanceOwed ?? 0),
       }));
 
       res.json({
         property: normalizedProperties[0] ?? null,
         properties: normalizedProperties,
-        leases,
+        leases: normalizedLeases,
         landlord,
         requests,
         payments: normalizedPayments,

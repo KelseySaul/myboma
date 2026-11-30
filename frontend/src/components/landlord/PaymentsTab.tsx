@@ -12,6 +12,7 @@ interface PaymentsTabProps {
   payments: RentPayment[];
   expenses: Expense[];
   bookings: Booking[];
+  depositsHeldTotal?: number;
   tenantName: (emailOrId: string) => string;
   propertyName: (id: string) => string;
   isBusy: (key: string) => boolean;
@@ -91,6 +92,7 @@ export default function PaymentsTab(props: PaymentsTabProps) {
     { label: 'Still unpaid', value: summary.unpaid },
     { label: 'Overdue', value: summary.late },
     { label: 'Expenses this month', value: summary.expenses },
+    ...(Number(props.depositsHeldTotal || 0) > 0 ? [{ label: 'Deposits held (refundable)', value: Number(props.depositsHeldTotal || 0) }] : []),
     ...(bookings.length ? [{ label: 'Short-stay income', value: summary.shortStays }] : []),
   ];
 
@@ -109,7 +111,7 @@ export default function PaymentsTab(props: PaymentsTabProps) {
         </div>
       </div>
 
-      <div className={`grid grid-cols-2 gap-3 sm:gap-4 ${cards.length === 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
+      <div className={`grid grid-cols-2 gap-3 sm:gap-4 ${cards.length >= 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
         {cards.map((card) => (
           <div key={card.label} className={`rounded-xl border border-[#221844]/[0.09] bg-white p-3.5 dark:border-white/[0.08] dark:bg-[#181922] sm:p-5 ${card.label === 'Received this month' ? 'finance-highlight' : 'stat-tint'}`}>
             <p className="truncate text-xs text-[#5D5A73] dark:text-slate-400 sm:text-sm">{card.label}</p>
@@ -169,6 +171,11 @@ export default function PaymentsTab(props: PaymentsTabProps) {
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="truncate text-sm font-semibold text-[#161426] dark:text-white">{props.tenantName(payment.tenantId)}</p>
                         <StatusPill status={isVerifying ? 'verifying' : late ? 'overdue' : payment.status} />
+                        {payment.invoiceType === 'move_in' && Number(payment.depositPortion || 0) > 0 && (
+                          <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
+                            Move-in (incl. {kes(payment.depositPortion || 0)} deposit)
+                          </span>
+                        )}
                       </div>
                       <p className="mt-0.5 truncate text-xs text-[#5D5A73] dark:text-slate-400">
                         {props.propertyName(payment.propertyId)} · due {shortDate(payment.dueDate)}

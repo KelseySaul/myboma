@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { toast } from 'sonner';
-import { CheckCircle2, CreditCard, Landmark, Loader2, Smartphone } from 'lucide-react';
+import { Banknote, CheckCircle2, Copy, CreditCard, Landmark, Loader2, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   createPesapalRentCheckout,
@@ -13,11 +14,13 @@ import {
   initiateMpesaRentPayment,
   markRentPaymentManual,
 } from '../../lib/api';
-import { formatMoney, returnUrl, type RentPayment, type TenantLandlord } from './helpers';
+import { extractMpesaCodeFromText } from '../../../../shared/depositSettlement';
+import { formatMoney, returnUrl, type RentPayment, type TenantLandlord, type TenantProperty } from './helpers';
 
 interface PayRentProps {
   payment: RentPayment;
   landlord: TenantLandlord | null;
+  property?: TenantProperty | null;
   defaultPhone?: string;
   onSubmitted?: () => void;
 }
@@ -36,16 +39,36 @@ async function openCheckout(url: string) {
   }
 }
 
-/** Buttons and dialogs for paying one rent invoice. */
-export default function PayRent({ payment, landlord, defaultPhone = '', onSubmitted }: PayRentProps) {
+async function copyValue(label: string, value: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+    toast.success(`${label} copied`);
+  } catch {
+    toast.info(`${label}: ${value}`);
+  }
+}
+
+/** Buttons and dialogs for paying one rent or move-in invoice. */
+export default function PayRent({ payment, landlord, property, defaultPhone = '', onSubmitted }: PayRentProps) {
   const isNative = Capacitor.isNativePlatform();
-  const directMpesaNumber = landlord?.rentPayoutMethod === 'mpesa' ? landlord.mpesaSettlementPhone || landlord.phone : undefined;
+  const payoutMethod = landlord?.rentPayoutMethod || (landlord?.mpesaSettlementPhone ? 'mpesa' : landlord?.bankAccountNumber ? 'bank' : 'cash');
+  const mpesaAccountType = landlord?.mpesaAccountType || 'phone';
+  const hasDirectMpesa =
+    payoutMethod === 'mpesa' &&
+    Boolean(
+      (mpesaAccountType === 'paybill' && landlord?.mpesaPaybillNumber) ||
+        (mpesaAccountType === 'till' && landlord?.mpesaTillNumber) ||
+        landlord?.mpesaSettlementPhone ||
+        landlord?.phone,
+    );
   const hasBankDetails = Boolean(landlord?.bankAccountNumber && landlord?.bankName);
+  const onlineCheckoutEnabled = Boolean(landlord?.rentOnlineCheckoutEnabled);
 
   const [busy, setBusy] = useState<'card' | 'intl' | null>(null);
   const [stkOpen, setStkOpen] = useState(false);
-  const [directOpen, setDirectOpen] = useState(false);
+  const [directMpesaOpen, setDirectMpesaOpen] = useState(false);
   const [bankOpen, setBankOpen] = useState(false);
+  const [cashOpen, setCashOpen] = useState(false);
 
   const payByCard = async (provider: 'pesapal' | 'stripe') => {
     setBusy(provider === 'pesapal' ? 'card' : 'intl');
@@ -65,51 +88,119 @@ export default function PayRent({ payment, landlord, defaultPhone = '', onSubmit
     }
   };
 
-  // Landlord receives rent straight to their own M-Pesa: tenant sends money and enters the code.
-  if (directMpesaNumber) {
-    return (
-      <>
-        <Button className="finance-cta h-12 w-full text-base" onClick={() => setDirectOpen(true)}>
-          <Smartphone /> Pay with M-Pesa
-        </Button>
-        <DirectMpesaDialog
-          open={directOpen}
-          onOpenChange={setDirectOpen}
-          payment={payment}
-          number={directMpesaNumber}
-          onSubmitted={onSubmitted}
-        />
-      </>
-    );
-  }
+  const directButtonLabel =
+    payoutMethod === 'mpesa'
+      ? mpesaAccountType === 'paybill'
+        ? 'Pay via M-Pesa Paybill'
+        : mpesaAccountType === 'till'
+          ? 'Pay via M-Pesa Till'
+          : 'Pay with M-Pesa'
+      : payoutMethod === 'bank' && hasBankDetails
+        ? 'Pay by Bank Transfer'
+        : 'View cash payment details';
+
+  const openDirectDialog = () => {
+    if (hasDirectMpesa) setDirectMpesaOpen(true);
+    else if (payoutMethod === 'bank' && hasBankDetails) setBankOpen(true);
+    else setCashOpen(true);
+  };
 
   return (
-    <div className="space-y-2">
-      <Button className="finance-cta h-12 w-full text-base" onClick={() => payByCard('pesapal')} disabled={Boolean(busy)}>
-        {busy === 'card' ? <Loader2 className="animate-spin" /> : <CreditCard />}
-        {busy === 'card' ? 'Opening Pesapal…' : 'Pay with M-Pesa or Card (Pesapal)'}
-      </Button>
-      <div className={`grid gap-2 ${hasBankDetails ? 'grid-cols-2' : 'grid-cols-1'}`}>
-        <Button variant="outline" className="h-11" onClick={() => setStkOpen(true)} disabled={Boolean(busy)}>
-          <Smartphone /> M-Pesa STK prompt
-        </Button>
-        {hasBankDetails && (
-          <Button variant="outline" className="h-11" onClick={() => setBankOpen(true)} disabled={Boolean(busy)}>
-            <Landmark /> Bank transfer
+    <div className="space-y-2.5">
+      {/* Primary CTA: Online Checkout if landlord opted in, otherwise Direct-to-landlord */}
+      {onlineCheckoutEnabled ? (
+        <>
+          <Button className="finance-cta h-12 w-full text-base" onClick={() => payByCard('pesapal')} disabled={Boolean(busy)}>
+            {busy === 'card' ? <Loader2 className="animate-spin" /> : <CreditCard />}
+            {busy === 'card' ? 'Opening Pesapal…' : 'Pay online (M-Pesa or Card)'}
           </Button>
-        )}
-      </div>
-      <button
-        type="button"
-        onClick={() => payByCard('stripe')}
-        disabled={Boolean(busy)}
-        className="w-full py-1 text-center text-xs text-zinc-500 underline-offset-4 hover:text-zinc-900 hover:underline disabled:opacity-50 dark:hover:text-white"
-      >
-        {busy === 'intl' ? 'Opening…' : 'Paying with a card from outside Kenya?'}
-      </button>
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="outline" className="h-11" onClick={() => setStkOpen(true)} disabled={Boolean(busy)}>
+              <Smartphone /> M-Pesa prompt
+            </Button>
+            <Button variant="outline" className="h-11" onClick={openDirectDialog} disabled={Boolean(busy)}>
+              {payoutMethod === 'bank' ? <Landmark /> : payoutMethod === 'cash' ? <Banknote /> : <Smartphone />}
+              {payoutMethod === 'bank' ? 'Bank transfer' : payoutMethod === 'cash' ? 'Cash' : 'Direct M-Pesa'}
+            </Button>
+          </div>
+          <button
+            type="button"
+            onClick={() => payByCard('stripe')}
+            disabled={Boolean(busy)}
+            className="w-full py-1 text-center text-xs text-zinc-500 underline-offset-4 hover:text-zinc-900 hover:underline disabled:opacity-50 dark:hover:text-white"
+          >
+            {busy === 'intl' ? 'Opening…' : 'Paying with a card from outside Kenya?'}
+          </button>
+        </>
+      ) : (
+        <>
+          <Button className="finance-cta h-12 w-full text-base" onClick={openDirectDialog}>
+            {payoutMethod === 'bank' && hasBankDetails ? (
+              <Landmark />
+            ) : payoutMethod === 'cash' && !hasDirectMpesa ? (
+              <Banknote />
+            ) : (
+              <Smartphone />
+            )}
+            {directButtonLabel}
+          </Button>
+          {hasBankDetails && payoutMethod !== 'bank' && (
+            <Button variant="outline" className="h-10 w-full" onClick={() => setBankOpen(true)}>
+              <Landmark /> Or pay by Bank Transfer
+            </Button>
+          )}
+        </>
+      )}
 
-      <StkDialog open={stkOpen} onOpenChange={setStkOpen} payment={payment} defaultPhone={defaultPhone} />
-      {hasBankDetails && landlord && <BankDialog open={bankOpen} onOpenChange={setBankOpen} payment={payment} landlord={landlord} />}
+      {/* Dialogs */}
+      {onlineCheckoutEnabled && (
+        <StkDialog open={stkOpen} onOpenChange={setStkOpen} payment={payment} defaultPhone={defaultPhone} />
+      )}
+      {hasDirectMpesa && landlord && (
+        <DirectMpesaDialog
+          open={directMpesaOpen}
+          onOpenChange={setDirectMpesaOpen}
+          payment={payment}
+          landlord={landlord}
+          property={property}
+          onSubmitted={onSubmitted}
+        />
+      )}
+      {hasBankDetails && landlord && (
+        <BankDialog
+          open={bankOpen}
+          onOpenChange={setBankOpen}
+          payment={payment}
+          landlord={landlord}
+          onSubmitted={onSubmitted}
+        />
+      )}
+      <CashDialog
+        open={cashOpen}
+        onOpenChange={setCashOpen}
+        payment={payment}
+        landlord={landlord}
+        onSubmitted={onSubmitted}
+      />
+    </div>
+  );
+}
+
+function CopyableRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+      <dt className="text-zinc-500">{label}</dt>
+      <dd className="flex items-center gap-2 text-right font-semibold text-zinc-950 dark:text-white">
+        <span className={mono ? 'font-mono' : ''}>{value}</span>
+        <button
+          type="button"
+          onClick={() => void copyValue(label, value)}
+          aria-label={`Copy ${label}`}
+          className="rounded-md p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-white"
+        >
+          <Copy className="h-3.5 w-3.5" />
+        </button>
+      </dd>
     </div>
   );
 }
@@ -158,7 +249,7 @@ function StkDialog({
             <CheckCircle2 className="mx-auto h-10 w-10 text-zinc-950 dark:text-white" />
             <DialogTitle className="mt-4">Check your phone</DialogTitle>
             <DialogDescription className="mt-2">
-              We sent an M-Pesa prompt to {cleaned}. Enter your M-Pesa PIN to pay {formatMoney(payment.amount)}. Your invoice is marked paid as soon as the payment goes through.
+              We sent an M-Pesa prompt to {cleaned}. Enter your M-Pesa PIN to pay {formatMoney(payment.amount)}. Your invoice is marked paid automatically as soon as M-Pesa confirms.
             </DialogDescription>
             <Button className="mt-6 w-full" onClick={() => onOpenChange(false)}>
               Done
@@ -168,7 +259,7 @@ function StkDialog({
           <>
             <DialogHeader>
               <DialogTitle>Pay {formatMoney(payment.amount)} with M-Pesa</DialogTitle>
-              <DialogDescription>We will send a payment prompt to this number.</DialogDescription>
+              <DialogDescription>We will send a payment prompt to this Safaricom number.</DialogDescription>
             </DialogHeader>
             <div className="space-y-1.5">
               <Label htmlFor="stk-phone">M-Pesa phone number</Label>
@@ -203,26 +294,35 @@ function DirectMpesaDialog({
   open,
   onOpenChange,
   payment,
-  number,
+  landlord,
+  property,
   onSubmitted,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   payment: RentPayment;
-  number: string;
+  landlord: TenantLandlord;
+  property?: TenantProperty | null;
   onSubmitted?: () => void;
 }) {
-  const [code, setCode] = useState('');
+  const [rawInput, setRawInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const valid = /^[A-Z0-9]{8,12}$/.test(code);
+  const extractedCode = extractMpesaCodeFromText(rawInput);
+  const accountType = landlord.mpesaAccountType || 'phone';
+  const sendPhone = landlord.mpesaSettlementPhone || landlord.phone || '';
+  const paybillNo = landlord.mpesaPaybillNumber || '';
+  const paybillAcc = landlord.mpesaPaybillAccount || property?.unitNumber || property?.title || 'Rent';
+  const tillNo = landlord.mpesaTillNumber || '';
 
   const submit = async () => {
-    if (!valid) return;
+    if (!extractedCode) return;
     setSubmitting(true);
     try {
-      await markRentPaymentManual(payment.id, `M-Pesa receipt: ${code}`);
-      toast.success('Thanks. Your landlord will confirm the payment.');
-      setCode('');
+      const channelLabel =
+        accountType === 'paybill' ? 'M-Pesa Paybill' : accountType === 'till' ? 'M-Pesa Till' : 'M-Pesa';
+      await markRentPaymentManual(payment.id, `${channelLabel} code: ${extractedCode}`);
+      toast.success('M-Pesa code submitted. Your landlord has been notified to confirm.');
+      setRawInput('');
       onOpenChange(false);
       onSubmitted?.();
     } catch (error: any) {
@@ -236,34 +336,65 @@ function DirectMpesaDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Pay {formatMoney(payment.amount)} with M-Pesa</DialogTitle>
-          <DialogDescription>Your landlord receives rent directly on M-Pesa.</DialogDescription>
+          <DialogTitle>
+            Pay {formatMoney(payment.amount)} via{' '}
+            {accountType === 'paybill' ? 'M-Pesa Paybill' : accountType === 'till' ? 'M-Pesa Till' : 'M-Pesa'}
+          </DialogTitle>
+          <DialogDescription>
+            Send straight to your landlord&apos;s account, then paste the M-Pesa SMS or transaction code below.
+          </DialogDescription>
         </DialogHeader>
-        <ol className="space-y-2 rounded-xl bg-zinc-50 p-4 text-sm text-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-200">
-          <li>1. Open M-Pesa and choose <strong>Send Money</strong>.</li>
-          <li>
-            2. Send <strong>{formatMoney(payment.amount)}</strong> to <strong className="font-mono">{number}</strong>.
-          </li>
-          <li>3. Enter the code from the M-Pesa confirmation message below.</li>
-        </ol>
+
+        <dl className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-zinc-50/70 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-800/50">
+          {accountType === 'paybill' ? (
+            <>
+              <CopyableRow label="M-Pesa Menu" value="Lipa na M-Pesa → Pay Bill" />
+              <CopyableRow label="Business number" value={paybillNo} mono />
+              <CopyableRow label="Account number" value={paybillAcc} mono />
+            </>
+          ) : accountType === 'till' ? (
+            <>
+              <CopyableRow label="M-Pesa Menu" value="Lipa na M-Pesa → Buy Goods" />
+              <CopyableRow label="Till number" value={tillNo} mono />
+            </>
+          ) : (
+            <>
+              <CopyableRow label="M-Pesa Menu" value="Send Money" />
+              <CopyableRow label="Recipient" value={landlord.displayName} />
+              <CopyableRow label="M-Pesa number" value={sendPhone} mono />
+            </>
+          )}
+          <CopyableRow label="Amount" value={formatMoney(payment.amount)} />
+        </dl>
+
         <div className="space-y-1.5">
-          <Label htmlFor="mpesa-code">M-Pesa code</Label>
-          <Input
+          <Label htmlFor="mpesa-code">M-Pesa code or full M-Pesa SMS</Label>
+          <Textarea
             id="mpesa-code"
-            value={code}
-            onChange={(event) => setCode(event.target.value.toUpperCase().replace(/\s/g, ''))}
-            placeholder="e.g. SKL4ABC123"
-            className="h-11 font-mono uppercase"
-            aria-invalid={code.length > 0 && !valid}
+            rows={2}
+            value={rawInput}
+            onChange={(event) => setRawInput(event.target.value)}
+            placeholder="Paste M-Pesa confirmation SMS or enter code e.g. SKL4ABC123"
+            className="text-sm"
           />
-          {code.length > 0 && !valid && <p className="text-xs text-rose-600">M-Pesa codes are 10 letters and numbers.</p>}
+          {extractedCode ? (
+            <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Detected M-Pesa code: <span className="font-mono font-bold">{extractedCode}</span>
+            </p>
+          ) : rawInput.trim().length > 0 ? (
+            <p className="text-xs text-rose-600">
+              Enter a 10-character M-Pesa code (e.g. SKL4ABC123) or paste the full Safaricom SMS.
+            </p>
+          ) : null}
         </div>
+
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={!valid || submitting}>
-            {submitting && <Loader2 className="animate-spin" />} Submit code
+          <Button onClick={submit} disabled={!extractedCode || submitting}>
+            {submitting && <Loader2 className="animate-spin" />} Submit for confirmation
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -276,35 +407,142 @@ function BankDialog({
   onOpenChange,
   payment,
   landlord,
+  onSubmitted,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   payment: RentPayment;
   landlord: TenantLandlord;
+  onSubmitted?: () => void;
 }) {
-  const rows: [string, string][] = [
-    ['Bank', landlord.bankName ?? ''],
-    ['Account name', landlord.bankAccountName || landlord.displayName],
-    ['Account number', landlord.bankAccountNumber ?? ''],
-    ['Amount', formatMoney(payment.amount)],
-  ];
+  const [reference, setReference] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const valid = reference.trim().length >= 4;
+
+  const submit = async () => {
+    if (!valid) return;
+    setSubmitting(true);
+    try {
+      await markRentPaymentManual(payment.id, `Bank transfer ref (${landlord.bankName || 'Bank'}): ${reference.trim()}`);
+      toast.success('Bank transfer reference submitted. Your landlord has been notified to confirm.');
+      setReference('');
+      onOpenChange(false);
+      onSubmitted?.();
+    } catch (error: any) {
+      toast.error(error.message || 'Could not submit your bank transfer reference.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Pay by bank transfer</DialogTitle>
-          <DialogDescription>Send the rent to your landlord's account, then share the bank receipt with them so they can mark it paid.</DialogDescription>
+          <DialogTitle>Pay {formatMoney(payment.amount)} by bank transfer</DialogTitle>
+          <DialogDescription>
+            Transfer directly to your landlord&apos;s bank account, then submit your bank reference number below so they can confirm and send your receipt.
+          </DialogDescription>
         </DialogHeader>
-        <dl className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
-          {rows.map(([label, value]) => (
-            <div key={label} className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-              <dt className="text-zinc-500">{label}</dt>
-              <dd className="text-right font-semibold text-zinc-950 dark:text-white">{value}</dd>
-            </div>
-          ))}
+        <dl className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-zinc-50/70 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-800/50">
+          <CopyableRow label="Bank" value={landlord.bankName ?? ''} />
+          <CopyableRow label="Account name" value={landlord.bankAccountName || landlord.displayName} />
+          <CopyableRow label="Account number" value={landlord.bankAccountNumber ?? ''} mono />
+          <CopyableRow label="Amount" value={formatMoney(payment.amount)} />
         </dl>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="bank-ref">Bank transfer reference / slip number</Label>
+          <Input
+            id="bank-ref"
+            value={reference}
+            onChange={(e) => setReference(e.target.value)}
+            placeholder="e.g. FT26334XYZ12 or Pesalink / RTGS ref"
+            className="h-11 font-mono"
+          />
+          <p className="text-xs text-zinc-500">
+            Your landlord receives an instant alert with this reference and confirms once the funds clear.
+          </p>
+        </div>
+
         <DialogFooter>
-          <Button onClick={() => onOpenChange(false)}>Done</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button onClick={submit} disabled={!valid || submitting}>
+            {submitting && <Loader2 className="animate-spin" />} Submit bank reference
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CashDialog({
+  open,
+  onOpenChange,
+  payment,
+  landlord,
+  onSubmitted,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  payment: RentPayment;
+  landlord: TenantLandlord | null;
+  onSubmitted?: () => void;
+}) {
+  const [note, setNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = async () => {
+    setSubmitting(true);
+    try {
+      const detail = note.trim() ? `Cash payment (${note.trim()})` : 'Cash payment handed to landlord / caretaker';
+      await markRentPaymentManual(payment.id, detail);
+      toast.success('Your landlord has been notified to confirm your cash payment.');
+      setNote('');
+      onOpenChange(false);
+      onSubmitted?.();
+    } catch (error: any) {
+      toast.error(error.message || 'Could not notify your landlord.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Pay {formatMoney(payment.amount)} in cash</DialogTitle>
+          <DialogDescription>
+            Your landlord collects rent directly in cash and confirms it on MyBoma to issue your receipt.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-700 dark:border-zinc-800 dark:bg-zinc-800/60 dark:text-zinc-200">
+          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Landlord instructions</p>
+          <p className="mt-1.5 leading-relaxed">
+            {landlord?.cashPayoutNotes ||
+              `Pay ${formatMoney(payment.amount)} directly to ${landlord?.displayName || 'your landlord'} or their caretaker, then tap below so they can confirm and issue your official receipt.`}
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cash-note">Note for landlord (optional)</Label>
+          <Input
+            id="cash-note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="e.g. Paid cash to caretaker today at 10am"
+            className="h-11"
+          />
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+          <Button onClick={submit} disabled={submitting}>
+            {submitting && <Loader2 className="animate-spin" />} I have paid — notify landlord
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -6,6 +6,12 @@
 import {and, eq, inArray, sql} from 'drizzle-orm';
 import {db, schema} from '../db/client.ts';
 import {billingToday} from '../../shared/rentInvoices.ts';
+import {
+  calculateMoveOutSettlement,
+  type DepositRefundStatus,
+  type DepositStatus,
+  type MoveOutDeduction,
+} from '../../shared/depositSettlement.ts';
 
 type Property = {id: string; landlordId: string; platformId: string | null; price: string | number};
 
@@ -35,6 +41,10 @@ const resolveTenantEmail = async (tenantRef: string) => {
 
 export interface StartLeaseOptions {
   depositAmount?: number | null;
+  depositStatus?: DepositStatus;
+  depositPaymentMethod?: string | null;
+  depositPaymentReference?: string | null;
+  depositPaidAt?: Date | null;
   dueDay?: number | null;
 }
 
@@ -49,24 +59,40 @@ export const startLease = async (property: Property, tenantRef: string, options:
     ).then((result) => result.rows);
     const effectiveRef = locked?.tenantId ?? tenantRef;
     const [tenantUserId, tenantEmail] = await Promise.all([resolveTenantUserId(effectiveRef), resolveTenantEmail(effectiveRef)]);
-    const depositVal =
+    const depositNum =
       typeof options.depositAmount === 'number' && Number.isFinite(options.depositAmount) && options.depositAmount >= 0
-        ? String(options.depositAmount)
+        ? options.depositAmount
         : undefined;
+    const depositVal = depositNum !== undefined ? String(depositNum) : undefined;
+    const effectiveDepositStatus: DepositStatus | undefined =
+      options.depositStatus ??
+      (depositNum !== undefined ? (depositNum > 0 ? 'held' : 'none') : undefined);
     const dueDayVal =
       typeof options.dueDay === 'number' && Number.isInteger(options.dueDay) && options.dueDay >= 1 && options.dueDay <= 28
         ? options.dueDay
         : undefined;
 
+    const depositFields = {
+      ...(depositVal !== undefined ? {depositAmount: depositVal} : {}),
+      ...(effectiveDepositStatus !== undefined ? {depositStatus: effectiveDepositStatus} : {}),
+      ...(options.depositPaymentMethod !== undefined ? {depositPaymentMethod: options.depositPaymentMethod} : {}),
+      ...(options.depositPaymentReference !== undefined ? {depositPaymentReference: options.depositPaymentReference} : {}),
+      ...(options.depositPaidAt !== undefined
+        ? {depositPaidAt: options.depositPaidAt}
+        : effectiveDepositStatus === 'held'
+          ? {depositPaidAt: new Date()}
+          : {}),
+    };
+
     const current = await tx.query.leases.findFirst({
       where: and(eq(schema.leases.propertyId, property.id), eq(schema.leases.status, 'active')),
     });
     if (current && (current.tenantEmail === tenantEmail || (tenantUserId && current.tenantUserId === tenantUserId))) {
-      if (depositVal !== undefined || dueDayVal !== undefined) {
+      if (Object.keys(depositFields).length > 0 || dueDayVal !== undefined) {
         const [updatedLease] = await tx
           .update(schema.leases)
           .set({
-            ...(depositVal !== undefined ? {depositAmount: depositVal} : {}),
+            ...depositFields,
             ...(dueDayVal !== undefined ? {dueDay: dueDayVal} : {}),
           })
           .where(eq(schema.leases.id, current.id))
@@ -91,12 +117,99 @@ export const startLease = async (property: Property, tenantRef: string, options:
         tenantEmail,
         startDate: billingToday(),
         rentAmount: String(property.price ?? 0),
-        ...(depositVal !== undefined ? {depositAmount: depositVal} : {}),
+        ...depositFields,
         ...(dueDayVal !== undefined ? {dueDay: dueDayVal} : {}),
       })
       .returning();
     return lease;
   });
+};
+
+/** Marks a tenancy's security deposit as held once a move-in or deposit invoice clears. */
+export const markLeaseDepositHeld = async (input: {
+  leaseId?: string | null;
+  propertyId: string;
+  depositAmount?: number | null;
+  paymentMethod?: string | null;
+  paymentReference?: string | null;
+}) => {
+  const targetLease = input.leaseId
+    ? await db.query.leases.findFirst({where: eq(schema.leases.id, input.leaseId)})
+    : await db.query.leases.findFirst({
+        where: and(eq(schema.leases.propertyId, input.propertyId), eq(schema.leases.status, 'active')),
+      });
+  if (!targetLease) return null;
+
+  const amount =
+    input.depositAmount && input.depositAmount > 0
+      ? input.depositAmount
+      : Number(targetLease.depositAmount || 0);
+  if (amount <= 0) return targetLease;
+
+  const [updated] = await db
+    .update(schema.leases)
+    .set({
+      depositAmount: String(amount),
+      depositStatus: 'held',
+      depositPaidAt: new Date(),
+      ...(input.paymentMethod ? {depositPaymentMethod: input.paymentMethod} : {}),
+      ...(input.paymentReference ? {depositPaymentReference: input.paymentReference} : {}),
+    })
+    .where(eq(schema.leases.id, targetLease.id))
+    .returning();
+  return updated ?? targetLease;
+};
+
+/**
+ * Ends an active lease with an itemized Kenyan move-out security deposit settlement
+ * (deductions for damages, repairs, cleaning, utilities, or arrears -> net refund due).
+ */
+export const settleLeaseOnMoveOut = async (input: {
+  leaseId: string;
+  deductions: MoveOutDeduction[];
+  refundStatus: 'pending' | 'refunded';
+  refundMethod?: 'mpesa' | 'bank' | 'cash' | null;
+  refundReference?: string | null;
+  moveOutNotes?: string | null;
+}) => {
+  const lease = await db.query.leases.findFirst({where: eq(schema.leases.id, input.leaseId)});
+  if (!lease) return null;
+
+  const depositHeld =
+    lease.depositStatus === 'unpaid' || lease.depositStatus === 'none'
+      ? 0
+      : Number(lease.depositAmount || 0);
+  const summary = calculateMoveOutSettlement(depositHeld, input.deductions);
+
+  const effectiveRefundStatus: DepositRefundStatus =
+    summary.refundDue <= 0
+      ? 'settled'
+      : input.refundStatus === 'refunded'
+        ? 'refunded'
+        : 'pending';
+
+  const now = new Date();
+  const [updated] = await db
+    .update(schema.leases)
+    .set({
+      status: 'ended',
+      endDate: billingToday(),
+      endedAt: now,
+      depositStatus: summary.resultingDepositStatus,
+      moveOutDeductions: input.deductions,
+      depositDeductionsTotal: String(summary.totalDeductions),
+      depositRefundAmount: String(summary.refundDue),
+      depositBalanceOwed: String(summary.tenantOwes),
+      depositRefundStatus: effectiveRefundStatus,
+      depositRefundMethod: effectiveRefundStatus === 'refunded' ? (input.refundMethod ?? null) : null,
+      depositRefundReference: effectiveRefundStatus === 'refunded' ? (input.refundReference?.trim() || null) : null,
+      depositRefundedAt: effectiveRefundStatus === 'refunded' ? now : null,
+      moveOutNotes: input.moveOutNotes?.trim() || null,
+    })
+    .where(eq(schema.leases.id, lease.id))
+    .returning();
+
+  return {lease: updated ?? lease, summary, effectiveRefundStatus};
 };
 
 /** Ends the active lease on a unit (tenant moved out / unassigned). */
