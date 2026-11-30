@@ -1052,6 +1052,11 @@ function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; a
             >
               <Input
                 id="stk-shortcode"
+                name="mpesa-store-number"
+                autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
+                spellCheck={false}
                 inputMode="numeric"
                 value={form.shortcode}
                 placeholder="e.g. 174379"
@@ -1062,8 +1067,11 @@ function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; a
             <Field label="Passkey" htmlFor="stk-passkey">
               <Input
                 id="stk-passkey"
+                name="mpesa-passkey"
                 type="password"
-                autoComplete="off"
+                autoComplete="new-password"
+                data-1p-ignore
+                data-lpignore="true"
                 value={form.passkey}
                 onChange={(e) => setForm((p) => ({ ...p, passkey: e.target.value }))}
                 className="h-11 bg-white font-mono dark:bg-zinc-900"
@@ -1072,7 +1080,11 @@ function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; a
             <Field label="Consumer Key" htmlFor="stk-key">
               <Input
                 id="stk-key"
+                name="mpesa-consumer-key"
                 autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
+                spellCheck={false}
                 value={form.consumerKey}
                 onChange={(e) => setForm((p) => ({ ...p, consumerKey: e.target.value }))}
                 className="h-11 bg-white font-mono dark:bg-zinc-900"
@@ -1081,14 +1093,27 @@ function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; a
             <Field label="Consumer Secret" htmlFor="stk-secret">
               <Input
                 id="stk-secret"
+                name="mpesa-consumer-secret"
                 type="password"
-                autoComplete="off"
+                autoComplete="new-password"
+                data-1p-ignore
+                data-lpignore="true"
                 value={form.consumerSecret}
                 onChange={(e) => setForm((p) => ({ ...p, consumerSecret: e.target.value }))}
                 className="h-11 bg-white font-mono dark:bg-zinc-900"
               />
             </Field>
           </div>
+          {form.shortcode.trim() !== '' && !/^\d{5,8}$/.test(form.shortcode.trim()) && (
+            <p className="text-xs text-rose-600">
+              The store number should be 5–8 digits (your browser may have auto-filled something else here).
+            </p>
+          )}
+          {form.passkey.trim() !== '' && form.passkey.trim().length < 20 && (
+            <p className="text-xs text-rose-600">
+              That passkey looks too short — Safaricom passkeys are usually 64 characters. Check your browser didn&apos;t auto-fill a saved password.
+            </p>
+          )}
           <div className="flex justify-end gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">
             {editing && (
               <Button type="button" variant="outline" onClick={() => setEditing(false)} disabled={busy}>
