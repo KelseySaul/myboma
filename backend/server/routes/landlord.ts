@@ -165,6 +165,8 @@ const propertyUpdateSchema = propertyInputSchema
   })
   .strict();
 
+const caretakerAssignmentsSchema = z.object({propertyIds: z.array(z.string().uuid()).max(2000)}).strict();
+
 const addManagerSchema = z.object({email: emailSchema, role: z.enum(['manager', 'co-owner']).default('manager')}).strict();
 
 const assignTenantSchema = z
@@ -449,6 +451,12 @@ export function registerLandlordRoutes(bffRouter: Router) {
       ]);
       const registeredEmails = invitedAccounts.map((u) => u.email.toLowerCase());
       const caretakerByUid = new Map(caretakers.map((c) => [c.uid, c]));
+      const caretakerLinks = caretakers.length
+        ? await db
+            .select({userId: schema.propertyManagers.userId, propertyId: schema.propertyManagers.propertyId})
+            .from(schema.propertyManagers)
+            .where(and(inArray(schema.propertyManagers.userId, caretakers.map((c) => c.uid)), inArray(schema.propertyManagers.landlordId, targetIds)))
+        : [];
       const normalizeLeaseRow = (l: (typeof leases)[number]) => ({
         ...l,
         rentAmount: Number(l.rentAmount),
@@ -487,6 +495,8 @@ export function registerLandlordRoutes(bffRouter: Router) {
         caretakers: caretakers.map((c) => ({
           ...c,
           avatarUrl: c.avatarUrl ? normalizeStoredFileUrl(req, c.avatarUrl) : null,
+          // Empty means the caretaker covers all of the landlord's properties.
+          assignedPropertyIds: caretakerLinks.filter((link) => link.userId === c.uid).map((link) => link.propertyId),
         })),
         caretakerReports: caretakerReportRows.map((rep) => ({
           ...rep,
@@ -1398,6 +1408,57 @@ export function registerLandlordRoutes(bffRouter: Router) {
 
       await recordAudit(req.profile!, 'CARETAKER_REPORT_UPDATE', 'caretaker_report', updated.id, {status: body.status});
       res.json({...updated, images: normalizeMediaArray(req, updated.images)});
+    }),
+  );
+
+  /** Landlord changes which buildings/units a caretaker covers (empty list = all properties). */
+  bffRouter.put(
+    '/landlord/caretakers/:uid/assignments',
+    requireAuth,
+    validateBody(caretakerAssignmentsSchema),
+    asyncHandler(async (req, res) => {
+      const actor = toActor(req.profile!);
+      const targetUid = req.params.uid;
+      const caretaker = await db.query.users.findFirst({
+        where: eq(schema.users.uid, targetUid),
+        columns: {uid: true, role: true, managedByAdminId: true},
+      });
+      if (!caretaker || caretaker.role !== 'caretaker' || !caretaker.managedByAdminId) {
+        res.status(404).json({error: 'Caretaker not found'});
+        return;
+      }
+      if (!isSuperAdmin(actor) && caretaker.managedByAdminId !== actor.id) {
+        res.status(403).json({error: 'You can only change caretakers on your own team.'});
+        return;
+      }
+      const landlordId = caretaker.managedByAdminId;
+      const {propertyIds} = getValidatedBody<z.infer<typeof caretakerAssignmentsSchema>>(req);
+      const owned = propertyIds.length
+        ? await db
+            .select({id: schema.properties.id})
+            .from(schema.properties)
+            .where(and(eq(schema.properties.landlordId, landlordId), inArray(schema.properties.id, propertyIds)))
+        : [];
+      if (owned.length !== new Set(propertyIds).size) {
+        res.status(400).json({error: 'Some of those units are not yours.'});
+        return;
+      }
+
+      await withSystemAccess(() =>
+        db.transaction(async (tx) => {
+          await tx
+            .delete(schema.propertyManagers)
+            .where(and(eq(schema.propertyManagers.userId, targetUid), eq(schema.propertyManagers.landlordId, landlordId)));
+          if (owned.length) {
+            await tx
+              .insert(schema.propertyManagers)
+              .values(owned.map((row) => ({propertyId: row.id, userId: targetUid, landlordId, role: 'manager' as const})))
+              .onConflictDoNothing();
+          }
+        }),
+      );
+      await recordAudit(req.profile!, 'CARETAKER_ASSIGNMENTS_UPDATED', 'user', targetUid, {units: owned.length});
+      res.json({assignedPropertyIds: owned.map((row) => row.id)});
     }),
   );
 

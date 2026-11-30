@@ -52,6 +52,8 @@ export interface CaretakerMember {
   avatarUrl?: string | null;
   status: 'active' | 'suspended';
   createdAt: string;
+  /** Units the caretaker is linked to; empty means all of the landlord's properties. */
+  assignedPropertyIds?: string[];
 }
 
 export interface CaretakerReport {

@@ -33,6 +33,7 @@ interface TeamTabProps {
   onResendInvite: (inv: Invitation) => void;
   onCancelInvite: (inv: Invitation) => void;
   onRemoveCaretaker: (caretaker: CaretakerMember) => void;
+  onUpdateCaretakerCoverage: (caretaker: CaretakerMember, propertyIds: string[]) => Promise<void>;
   onUpdateReport: (report: CaretakerReport, status: 'open' | 'acknowledged' | 'resolved', landlordNotes?: string) => void;
 }
 
@@ -47,8 +48,13 @@ export default function TeamTab({
   onResendInvite,
   onCancelInvite,
   onRemoveCaretaker,
+  onUpdateCaretakerCoverage,
   onUpdateReport,
 }: TeamTabProps) {
+  const [editing, setEditing] = useState<CaretakerMember | null>(null);
+  const [editSel, setEditSel] = useState({ buildingIds: [] as string[], propertyIds: [] as string[] });
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [form, setForm] = useState({ displayName: '', email: '', phone: '', buildingIds: [] as string[], propertyIds: [] as string[] });
   const [savingInvite, setSavingInvite] = useState(false);
@@ -89,7 +95,44 @@ export default function TeamTab({
     }));
   };
   const unitsIn = (buildingId: string) => properties.filter((p) => p.buildingId === buildingId);
-  const looseUnits = properties.filter((p) => !p.buildingId || !buildings.some((b) => b.id === p.buildingId));
+  const isLoose = (p: Property) => !p.buildingId || !buildings.some((b) => b.id === p.buildingId);
+  const toPropertyIds = (sel: { buildingIds: string[]; propertyIds: string[] }) => [
+    ...new Set([...sel.buildingIds.flatMap((id) => unitsIn(id).map((u) => u.id)), ...sel.propertyIds]),
+  ];
+  /** Turns stored unit links back into the buildings/units shown in the picker. */
+  const coverageOf = (ct: CaretakerMember) => {
+    const ids = new Set(ct.assignedPropertyIds ?? []);
+    const linked = properties.filter((p) => ids.has(p.id));
+    return {
+      buildingIds: [...new Set(linked.filter((p) => !isLoose(p)).map((p) => p.buildingId as string))],
+      propertyIds: linked.filter(isLoose).map((p) => p.id),
+    };
+  };
+  const coverageLabel = (ct: CaretakerMember) => {
+    const { buildingIds, propertyIds } = coverageOf(ct);
+    if (!buildingIds.length && !propertyIds.length) return 'All properties';
+    const names = buildingIds.map((id) => buildings.find((b) => b.id === id)?.name).filter(Boolean) as string[];
+    if (propertyIds.length) names.push(`${propertyIds.length} other ${propertyIds.length === 1 ? 'unit' : 'units'}`);
+    return names.join(', ');
+  };
+  const openEdit = (ct: CaretakerMember) => {
+    setEditSel(coverageOf(ct));
+    setEditError(null);
+    setEditing(ct);
+  };
+  const saveEdit = async () => {
+    if (!editing) return;
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      await onUpdateCaretakerCoverage(editing, toPropertyIds(editSel));
+      setEditing(null);
+    } catch (err: any) {
+      setEditError(err.message || 'Could not update this caretaker.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const submitInvite = async () => {
     if (form.displayName.trim().length < 2) return setInviteError('Enter the caretaker’s full name.');
@@ -102,7 +145,7 @@ export default function TeamTab({
         email: form.email.trim().toLowerCase(),
         phone: form.phone.trim(),
         // A building is stored as its units; the caretaker then covers the whole building.
-        propertyIds: [...new Set([...form.buildingIds.flatMap((id) => unitsIn(id).map((u) => u.id)), ...form.propertyIds])],
+        propertyIds: toPropertyIds(form),
       });
       setInviteOpen(false);
       setForm({ displayName: '', email: '', phone: '', buildingIds: [], propertyIds: [] });
@@ -177,6 +220,9 @@ export default function TeamTab({
                         {ct.email}
                         {ct.phone ? ` · ${ct.phone}` : ''}
                       </p>
+                      <p className="mt-0.5 truncate text-xs text-zinc-700 dark:text-zinc-300">
+                        <span className="text-zinc-500">Covers:</span> {coverageLabel(ct)}
+                      </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -188,6 +234,9 @@ export default function TeamTab({
                         <Phone className="h-3.5 w-3.5" /> Call
                       </a>
                     )}
+                    <ActionButton size="sm" variant="secondary" icon={<Building2 className="h-3.5 w-3.5" />} onClick={() => openEdit(ct)}>
+                      Edit buildings
+                    </ActionButton>
                     <ActionButton
                       size="sm"
                       variant="ghost"
@@ -369,6 +418,38 @@ export default function TeamTab({
         </Panel>
       </div>
 
+      {/* Edit caretaker coverage */}
+      <Dialog open={Boolean(editing)} onOpenChange={(next) => !savingEdit && !next && setEditing(null)}>
+        <DialogContent size="md">
+          <DialogHeader>
+            <DialogTitle>Buildings for {editing?.displayName}</DialogTitle>
+            <DialogDescription>Choose what this caretaker looks after. Their dashboard updates right away.</DialogDescription>
+          </DialogHeader>
+          <CoveragePicker
+            buildings={buildings}
+            properties={properties}
+            buildingIds={editSel.buildingIds}
+            propertyIds={editSel.propertyIds}
+            onToggle={(key, id) =>
+              setEditSel((prev) => ({ ...prev, [key]: prev[key].includes(id) ? prev[key].filter((x) => x !== id) : [...prev[key], id] }))
+            }
+          />
+          {editError && (
+            <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              {editError}
+            </p>
+          )}
+          <DialogFooter>
+            <ActionButton variant="secondary" onClick={() => setEditing(null)} disabled={savingEdit}>
+              Cancel
+            </ActionButton>
+            <ActionButton onClick={saveEdit} loading={savingEdit}>
+              Save buildings
+            </ActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Invite Caretaker Dialog */}
       <Dialog open={inviteOpen} onOpenChange={(next) => !savingInvite && setInviteOpen(next)}>
         <DialogContent size="md">
@@ -409,53 +490,13 @@ export default function TeamTab({
               </Field>
             </div>
 
-            {(buildings.length > 0 || looseUnits.length > 0) && (
-              <div className="space-y-2">
-                <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                  Assigned buildings <span className="font-normal text-zinc-400">(leave unchecked for all your properties)</span>
-                </span>
-                <div className="max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-zinc-200 p-2.5 dark:border-zinc-700">
-                  {buildings.map((b) => {
-                    const units = unitsIn(b.id);
-                    return (
-                      <label
-                        key={b.id}
-                        className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs ${units.length ? 'cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/60' : 'cursor-not-allowed opacity-50'}`}
-                      >
-                        <input
-                          type="checkbox"
-                          disabled={units.length === 0}
-                          checked={form.buildingIds.includes(b.id)}
-                          onChange={() => toggleIn('buildingIds', b.id)}
-                          className="h-4 w-4 rounded border-zinc-300 accent-zinc-900"
-                        />
-                        <span className="min-w-0 flex-1 truncate font-medium text-zinc-900 dark:text-zinc-100">{b.name}</span>
-                        <span className="shrink-0 text-zinc-500">{units.length ? `${units.length} ${units.length === 1 ? 'unit' : 'units'}` : 'No units yet'}</span>
-                      </label>
-                    );
-                  })}
-                  {looseUnits.length > 0 && (
-                    <>
-                      {buildings.length > 0 && <p className="px-2 pt-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Units not in a building</p>}
-                      {looseUnits.map((p) => (
-                        <label key={p.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
-                          <input
-                            type="checkbox"
-                            checked={form.propertyIds.includes(p.id)}
-                            onChange={() => toggleIn('propertyIds', p.id)}
-                            className="h-4 w-4 rounded border-zinc-300 accent-zinc-900"
-                          />
-                          <span className="truncate font-medium text-zinc-900 dark:text-zinc-100">
-                            {p.title}{p.unitNumber ? ` · Unit ${p.unitNumber}` : ''}
-                          </span>
-                        </label>
-                      ))}
-                    </>
-                  )}
-                </div>
-                <p className="text-[11px] text-zinc-500">A caretaker covers every unit in their buildings, including units you add later.</p>
-              </div>
-            )}
+            <CoveragePicker
+              buildings={buildings}
+              properties={properties}
+              buildingIds={form.buildingIds}
+              propertyIds={form.propertyIds}
+              onToggle={toggleIn}
+            />
 
             {inviteError && (
               <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
@@ -475,5 +516,71 @@ export default function TeamTab({
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** Building-first checklist shared by the invite and edit-coverage dialogs. */
+function CoveragePicker({
+  buildings,
+  properties,
+  buildingIds,
+  propertyIds,
+  onToggle,
+}: {
+  buildings: Building[];
+  properties: Property[];
+  buildingIds: string[];
+  propertyIds: string[];
+  onToggle: (key: 'buildingIds' | 'propertyIds', id: string) => void;
+}) {
+  const unitsIn = (buildingId: string) => properties.filter((p) => p.buildingId === buildingId);
+  const looseUnits = properties.filter((p) => !p.buildingId || !buildings.some((b) => b.id === p.buildingId));
+  if (buildings.length === 0 && looseUnits.length === 0) return null;
+  return (
+    <div className="space-y-2">
+        <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
+          Assigned buildings <span className="font-normal text-zinc-400">(leave unchecked for all your properties)</span>
+        </span>
+        <div className="max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-zinc-200 p-2.5 dark:border-zinc-700">
+          {buildings.map((b) => {
+            const units = unitsIn(b.id);
+            return (
+              <label
+                key={b.id}
+                className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs ${units.length ? 'cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/60' : 'cursor-not-allowed opacity-50'}`}
+              >
+                <input
+                  type="checkbox"
+                  disabled={units.length === 0}
+                  checked={buildingIds.includes(b.id)}
+                  onChange={() => onToggle('buildingIds', b.id)}
+                  className="h-4 w-4 rounded border-zinc-300 accent-zinc-900"
+                />
+                <span className="min-w-0 flex-1 truncate font-medium text-zinc-900 dark:text-zinc-100">{b.name}</span>
+                <span className="shrink-0 text-zinc-500">{units.length ? `${units.length} ${units.length === 1 ? 'unit' : 'units'}` : 'No units yet'}</span>
+              </label>
+            );
+          })}
+          {looseUnits.length > 0 && (
+            <>
+              {buildings.length > 0 && <p className="px-2 pt-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Units not in a building</p>}
+              {looseUnits.map((p) => (
+                <label key={p.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
+                  <input
+                    type="checkbox"
+                    checked={propertyIds.includes(p.id)}
+                    onChange={() => onToggle('propertyIds', p.id)}
+                    className="h-4 w-4 rounded border-zinc-300 accent-zinc-900"
+                  />
+                  <span className="truncate font-medium text-zinc-900 dark:text-zinc-100">
+                    {p.title}{p.unitNumber ? ` · Unit ${p.unitNumber}` : ''}
+                  </span>
+                </label>
+              ))}
+            </>
+          )}
+        </div>
+        <p className="text-[11px] text-zinc-500">A caretaker covers every unit in their buildings, including units you add later.</p>
+      </div>
   );
 }
