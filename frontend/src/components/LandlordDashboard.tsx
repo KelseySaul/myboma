@@ -51,6 +51,7 @@ import PropertyFormDialog, { type PropertyFormValues } from './landlord/Property
 import {
   AssignDialog,
   BuildingDialog,
+  type BuildingSaveValues,
   BulkUnitsDialog,
   ConfirmDialog,
   ExpenseDialog,
@@ -525,11 +526,39 @@ export default function LandlordDashboard({
       },
     });
 
-  const saveBuilding = async (values: { name: string; address: string; latitude: number | null; longitude: number | null }) => {
-    if (buildingDialog.building) await updateBuilding(buildingDialog.building.id, values);
-    else await createBuilding(values);
+  const saveBuilding = async ({ photoUrl, photoUnitKeys, newUnits, ...details }: BuildingSaveValues) => {
+    const editing = buildingDialog.building;
+    const saved = editing ? await updateBuilding(editing.id, details) : await createBuilding(details);
+    const buildingId = editing?.id ?? String(saved.id);
+    const withPhoto = (key: string, images: string[]) =>
+      photoUrl && photoUnitKeys.includes(key) ? [photoUrl, ...images.filter((url) => url !== photoUrl)] : images;
+
+    if (newUnits && newUnits.count > 0) {
+      await createProperties(
+        Array.from({ length: newUnits.count }, (_, i) => {
+          const unitNumber = `${newUnits.prefix}${newUnits.start + i}`;
+          return {
+            buildingId,
+            unitNumber,
+            title: `${details.name} ${unitNumber}`,
+            description: '',
+            type: newUnits.type,
+            price: newUnits.price,
+            location: details.address || details.name,
+            amenities: [],
+            images: withPhoto(`new:${unitNumber}`, []),
+          };
+        }),
+      );
+    }
+    if (photoUrl && editing) {
+      // The photo becomes the cover of each chosen existing unit.
+      const existing = properties.filter((p) => p.buildingId === editing.id && photoUnitKeys.includes(p.id));
+      await Promise.all(existing.map((unit) => updateProperty(unit.id, { images: withPhoto(unit.id, unit.images || []) })));
+    }
     await refresh();
-    toast.success(buildingDialog.building ? 'Building updated' : 'Building added');
+    const added = newUnits?.count ? ` with ${newUnits.count} ${newUnits.count === 1 ? 'unit' : 'units'}` : '';
+    toast.success(editing ? `Building updated${added ? ` and ${newUnits!.count} added` : ''}` : `Building added${added}`);
   };
 
   const removeBuilding = (building: Building) =>
@@ -803,7 +832,14 @@ export default function LandlordDashboard({
         tenantOptions={tenants.filter((t) => t.units.length === 0).map((t) => ({ email: t.email, name: t.name }))}
         onAssign={assignToUnit}
       />
-      <BuildingDialog open={buildingDialog.open} building={buildingDialog.building} onClose={() => setBuildingDialog({ open: false, building: null })} onSave={saveBuilding} />
+      <BuildingDialog
+        open={buildingDialog.open}
+        building={buildingDialog.building}
+        existingUnits={buildingDialog.building ? properties.filter((p) => p.buildingId === buildingDialog.building!.id) : []}
+        remainingUnits={remainingUnits}
+        onClose={() => setBuildingDialog({ open: false, building: null })}
+        onSave={saveBuilding}
+      />
       <BulkUnitsDialog open={bulkOpen} onClose={() => setBulkOpen(false)} buildings={buildings} remaining={remainingUnits} onCreate={createBulk} />
       <ExpenseDialog open={expenseOpen} onClose={() => setExpenseOpen(false)} properties={properties} onSave={saveExpense} />
       <ManagerDialog open={Boolean(managerFor)} property={managerFor} onClose={() => setManagerFor(null)} onAdd={addManager} />

@@ -115,6 +115,8 @@ app.use(
           'https://securetoken.googleapis.com',
           'https://www.googleapis.com',
           'https://*.firebaseapp.com',
+          // Address search in the building form (OpenStreetMap geocoder, no API key).
+          'https://nominatim.openstreetmap.org',
         ].filter(Boolean),
       },
     },

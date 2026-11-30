@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import type { AssignTenantOptions } from '../../lib/api';
+import { uploadFile, type AssignTenantOptions } from '../../lib/api';
+import { resolveMediaUrl } from '../../lib/fileUrl';
+import PhotoCaptureControl from '../PhotoCaptureControl';
 import { addMonthsToBillingDate, billingToday } from '../../../../shared/rentInvoices';
 import MapPicker from '../MapPicker';
 import type { Building, Property, PropertyType } from './types';
@@ -483,52 +485,313 @@ export function AssignDialog({ open, onClose, fixedProperty, fixedEmail, vacantU
 
 /* Building ----------------------------------------------------------------- */
 
-export function BuildingDialog({ open, onClose, building, onSave }: {
+export interface NewUnitsPlan {
+  type: PropertyType;
+  price: number;
+  prefix: string;
+  start: number;
+  count: number;
+}
+
+export interface BuildingSaveValues {
+  name: string;
+  address: string;
+  latitude: number | null;
+  longitude: number | null;
+  /** Uploaded building photo, copied onto the chosen units. */
+  photoUrl: string | null;
+  /** Existing unit ids and `new:<unitNumber>` keys that should get the photo. */
+  photoUnitKeys: string[];
+  newUnits: NewUnitsPlan | null;
+}
+
+type AddressResult = { label: string; latitude: number; longitude: number };
+
+/** Free OpenStreetMap address lookup (Kenya first); debounced and cancelled as the user types. */
+function useAddressSearch(query: string) {
+  const [results, setResults] = useState<AddressResult[]>([]);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 4) {
+      setResults([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=ke&accept-language=en&q=${encodeURIComponent(q)}`;
+        const response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+        const rows = response.ok ? ((await response.json()) as Array<{ display_name: string; lat: string; lon: string }>) : [];
+        setResults(
+          rows
+            .map((row) => ({ label: row.display_name, latitude: Number(Number(row.lat).toFixed(6)), longitude: Number(Number(row.lon).toFixed(6)) }))
+            .filter((row) => Number.isFinite(row.latitude) && Number.isFinite(row.longitude)),
+        );
+      } catch {
+        if (!controller.signal.aborted) setResults([]);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }, 650);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [query]);
+  return { results, loading };
+}
+
+const shortAddress = (label: string) => label.split(',').slice(0, 3).map((part) => part.trim()).join(', ');
+
+export function BuildingDialog({ open, onClose, building, existingUnits = [], remainingUnits = null, onSave }: {
   open: boolean;
   onClose: () => void;
   building: Building | null;
-  onSave: (values: { name: string; address: string; latitude: number | null; longitude: number | null }) => Promise<void>;
+  existingUnits?: Property[];
+  remainingUnits?: number | null;
+  onSave: (values: BuildingSaveValues) => Promise<void>;
 }) {
   const [values, setValues] = useState({ name: '', address: '', latitude: null as number | null, longitude: null as number | null });
+  const [addressQuery, setAddressQuery] = useState('');
+  const [pinTouched, setPinTouched] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [addUnits, setAddUnits] = useState(false);
+  const [units, setUnits] = useState({ type: 'residential' as PropertyType, price: '', prefix: '', start: '1', count: '5' });
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [photoTarget, setPhotoTarget] = useState<'all' | 'choose'>('all');
+  const [chosen, setChosen] = useState<string[]>([]);
   const { busy, error, setError, submit } = useSubmit(onClose);
+  const { results, loading } = useAddressSearch(addressQuery);
+
   useEffect(() => {
     if (open) {
+      const hasPin = building?.latitude != null && building?.longitude != null;
       setValues({
         name: building?.name ?? '',
         address: building?.address ?? '',
-        latitude: building?.latitude == null ? null : Number(building.latitude),
-        longitude: building?.longitude == null ? null : Number(building.longitude),
+        latitude: hasPin ? Number(building!.latitude) : null,
+        longitude: hasPin ? Number(building!.longitude) : null,
       });
+      setAddressQuery('');
+      setPinTouched(hasPin);
+      setShowSuggestions(false);
+      setAddUnits(!building);
+      setUnits({ type: 'residential', price: '', prefix: '', start: '1', count: building ? '1' : '5' });
+      setPhotoUrl(null);
+      setPhotoTarget('all');
+      setChosen([]);
       setError(null);
     }
   }, [open, building]);
+
+  // Typing an address drops the pin on the best match until the landlord moves it by hand.
+  useEffect(() => {
+    if (!pinTouched && results[0]) {
+      setValues((v) => ({ ...v, latitude: results[0].latitude, longitude: results[0].longitude }));
+    }
+  }, [results, pinTouched]);
+
+  const count = addUnits ? Number(units.count) || 0 : 0;
+  const start = Number(units.start) || 1;
+  const newUnitNumbers = Array.from({ length: Math.min(count, 100) }, (_, i) => `${units.prefix.trim()}${start + i}`);
+  const unitChoices = [
+    ...existingUnits.map((unit) => ({ key: unit.id, label: unit.unitNumber ? `Unit ${unit.unitNumber}` : unit.title })),
+    ...newUnitNumbers.map((number) => ({ key: `new:${number}`, label: `Unit ${number} (new)` })),
+  ];
+
+  const onPhoto = async (files: File[]) => {
+    const file = files.find((f) => f.type.startsWith('image/'));
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) return setError('That photo is larger than 15 MB.');
+    setUploading(true);
+    try {
+      const { url } = await uploadFile(file, file.name);
+      setPhotoUrl(url);
+    } catch (err: any) {
+      setError(err?.message || 'Could not upload the photo.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const toggleChosen = (key: string) => setChosen((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
 
   return (
     <FormDialog
       open={open}
       onClose={onClose}
-      title={building ? 'Rename building' : 'Add building'}
+      size="lg"
+      title={building ? 'Edit building' : 'Add building'}
       description="Group units that share an address, like a block of apartments."
-      submitLabel={building ? 'Save' : 'Add building'}
-      busy={busy}
+      submitLabel={building ? 'Save building' : count > 0 ? `Add building & ${count} ${count === 1 ? 'unit' : 'units'}` : 'Add building'}
+      busy={busy || uploading}
       error={error}
       onSubmit={() => {
         if (values.name.trim().length < 2) return setError('Enter the building name.');
-        submit(() => onSave({
-          name: values.name.trim(),
-          address: values.address.trim(),
-          latitude: values.latitude,
-          longitude: values.longitude,
-        }));
+        if (addUnits) {
+          if (!Number(units.price)) return setError('Enter the monthly rent for the new units.');
+          if (count < 1 || count > 100) return setError('Add between 1 and 100 units at a time.');
+          if (remainingUnits !== null && count > remainingUnits) {
+            return setError(`Your plan allows ${remainingUnits} more ${remainingUnits === 1 ? 'unit' : 'units'}. Upgrade to add more.`);
+          }
+        }
+        if (photoUrl && photoTarget === 'choose' && chosen.length === 0) return setError('Choose at least one unit for the photo, or use it for all units.');
+        submit(() =>
+          onSave({
+            name: values.name.trim(),
+            address: values.address.trim(),
+            latitude: values.latitude,
+            longitude: values.longitude,
+            photoUrl,
+            photoUnitKeys: !photoUrl ? [] : photoTarget === 'all' ? unitChoices.map((c) => c.key) : chosen,
+            newUnits: addUnits ? { type: units.type, price: Number(units.price), prefix: units.prefix.trim(), start, count } : null,
+          }),
+        );
       }}
     >
       <Field label="Name"><input className={inputClass} value={values.name} onChange={(e) => setValues({ ...values, name: e.target.value })} placeholder="e.g. Sunrise Apartments" /></Field>
-      <Field label="Address"><input className={inputClass} value={values.address} onChange={(e) => setValues({ ...values, address: e.target.value })} placeholder="e.g. Argwings Kodhek Rd, Kilimani" /></Field>
+      <div className="relative">
+        <Field label="Address" hint={loading ? 'Searching…' : 'Start typing — the map pin follows the address.'}>
+          <input
+            className={inputClass}
+            value={values.address}
+            autoComplete="off"
+            onChange={(e) => {
+              setValues({ ...values, address: e.target.value });
+              setAddressQuery(e.target.value);
+              setPinTouched(false);
+              setShowSuggestions(true);
+            }}
+            onFocus={() => setShowSuggestions(true)}
+            onBlur={() => window.setTimeout(() => setShowSuggestions(false), 150)}
+            placeholder="e.g. Argwings Kodhek Rd, Kilimani"
+          />
+        </Field>
+        {showSuggestions && results.length > 0 && (
+          <ul role="listbox" className="absolute inset-x-0 top-full z-[1000] mt-1 max-h-56 overflow-auto rounded-xl border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
+            {results.map((result) => (
+              <li key={`${result.latitude},${result.longitude}`}>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setValues((v) => ({ ...v, address: shortAddress(result.label), latitude: result.latitude, longitude: result.longitude }));
+                    setPinTouched(true);
+                    setShowSuggestions(false);
+                  }}
+                  className="block w-full px-3 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                >
+                  {result.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <MapPicker
         value={values.latitude === null || values.longitude === null ? null : { latitude: values.latitude, longitude: values.longitude }}
-        onChange={({ latitude, longitude }) => setValues({ ...values, latitude, longitude })}
-        onClear={() => setValues({ ...values, latitude: null, longitude: null })}
+        onChange={({ latitude, longitude }) => {
+          setPinTouched(true);
+          setValues((v) => ({ ...v, latitude, longitude }));
+        }}
+        onClear={() => {
+          setPinTouched(true);
+          setValues((v) => ({ ...v, latitude: null, longitude: null }));
+        }}
       />
+
+      <div className="rounded-xl border border-zinc-200 p-3.5 dark:border-zinc-800">
+        <label className="flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-white">
+          <input type="checkbox" checked={addUnits} onChange={(e) => setAddUnits(e.target.checked)} className="h-4 w-4 accent-zinc-900" />
+          {building ? 'Add more units to this building' : 'Add units now'}
+        </label>
+        {addUnits && (
+          <div className="mt-3 grid gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Monthly rent (KES)"><input className={inputClass} type="number" inputMode="numeric" value={units.price} onChange={(e) => setUnits({ ...units, price: e.target.value })} /></Field>
+              <Field label="Type">
+                <select className={inputClass} value={units.type} onChange={(e) => setUnits({ ...units, type: e.target.value as PropertyType })}>
+                  <option value="residential">Home</option>
+                  <option value="commercial">Commercial</option>
+                  <option value="bnb">Short stay</option>
+                </select>
+              </Field>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="Prefix"><input className={inputClass} value={units.prefix} onChange={(e) => setUnits({ ...units, prefix: e.target.value })} placeholder="A" maxLength={8} /></Field>
+              <Field label="Start at"><input className={inputClass} type="number" min={0} value={units.start} onChange={(e) => setUnits({ ...units, start: e.target.value })} /></Field>
+              <Field label="How many"><input className={inputClass} type="number" min={1} max={100} value={units.count} onChange={(e) => setUnits({ ...units, count: e.target.value })} /></Field>
+            </div>
+            {newUnitNumbers.length > 0 && (
+              <p className="text-xs text-zinc-500">
+                Units {newUnitNumbers[0]}
+                {newUnitNumbers.length > 1 ? ` to ${newUnitNumbers[newUnitNumbers.length - 1]}` : ''} · edit each one afterwards
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-zinc-200 p-3.5 dark:border-zinc-800">
+        <p className="text-sm font-medium text-zinc-900 dark:text-white">Building photo <span className="font-normal text-zinc-500">(optional)</span></p>
+        {photoUrl ? (
+          <div className="mt-3 flex items-center gap-3">
+            <img src={resolveMediaUrl(photoUrl)} alt="" className="h-16 w-24 rounded-lg object-cover" />
+            <button type="button" onClick={() => setPhotoUrl(null)} className="text-xs font-medium text-zinc-600 underline underline-offset-2 hover:text-zinc-950 dark:text-zinc-300">
+              Remove photo
+            </button>
+          </div>
+        ) : (
+          <PhotoCaptureControl className="mt-3" uploading={uploading} uploadLabel="Upload photo" captureLabel="Take photo" onFiles={onPhoto} />
+        )}
+        {photoUrl && (
+          <div className="mt-3 grid gap-2">
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Which units get this photo">
+              {(['all', 'choose'] as const).map((target) => (
+                <button
+                  key={target}
+                  type="button"
+                  role="radio"
+                  aria-checked={photoTarget === target}
+                  onClick={() => setPhotoTarget(target)}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                    photoTarget === target
+                      ? 'border-transparent bg-zinc-900 text-white dark:bg-zinc-700'
+                      : 'border-zinc-200 text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:text-zinc-200'
+                  }`}
+                >
+                  {target === 'all' ? 'Use for all units' : 'Choose units'}
+                </button>
+              ))}
+            </div>
+            {photoTarget === 'choose' &&
+              (unitChoices.length === 0 ? (
+                <p className="text-xs text-zinc-500">Add units above first, then pick which ones get this photo.</p>
+              ) : (
+                <div className="flex max-h-40 flex-wrap gap-1.5 overflow-auto">
+                  {unitChoices.map((choice) => (
+                    <button
+                      key={choice.key}
+                      type="button"
+                      aria-pressed={chosen.includes(choice.key)}
+                      onClick={() => toggleChosen(choice.key)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs transition ${
+                        chosen.includes(choice.key)
+                          ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-600 dark:bg-zinc-700'
+                          : 'border-zinc-200 text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:text-zinc-200'
+                      }`}
+                    >
+                      {choice.label}
+                    </button>
+                  ))}
+                </div>
+              ))}
+          </div>
+        )}
+      </div>
     </FormDialog>
   );
 }
