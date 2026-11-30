@@ -13,7 +13,7 @@
     "clean": "rm -rf frontend/dist",
     "lint": "tsc --noEmit",
     "test": "tsx --test backend/tests/**/*.test.ts",
-    "server": "tsx backend/app.ts",
+    "server": "npm run build:server && node backend/server.bundle.mjs",
     "db:push": "drizzle-kit push --config backend/drizzle.config.ts",
     "db:studio": "drizzle-kit studio --config backend/drizzle.config.ts",
     "db:generate": "drizzle-kit generate --config backend/drizzle.config.ts",
@@ -22,7 +22,8 @@
     "mobile:android": "npm run assets:mobile && npm run build && cd frontend && npx cap run android",
     "mobile:ios": "npm run assets:mobile && npm run build && cd frontend && npx cap run ios",
     "mobile:open:android": "cd frontend && npx cap open android",
-    "mobile:open:ios": "cd frontend && npx cap open ios"
+    "mobile:open:ios": "cd frontend && npx cap open ios",
+    "build:server": "esbuild backend/app.ts --bundle --platform=node --format=esm --packages=external --target=node22 --outfile=backend/server.bundle.mjs --log-level=warning"
   },
   "dependencies": {
     "@aparajita/capacitor-secure-storage": "^8.0.1",
@@ -103,7 +104,8 @@
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
     "vite": "^6.2.0",
-    "vite-plugin-pwa": "^1.3.0"
+    "vite-plugin-pwa": "^1.3.0",
+    "esbuild": "^0.27.2"
   },
   "overrides": {
     "@grpc/grpc-js": "^1.14.7"
