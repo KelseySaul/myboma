@@ -31,6 +31,8 @@ import {
   isOverdue,
   parseDate,
   downloadRentReceipt,
+  invoiceLabel,
+  paymentMethod,
   REPAIR_STATUS_LABELS,
   PRIORITY_LABELS,
   rentState,
@@ -592,15 +594,25 @@ function PaymentRow({
   const late = isOverdue(payment);
   const status = late && payment.status !== 'paid' ? 'Overdue' : STATUS_LABELS[payment.status];
   const canDownloadReceipt = payment.status === 'paid';
+  const method = paymentMethod(payment);
 
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 py-3">
       <div className="min-w-0">
-        <p className="font-semibold tabular-nums text-zinc-950 dark:text-white">{formatMoney(payment.amount)}</p>
+        <p className="font-semibold tabular-nums text-zinc-950 dark:text-white">
+          {formatMoney(payment.amount)}
+          {!compact && <span className="ml-2 text-xs font-normal text-zinc-500">{invoiceLabel(payment)}</span>}
+        </p>
         <p className="text-xs text-zinc-500">
           Due {formatDate(payment.dueDate)}
           {payment.paidAt ? ` · Paid ${formatDate(payment.paidAt)}` : ''}
         </p>
+        {!compact && method && (
+          <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-300">
+            {payment.status === 'paid' ? 'Paid via' : 'Submitted via'} <span className="font-medium">{method.label}</span>
+            {method.reference ? <span className="font-mono"> · Ref {method.reference}</span> : null}
+          </p>
+        )}
       </div>
       <div className="flex items-center gap-2">
         <span
@@ -646,11 +658,24 @@ function PaymentsTab({
   landlord: TenantLandlord | null;
   onPaid: () => void;
 }) {
-  const [filter, setFilter] = useState<'all' | 'unpaid' | 'paid'>('all');
+  const [filter, setFilter] = useState<'all' | 'unpaid' | 'verifying' | 'paid'>('all');
   const [paying, setPaying] = useState<RentPayment | null>(null);
-  const filtered = payments.filter((p) =>
-    filter === 'all' ? true : filter === 'paid' ? p.status === 'paid' : p.status === 'pending' || p.status === 'overdue',
-  );
+  const matches = (p: RentPayment, value: typeof filter) =>
+    value === 'all'
+      ? true
+      : value === 'paid'
+        ? p.status === 'paid'
+        : value === 'verifying'
+          ? p.status === 'verifying'
+          : p.status === 'pending' || p.status === 'overdue';
+  const filtered = payments.filter((p) => matches(p, filter));
+  const verifyingTotal = payments.filter((p) => p.status === 'verifying').reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const FILTERS = [
+    { value: 'all', label: 'All' },
+    { value: 'unpaid', label: 'To pay' },
+    { value: 'verifying', label: 'Pending confirmation' },
+    { value: 'paid', label: 'Paid' },
+  ] as const;
   const { pageItems, ...pagination } = usePagination(filtered, 10);
   const paidTotal = payments.filter((p) => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount || 0), 0);
   const unpaidTotal = payments
@@ -663,10 +688,14 @@ function PaymentsTab({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <p className="text-xs text-zinc-500">Paid so far</p>
           <p className="mt-1 text-xl font-bold tabular-nums text-zinc-950 dark:text-white">{formatMoney(paidTotal)}</p>
+        </Card>
+        <Card>
+          <p className="text-xs text-zinc-500">Pending landlord confirmation</p>
+          <p className="mt-1 text-xl font-bold tabular-nums text-zinc-950 dark:text-white">{formatMoney(verifyingTotal)}</p>
         </Card>
         <Card>
           <p className="text-xs text-zinc-500">Still to pay</p>
@@ -675,19 +704,19 @@ function PaymentsTab({
       </div>
 
       <Card>
-        <div role="tablist" aria-label="Filter payments" className="inline-flex rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
-          {(['all', 'unpaid', 'paid'] as const).map((value) => (
+        <div role="tablist" aria-label="Filter payments" className="inline-flex max-w-full flex-wrap gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
+          {FILTERS.map(({ value, label }) => (
             <button
               key={value}
               type="button"
               role="tab"
               aria-selected={filter === value}
               onClick={() => setFilter(value)}
-              className={`rounded-lg px-3 py-1.5 text-sm font-medium capitalize transition ${
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
                 filter === value ? 'bg-white text-zinc-950 shadow-sm dark:bg-zinc-950 dark:text-white' : 'text-zinc-500 hover:text-zinc-950 dark:hover:text-white'
               }`}
             >
-              {value}
+              {label} <span className="tabular-nums text-zinc-400">{payments.filter((p) => matches(p, value)).length}</span>
             </button>
           ))}
         </div>
