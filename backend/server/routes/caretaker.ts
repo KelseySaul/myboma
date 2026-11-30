@@ -36,8 +36,26 @@ async function resolveCaretakerScope(uid: string, managedByAdminId?: string | nu
     .from(schema.propertyManagers)
     .where(eq(schema.propertyManagers.userId, uid));
 
-  const assignedPropertyIds = [...new Set(managedRows.map((m) => m.propertyId))];
+  const directIds = [...new Set(managedRows.map((m) => m.propertyId))];
   const landlordId = managedByAdminId || managedRows[0]?.landlordId || null;
+
+  // Caretakers look after whole buildings: being linked to any unit in a building covers
+  // every unit in it, including units the landlord adds later.
+  let assignedPropertyIds = directIds;
+  if (directIds.length > 0) {
+    const linked = await db
+      .select({buildingId: schema.properties.buildingId})
+      .from(schema.properties)
+      .where(inArray(schema.properties.id, directIds));
+    const buildingIds = [...new Set(linked.map((row) => row.buildingId).filter((id): id is string => Boolean(id)))];
+    if (buildingIds.length > 0) {
+      const siblings = await db
+        .select({id: schema.properties.id})
+        .from(schema.properties)
+        .where(inArray(schema.properties.buildingId, buildingIds));
+      assignedPropertyIds = [...new Set([...directIds, ...siblings.map((row) => row.id)])];
+    }
+  }
 
   return {landlordId, assignedPropertyIds};
 }
