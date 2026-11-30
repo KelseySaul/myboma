@@ -295,7 +295,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
     <div className="db w-full min-w-0 pb-24 animate-in fade-in duration-300 sm:pb-12">
       {/* Clean top workspace header */}
       <header className="border-b border-[#221844]/[0.08] bg-white px-4 py-5 dark:border-white/[0.08] dark:bg-[#181922] sm:px-6 md:px-8">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight text-[#161426] dark:text-white sm:text-2xl">Settings</h1>
             <p className="mt-0.5 text-xs text-[#5D5A73] dark:text-slate-400 sm:text-sm">
@@ -344,7 +344,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
       </div>
 
       {/* Ordered two-pane layout */}
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pt-6 sm:px-6 md:px-8 lg:flex-row lg:items-start lg:gap-8">
+      <div className="flex w-full flex-col gap-6 px-4 pt-6 sm:px-6 md:px-8 lg:flex-row lg:items-start lg:gap-8">
         {/* Sticky Left Navigation Rail (Desktop) */}
         <aside className="hidden w-60 shrink-0 lg:sticky lg:top-6 lg:block">
           <nav aria-label="Settings sections" className="space-y-1">

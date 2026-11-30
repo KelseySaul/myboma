@@ -214,7 +214,7 @@ function Shell({ title, subtitle, action, children }: { title: string; subtitle:
         </div>
         {action && <div className="shrink-0">{action}</div>}
       </header>
-      <div className="mx-auto w-full max-w-6xl px-3 pt-3.5 sm:px-6 sm:pt-5 md:px-8">{children}</div>
+      <div className="w-full px-3 pt-3.5 sm:px-6 sm:pt-5 md:px-8">{children}</div>
     </div>
   );
 }
