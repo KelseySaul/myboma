@@ -229,17 +229,21 @@ function StkDialog({
   const [phone, setPhone] = useState(defaultPhone ?? '');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [sendError, setSendError] = useState('');
   const cleaned = phone.replace(/[\s-]/g, '');
   const valid = KENYAN_PHONE.test(cleaned);
 
   const send = async () => {
     if (!valid) return;
     setSending(true);
+    setSendError('');
     try {
       await initiateMpesaRentPayment({ rentPaymentId: payment.id, phone: cleaned });
       setSent(true);
     } catch (error: any) {
-      toast.error(error.message || 'Could not send the M-Pesa prompt.');
+      const message = error.message || 'Could not send the M-Pesa prompt.';
+      setSendError(message);
+      toast.error(message);
     } finally {
       setSending(false);
     }
@@ -284,6 +288,11 @@ function StkDialog({
                 className="h-11"
               />
               {phone.length > 0 && !valid && <p className="text-xs text-rose-600">Enter a Safaricom number like 0712 345 678.</p>}
+              {sendError && (
+                <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                  {sendError}
+                </p>
+              )}
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
