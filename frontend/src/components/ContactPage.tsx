@@ -16,7 +16,6 @@ import {
   Phone,
   RotateCcw,
   Send,
-  ShieldCheck,
   Sparkles,
   Users,
   Wrench,
@@ -312,18 +311,6 @@ export default function ContactPage() {
                 <span>
                   <span className="block text-[11px] font-medium text-zinc-400">Support desk</span>
                   <span className="block text-xs font-semibold text-white">{tenantConfig.supportEmail}</span>
-                </span>
-              </a>
-              <a
-                href={`mailto:${tenantConfig.infoEmail}`}
-                className="inline-flex items-center gap-2.5 rounded-2xl border border-white/15 bg-zinc-950/55 px-4 py-3 text-left backdrop-blur-md transition hover:border-white/30 hover:bg-zinc-900/70"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white">
-                  <ShieldCheck className="h-4 w-4" />
-                </span>
-                <span>
-                  <span className="block text-[11px] font-medium text-zinc-400">Partnerships &amp; general</span>
-                  <span className="block text-xs font-semibold text-white">{tenantConfig.infoEmail}</span>
                 </span>
               </a>
             </div>
