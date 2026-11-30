@@ -30,7 +30,8 @@ const longDate = (value?: string | null) =>
 
 let logoPromise: Promise<string | null> | null = null;
 function loadLogo() {
-  logoPromise ??= fetch('/logoboma.png')
+  // Same mark as the app sidebar and emails (not the retired building logo).
+  logoPromise ??= fetch('/bomalog.png')
     .then((res) => (res.ok ? res.blob() : null))
     .then(
       (blob) =>
@@ -50,15 +51,15 @@ function drawHeader(doc: JsPDF, logo: string | null, title: string) {
   const width = doc.internal.pageSize.getWidth();
   doc.setFillColor(...BRAND);
   doc.rect(0, 0, width, 6, 'F');
-  if (logo) doc.addImage(logo, 'PNG', 18, 16, 20, 15);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
+  if (logo) doc.addImage(logo, 'PNG', 18, 14, 17, 17);
+  doc.setFont('times', 'normal');
+  doc.setFontSize(20);
   doc.setTextColor(...INK);
-  doc.text('MyBoma', logo ? 42 : 18, 25);
+  doc.text('myboma', logo ? 39 : 18, 25);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(...MUTED);
-  doc.text('Property management, made simple', logo ? 42 : 18, 30);
+  doc.text('Property management, made simple', logo ? 39 : 18, 30);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(...BRAND);
@@ -200,7 +201,7 @@ export async function downloadReceiptPdf(input: ReceiptPdfInput) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(...MUTED);
-    doc.text(input.footerNote || 'Thank you for using MyBoma. This is a computer-generated receipt and needs no signature.', left, height - 16);
+    doc.text(input.footerNote || 'Thank you for using myboma. This is a computer-generated receipt and needs no signature.', left, height - 16);
     doc.text('myboma.org', left, height - 11);
     doc.text(`Page ${p} of ${pages}`, right, height - 11, { align: 'right' });
   }

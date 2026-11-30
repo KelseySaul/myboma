@@ -366,8 +366,12 @@ function HomeTab({
       <div className="space-y-4">
         <EmptyState
           icon={Home}
-          title="No home linked yet"
-          body={`When your landlord adds you to a lease using ${profile.email}, your home, rent and receipts appear here.`}
+          title={recentMoveOutSettlement ? "You've moved out" : 'No home linked yet'}
+          body={
+            recentMoveOutSettlement
+              ? `Your rent history, receipts and deposit statement stay here for your records. If you rent a new place with myboma, ask the landlord to add ${profile.email} and it will appear here.`
+              : `When your landlord adds you to a lease using ${profile.email}, your home, rent and receipts appear here.`
+          }
         />
         {recentMoveOutSettlement && <MoveOutStatementCard settlement={recentMoveOutSettlement} />}
       </div>

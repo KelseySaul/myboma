@@ -1,5 +1,5 @@
 import {randomUUID, timingSafeEqual} from 'node:crypto';
-import {desc, eq} from 'drizzle-orm';
+import {desc, eq, inArray} from 'drizzle-orm';
 import {type Express, type Request, type Response} from 'express';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
@@ -75,8 +75,8 @@ const publicImageUrl = (request: Request, value: string) => normalizeStoredFileU
 
 /** Public (unauthenticated) routes and provider webhooks, registered after express.json(). */
 /** Public feed: never expose tenant references or internal fields. */
-const loadAvailableListings = (limit: number, offset: number) =>
-  db.query.properties.findMany({
+const loadAvailableListings = async (limit: number, offset: number) => {
+  const rows = await db.query.properties.findMany({
     where: eq(schema.properties.status, 'available'),
     orderBy: desc(schema.properties.createdAt),
     columns: {
@@ -87,6 +87,14 @@ const loadAvailableListings = (limit: number, offset: number) =>
     limit,
     offset,
   });
+  // Building names let the homepage show a block of flats once instead of every vacant unit.
+  const buildingIds = [...new Set(rows.map((row) => row.buildingId).filter((id): id is string => Boolean(id)))];
+  const buildingRows = buildingIds.length
+    ? await db.query.buildings.findMany({where: inArray(schema.buildings.id, buildingIds), columns: {id: true, name: true}})
+    : [];
+  const names = new Map(buildingRows.map((b) => [b.id, b.name]));
+  return rows.map((row) => ({...row, buildingName: row.buildingId ? names.get(row.buildingId) ?? null : null}));
+};
 
 export function registerPublicRoutes(app: Express) {
   app.get('/api/health', healthHandler);
