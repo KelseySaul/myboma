@@ -269,7 +269,7 @@ export default function ContactPage() {
   return (
     <div className="min-h-screen bg-[#F6F6F9] selection:bg-violet-200 selection:text-zinc-950">
       {/* Architectural Editorial Contact Hero */}
-      <section className="relative isolate overflow-hidden bg-zinc-950 px-4 pb-24 pt-32 text-white sm:px-6 sm:pb-28 sm:pt-40">
+      <section className="relative isolate overflow-hidden bg-zinc-950 px-4 pb-14 pt-28 text-white sm:px-6 sm:pb-16 sm:pt-36">
         <img
           src="/hero/hero-4.webp"
           alt=""
@@ -286,11 +286,7 @@ export default function ContactPage() {
         <div className="mx-auto max-w-6xl animate-in fade-in slide-in-from-bottom-4 duration-700">
           <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.08] px-3.5 py-1 text-xs font-medium text-zinc-200 backdrop-blur-sm">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                Direct team support · Typical reply under 24 hours
-              </div>
-              <h1 className="mt-5 text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] sm:text-5xl lg:text-[3.5rem]">
+              <h1 className="text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] sm:text-5xl lg:text-[3.5rem]">
                 How can we help you?
               </h1>
               <p className="mt-4 max-w-xl text-sm leading-7 text-zinc-300 sm:text-base sm:leading-7">
@@ -336,7 +332,7 @@ export default function ContactPage() {
       </section>
 
       {/* Two-Column Architectural Support Studio */}
-      <section className="-mt-12 px-4 pb-24 sm:px-6">
+      <section className="relative z-10 px-4 py-10 sm:px-6 sm:py-14">
         <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-12 lg:items-start">
           {/* Left Sticky Journey Rail */}
           <aside className="lg:sticky lg:top-24 lg:col-span-4 space-y-4">

@@ -152,8 +152,11 @@ export function registerAdminRoutes(bffRouter: Router) {
           agencyInvitedEmails = await getInvitedEmailsForOwners(managedOwnerIds);
         }
 
+        // For agency_manager, managedOwnerIds (actor + their managed landlords) IS the strict
+        // ownership boundary — never exclude their own pre-upgrade properties/buildings/payments
+        // or invited users if platformId differs or was assigned later.
         const withLandlordScope = (col: any, base: any) =>
-          scope.mode === 'agency_manager' ? and(base, inArray(col, managedOwnerIds)) : base;
+          scope.mode === 'agency_manager' ? inArray(col, managedOwnerIds) : base;
 
         const agencyUsersFilter =
           scope.mode === 'agency_manager'
@@ -166,9 +169,7 @@ export function registerAdminRoutes(bffRouter: Router) {
               )
             : undefined;
 
-        const usersWhere = agencyUsersFilter
-          ? and(platformWhere(schema.users.platformId), agencyUsersFilter)
-          : platformWhere(schema.users.platformId);
+        const usersWhere = agencyUsersFilter ?? platformWhere(schema.users.platformId);
 
         const [users, properties, invitationRows, paymentRows, buildings, platforms] = await Promise.all([
           db

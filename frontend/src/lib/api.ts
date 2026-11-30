@@ -498,7 +498,8 @@ export const startLandlordSubscriptionCheckout = (body: {
   phone?: string;
   successUrl?: string;
   cancelUrl?: string;
-  rentPayoutMethod: 'cash' | 'mpesa' | 'bank';
+  preserveExistingDetails?: boolean;
+  rentPayoutMethod?: 'cash' | 'mpesa' | 'bank';
   mpesaSettlementPhone?: string;
   bankName?: string;
   bankAccountNumber?: string;

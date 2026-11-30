@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactNode } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
-  Search,
   ShieldCheck,
   Smartphone,
 } from 'lucide-react';
@@ -27,7 +26,6 @@ const QUICK_SEARCH_AREAS = ['Kilimani', 'Westlands', 'Kileleshwa', 'Lavington', 
 export function LandingHero({ onBrowse, onStartLandlord, onSearch }: HeroProps) {
   const [slide, setSlide] = useState(0);
   const [mounted, setMounted] = useState(false);
-  const [heroQuery, setHeroQuery] = useState('');
 
   useEffect(() => {
     setMounted(true);
@@ -36,22 +34,16 @@ export function LandingHero({ onBrowse, onStartLandlord, onSearch }: HeroProps) 
     return () => clearInterval(timer);
   }, []);
 
-  const triggerSearch = (query: string) => {
-    const clean = query.trim();
-    if (onSearch && clean) {
-      onSearch(clean);
+  const triggerAreaFilter = (area: string) => {
+    if (onSearch && area.trim()) {
+      onSearch(area.trim());
     } else {
       onBrowse();
     }
   };
 
-  const submitSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    triggerSearch(heroQuery);
-  };
-
   return (
-    <section className="relative isolate flex min-h-[640px] flex-col justify-between overflow-hidden bg-zinc-950 pt-28 sm:min-h-[88svh] sm:max-h-[900px] sm:pt-32">
+    <section className="relative isolate flex min-h-[600px] flex-col justify-between overflow-hidden bg-zinc-950 pt-28 sm:min-h-[84svh] sm:max-h-[860px] sm:pt-32">
       {/* Load only slide 0 eagerly for fast LCP; reveal subsequent slides after mount */}
       {HERO_IMAGES.map((src, index) => {
         if (index > 0 && !mounted) return null;
@@ -82,74 +74,47 @@ export function LandingHero({ onBrowse, onStartLandlord, onSearch }: HeroProps) 
       />
 
       {/* Main Centered Architectural Focal Composition */}
-      <div className="mx-auto flex w-full max-w-7xl flex-1 items-center px-5 py-12 sm:px-8 sm:py-16">
+      <div className="mx-auto flex w-full max-w-7xl flex-1 items-center px-5 py-14 sm:px-8 sm:py-20">
         <div className="mx-auto w-full max-w-3xl text-center animate-in fade-in slide-in-from-bottom-5 duration-700">
-          <h1 className="text-[2.45rem] font-extrabold leading-[1.1] tracking-[-0.03em] text-white sm:text-6xl sm:leading-[1.06] lg:text-[4.5rem]">
+          <h1 className="text-[2.6rem] font-extrabold leading-[1.1] tracking-[-0.03em] text-white sm:text-6xl sm:leading-[1.06] lg:text-[4.75rem]">
             Find your next home.
-            <span className="mt-2.5 block font-semibold text-zinc-200/90 sm:mt-3.5">
+            <span className="mt-3 block font-semibold text-zinc-200/90 sm:mt-4">
               Manage rentals simply.
             </span>
           </h1>
 
-          {/* Elevated Search Dock */}
-          <form
-            onSubmit={submitSearch}
-            className="mx-auto mt-10 flex max-w-2xl flex-col gap-2.5 rounded-2xl border border-white/20 bg-white/[0.97] p-2 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.58)] ring-1 ring-black/5 sm:mt-12 sm:flex-row sm:items-center sm:gap-2"
-          >
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-              <input
-                type="search"
-                value={heroQuery}
-                onChange={(e) => setHeroQuery(e.target.value)}
-                placeholder="Search by area, bedrooms, or budget — e.g. Kilimani 2br…"
-                aria-label="Search homes and spaces"
-                className="h-12 w-full rounded-xl bg-transparent pl-11 pr-3 text-sm font-medium text-zinc-950 placeholder:text-zinc-400 outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#5B21B6] px-7 text-sm font-semibold text-white shadow-sm transition hover:bg-[#4C1D95] active:scale-[0.98]"
-            >
-              Search homes
-            </button>
-          </form>
-
-          {/* One-tap Area Suggestions */}
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-            <span className="text-[11px] font-medium text-zinc-300/80">Popular:</span>
-            {QUICK_SEARCH_AREAS.map((area) => (
-              <button
-                key={area}
-                type="button"
-                onClick={() => {
-                  setHeroQuery(area);
-                  triggerSearch(area);
-                }}
-                className="rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-xs font-medium text-zinc-100 backdrop-blur-xs transition hover:border-white/35 hover:bg-white/18"
-              >
-                {area}
-              </button>
-            ))}
-          </div>
-
           {/* Spacious Dual CTA Row */}
-          <div className="mt-8 flex flex-col justify-center gap-3.5 sm:mt-10 sm:flex-row sm:gap-4">
+          <div className="mt-10 flex flex-col justify-center gap-4 sm:mt-12 sm:flex-row sm:gap-5">
             <button
               type="button"
               onClick={onBrowse}
-              className="inline-flex h-12 items-center justify-center rounded-xl bg-white px-7 text-sm font-semibold text-zinc-950 shadow-lg shadow-black/25 transition hover:bg-zinc-100 active:scale-[0.98]"
+              className="inline-flex h-13 items-center justify-center rounded-xl bg-white px-8 text-sm font-semibold text-zinc-950 shadow-lg shadow-black/25 transition hover:bg-zinc-100 active:scale-[0.98]"
             >
               Browse listings
             </button>
             <button
               type="button"
               onClick={onStartLandlord}
-              className="group inline-flex h-12 items-center justify-center gap-2.5 rounded-xl border border-white/25 bg-black/30 px-7 text-sm font-semibold text-white backdrop-blur-md transition hover:border-white/45 hover:bg-white/15 active:scale-[0.98]"
+              className="group inline-flex h-13 items-center justify-center gap-2.5 rounded-xl border border-white/25 bg-black/30 px-8 text-sm font-semibold text-white backdrop-blur-md transition hover:border-white/45 hover:bg-white/15 active:scale-[0.98]"
             >
               List your property free
               <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
             </button>
+          </div>
+
+          {/* One-tap Popular Neighbourhood Chips */}
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-2.5">
+            <span className="text-xs font-medium text-zinc-300/80">Popular areas:</span>
+            {QUICK_SEARCH_AREAS.map((area) => (
+              <button
+                key={area}
+                type="button"
+                onClick={() => triggerAreaFilter(area)}
+                className="rounded-full border border-white/15 bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-zinc-100 backdrop-blur-xs transition hover:border-white/35 hover:bg-white/18"
+              >
+                {area}
+              </button>
+            ))}
           </div>
         </div>
       </div>

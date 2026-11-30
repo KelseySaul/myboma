@@ -40,77 +40,13 @@ export {
   type SubscriptionReminderMilestone,
 };
 
-const tierSchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(PLAN_SLUG_RE, 'Invalid plan tier')
-  .refine((t) => t !== 'free', {message: 'Use free plan activation for the free tier.'});
-const billingSchema = z.enum(['monthly', 'quarterly', 'yearly']);
-const paymentMethodSchema = z.enum(['stripe', 'mpesa', 'pesapal']);
-const rentPayoutMethodSchema = z.enum(['cash', 'mpesa', 'bank']);
+import {
+  landlordFreePlanSchema,
+  landlordSubscriptionCheckoutSchema,
+  type RentPayoutInput,
+} from './landlordSubscriptionSchemas.ts';
 
-const rentPayoutFields = {
-  rentPayoutMethod: rentPayoutMethodSchema,
-  mpesaSettlementPhone: z.string().max(20).optional(),
-  bankName: z.string().max(120).optional(),
-  bankAccountNumber: z.string().max(40).optional(),
-  bankAccountName: z.string().max(120).optional(),
-  cashPayoutNotes: z.string().max(280).optional(),
-};
-
-type RentPayoutInput = {
-  rentPayoutMethod: RentPayoutMethod;
-  mpesaSettlementPhone?: string;
-  bankName?: string;
-  bankAccountNumber?: string;
-  bankAccountName?: string;
-  cashPayoutNotes?: string;
-};
-
-const refineRentPayout = (body: RentPayoutInput, ctx: z.RefinementCtx) => {
-  if (body.rentPayoutMethod === 'mpesa' && !body.mpesaSettlementPhone?.trim()) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: 'M-Pesa phone is required to receive rent via M-Pesa.',
-      path: ['mpesaSettlementPhone'],
-    });
-  }
-  if (body.rentPayoutMethod === 'bank') {
-    if (!body.bankName?.trim()) {
-      ctx.addIssue({code: z.ZodIssueCode.custom, message: 'Bank name is required.', path: ['bankName']});
-    }
-    if (!body.bankAccountNumber?.trim()) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Bank account number is required.',
-        path: ['bankAccountNumber'],
-      });
-    }
-    if (!body.bankAccountName?.trim()) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Account holder name is required.',
-        path: ['bankAccountName'],
-      });
-    }
-  }
-};
-
-export const landlordSubscriptionCheckoutSchema = z
-  .object({
-    tier: tierSchema,
-    billing: billingSchema,
-    paymentMethod: paymentMethodSchema,
-    phone: z.string().max(20).optional(),
-    successUrl: z.string().url().optional(),
-    cancelUrl: z.string().url().optional(),
-    ...rentPayoutFields,
-  })
-  .superRefine(refineRentPayout);
-
-/** The free plan only records how the landlord receives rent; there is nothing to pay. */
-export const landlordFreePlanSchema = z.object(rentPayoutFields).superRefine(refineRentPayout);
+export {landlordFreePlanSchema, landlordSubscriptionCheckoutSchema};
 
 const buildReceiptNumber = () => {
   const stamp = Date.now().toString(36).toUpperCase();
@@ -356,12 +292,24 @@ export const activateLandlordSubscription = async (
 };
 
 export const saveLandlordPayoutProfile = async (landlordId: string, body: RentPayoutInput) => {
+  // When an existing landlord or property manager upgrades/renews from inside Settings,
+  // NEVER overwrite or wipe their saved payout, M-Pesa, bank, or profile details.
+  if (body.preserveExistingDetails || !body.rentPayoutMethod) {
+    await db
+      .update(schema.users)
+      .set({
+        subscriptionStatus: sql`CASE WHEN ${schema.users.subscriptionStatus} = 'active' THEN 'active'::subscription_status ELSE 'pending'::subscription_status END`,
+      })
+      .where(eq(schema.users.uid, landlordId));
+    return;
+  }
+
   await db
     .update(schema.users)
     // Never touches `role` or an already-active subscription: entitlements are granted
     // only by activateLandlordSubscription once the payment is confirmed.
     .set({
-      // A renewal must not knock a currently active landlord out while they pay.
+      // A renewal or upgrade must not knock a currently active landlord out while they pay.
       subscriptionStatus: sql`CASE WHEN ${schema.users.subscriptionStatus} = 'active' THEN 'active'::subscription_status ELSE 'pending'::subscription_status END`,
       rentPayoutMethod: body.rentPayoutMethod,
       cashPayoutNotes: body.cashPayoutNotes?.trim() || null,

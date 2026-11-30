@@ -15,6 +15,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Sparkles,
   TrendingUp,
   UserCheck,
   Users,
@@ -387,6 +388,26 @@ export default function Sidebar({
           ))}
         </nav>
       </div>
+
+      {/* Upgrade Plan Shortcut (Landlords & Property Managers) */}
+      {!profile.isSuperAdmin && !profile.isAdmin && (profile.role === 'landlord' || profile.role === 'admin') && (
+        <div className={collapsed ? 'px-2 pb-2' : 'px-3 pb-2.5'}>
+          <button
+            type="button"
+            onClick={() => handleNavClick('settings')}
+            title={collapsed ? 'Upgrade or manage plan' : undefined}
+            className={`flex w-full items-center rounded-xl border border-violet-200/80 bg-violet-50/70 text-xs font-semibold text-violet-800 transition hover:bg-violet-100/80 dark:border-violet-500/25 dark:bg-violet-500/10 dark:text-violet-200 dark:hover:bg-violet-500/20 ${
+              collapsed ? 'justify-center p-2' : 'justify-between gap-2 px-3 py-2'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-300" />
+              {!collapsed && <span>Upgrade plan</span>}
+            </span>
+            {!collapsed && <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />}
+          </button>
+        </div>
+      )}
 
       {/* Account Footer */}
       <div

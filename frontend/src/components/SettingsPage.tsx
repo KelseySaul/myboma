@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { Bell, Camera, Check, Download, Eye, EyeOff, Loader2, LogOut, Receipt } from 'lucide-react';
+import { Bell, Camera, Check, Download, Eye, EyeOff, Loader2, LogOut, Receipt, ShieldCheck, Sparkles } from 'lucide-react';
 import { authClient } from '../lib/auth-client';
 import {
   getMySubscriptionReceipts,
@@ -422,22 +422,39 @@ function PayoutSection({ profile }: { profile: SettingsProfile }) {
 function PlanSection({ profile }: { profile: SettingsProfile }) {
   const { data: livePlans = DEFAULT_SUBSCRIPTION_PLANS } = useSubscriptionPlans();
   const plans = livePlans.length > 0 ? livePlans : DEFAULT_SUBSCRIPTION_PLANS;
-  const paidPlans = plans.filter((p) => p.monthlyPriceKes > 0);
+  const paidPlans = [...plans]
+    .filter((p) => p.monthlyPriceKes > 0)
+    .sort((a, b) => a.monthlyPriceKes - b.monthlyPriceKes);
   const plan = parseSubscriptionPlan(profile.subscriptionPlan ?? null);
   const tier = plan ? plans.find((p) => p.id === plan.tier) ?? null : null;
+  const currentMonthlyPrice = tier?.monthlyPriceKes ?? 0;
   const active = profile.subscriptionStatus === 'active';
   const expires = profile.subscriptionExpiresAt ? new Date(profile.subscriptionExpiresAt) : null;
   const [open, setOpen] = useState(false);
-  const defaultPaidTier =
-    (plan && plan.tier !== 'free' && paidPlans.some((p) => p.id === plan.tier) ? plan.tier : null) ||
-    (profile.role === 'admin' ? paidPlans.find((p) => p.agencyAccess)?.id : null) ||
-    paidPlans[0]?.id ||
-    'starter';
+
+  // Recommend the next higher tier by default so upgrading takes one click.
+  const nextBetterPlan =
+    paidPlans.find((p) => p.monthlyPriceKes > currentMonthlyPrice) ??
+    paidPlans.find((p) => p.id === plan?.tier) ??
+    paidPlans[0];
+  const defaultPaidTier = nextBetterPlan?.id || 'starter';
+
   const [choice, setChoice] = useState<{ tier: PaidSubscriptionTier; billing: BillingPeriod }>({
     tier: defaultPaidTier,
-    billing: 'monthly',
+    billing: (plan?.billing as BillingPeriod) || 'monthly',
   });
+
+  useEffect(() => {
+    if (!open) return;
+    setChoice({
+      tier: defaultPaidTier,
+      billing: (plan?.billing as BillingPeriod) || 'monthly',
+    });
+  }, [open, defaultPaidTier, plan?.billing]);
+
   const selectedPaidPlan = paidPlans.find((p) => p.id === choice.tier) ?? paidPlans[0];
+  const isUpgradingPlan = Boolean(selectedPaidPlan && selectedPaidPlan.monthlyPriceKes > currentMonthlyPrice);
+  const isSamePlanRenewal = Boolean(selectedPaidPlan && plan?.tier === selectedPaidPlan.id);
   const [receipts, setReceipts] = useState<MySubscriptionReceipt[]>([]);
 
   useEffect(() => {
@@ -494,9 +511,21 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
         </div>
         {tier && <p className="text-right text-xs text-zinc-500">{tier.highlights.join(' · ')}</p>}
       </div>
-      <Button onClick={() => setOpen(true)} className="h-10">
-        {plan?.tier === 'free' || !tier ? 'Upgrade plan' : active ? 'Change or renew plan' : 'Renew plan'}
-      </Button>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <Button onClick={() => setOpen(true)} className="h-10 gap-1.5">
+          <Sparkles className="h-4 w-4" />
+          {plan?.tier === 'free' || !tier
+            ? 'Upgrade to a paid plan'
+            : paidPlans.some((p) => p.monthlyPriceKes > currentMonthlyPrice)
+              ? 'Upgrade or renew plan'
+              : active
+                ? 'Renew or change plan'
+                : 'Renew plan'}
+        </Button>
+      </div>
+      <p className="text-xs leading-5 text-zinc-500">
+        Upgrading preserves all your existing properties, buildings, tenants, leases, payments, receipts, and payout details.
+      </p>
 
       {receipts.length > 0 && (
         <div className="space-y-2 border-t border-zinc-200/80 pt-4 dark:border-zinc-800">
@@ -525,33 +554,64 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Choose a plan</DialogTitle>
-            <DialogDescription>Pay once for the period you pick. Nothing renews automatically.</DialogDescription>
+            <DialogTitle>{isUpgradingPlan ? 'Upgrade your plan' : 'Change or renew your plan'}</DialogTitle>
+            <DialogDescription>
+              Pay once for the period you pick. Nothing renews automatically.
+            </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-2 sm:grid-cols-2">
+
+          <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2.5 text-xs leading-5 text-emerald-900 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>
+              <strong>Zero data loss:</strong> all your properties, buildings, tenants, leases, rent history, receipts, and saved payout details stay intact. Any remaining paid days carry over automatically.
+            </span>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
             {paidPlans.map((t) => {
               const selected = (selectedPaidPlan?.id ?? choice.tier) === t.id;
+              const isCurrent = plan?.tier === t.id;
+              const isUpgradeOption = t.monthlyPriceKes > currentMonthlyPrice;
               return (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setChoice((c) => ({ ...c, tier: t.id }))}
                   aria-pressed={selected}
-                  className={`rounded-xl border p-3 text-left transition ${
-                    selected ? 'border-zinc-950 ring-1 ring-zinc-950 dark:border-white dark:ring-white' : 'border-zinc-200 hover:border-zinc-400 dark:border-zinc-700'
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    selected
+                      ? 'border-zinc-950 bg-zinc-950/[0.03] ring-1 ring-zinc-950 dark:border-white dark:bg-white/[0.05] dark:ring-white'
+                      : 'border-zinc-200 hover:border-zinc-400 dark:border-zinc-700'
                   }`}
                 >
-                  <span className="flex items-baseline justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-zinc-950 dark:text-white">{t.label}</span>
-                    <span className="text-sm tabular-nums text-zinc-700 dark:text-zinc-200">{formatPlanPrice(t.monthlyPriceKes)}/mo</span>
-                  </span>
+                    {isCurrent ? (
+                      <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                        Current
+                      </span>
+                    ) : isUpgradeOption ? (
+                      <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-800 dark:bg-violet-500/20 dark:text-violet-200">
+                        Upgrade
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+                    {formatPlanPrice(t.monthlyPriceKes)}
+                    <span className="text-xs font-normal text-zinc-500">/mo</span>
+                  </p>
                   <span className="mt-0.5 block text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
                     {formatPlanLimitSummary(t.maxListings, t.maxBuildings)}
                   </span>
+                  {t.agencyAccess && (
+                    <span className="mt-1 inline-block rounded bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
+                      Property Manager / Agency tools
+                    </span>
+                  )}
                   {t.highlights.length > 0 && (
-                    <span className="mt-1 block text-xs text-zinc-500">{t.highlights.slice(0, 3).join(' · ')}</span>
+                    <span className="mt-1.5 block text-xs text-zinc-500">{t.highlights.slice(0, 3).join(' · ')}</span>
                   )}
                 </button>
               );
@@ -575,20 +635,27 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
             ))}
           </div>
           <p className="text-sm text-zinc-700 dark:text-zinc-200">
-            Total: <strong className="tabular-nums">{formatPlanPrice(selectedPaidPlan ? getDynamicPlanAmount(selectedPaidPlan, choice.billing) : 0)}</strong>
+            Total:{' '}
+            <strong className="tabular-nums">
+              {formatPlanPrice(selectedPaidPlan ? getDynamicPlanAmount(selectedPaidPlan, choice.billing) : 0)}
+            </strong>
           </p>
           <LandlordSubscriptionPay
             payload={{
               tier: selectedPaidPlan?.id ?? choice.tier,
               billing: choice.billing,
-              rentPayoutMethod: profile.rentPayoutMethod || 'cash',
-              mpesaSettlementPhone: profile.mpesaSettlementPhone || undefined,
-              bankName: profile.bankName || undefined,
-              bankAccountName: profile.bankAccountName || undefined,
-              bankAccountNumber: profile.bankAccountNumber || undefined,
-              cashPayoutNotes: profile.cashPayoutNotes || undefined,
+              preserveExistingDetails: true,
             }}
             phone={profile.phone}
+            ctaLabel={
+              isUpgradingPlan && selectedPaidPlan
+                ? `Upgrade to ${selectedPaidPlan.label}`
+                : isSamePlanRenewal && selectedPaidPlan
+                  ? `Renew ${selectedPaidPlan.label}`
+                  : selectedPaidPlan
+                    ? `Switch to ${selectedPaidPlan.label}`
+                    : 'Continue to payment'
+            }
           />
         </DialogContent>
       </Dialog>

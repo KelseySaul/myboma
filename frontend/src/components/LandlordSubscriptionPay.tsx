@@ -11,12 +11,16 @@ import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 
 interface LandlordSubscriptionPayProps {
-  payload: PendingLandlordSubscription;
+  payload: Omit<PendingLandlordSubscription, 'rentPayoutMethod'> & {
+    rentPayoutMethod?: PendingLandlordSubscription['rentPayoutMethod'];
+    preserveExistingDetails?: boolean;
+  };
   phone?: string;
+  ctaLabel?: string;
   onSuccess?: () => void;
 }
 
-export default function LandlordSubscriptionPay({ payload, onSuccess }: LandlordSubscriptionPayProps) {
+export default function LandlordSubscriptionPay({ payload, ctaLabel, onSuccess }: LandlordSubscriptionPayProps) {
   const [paying, setPaying] = useState<'pesapal' | null>(null);
 
   const checkout = async () => {
@@ -68,7 +72,7 @@ export default function LandlordSubscriptionPay({ payload, onSuccess }: Landlord
         className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 text-[15px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60"
       >
         {paying ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
-        Continue to payment
+        {ctaLabel || 'Continue to payment'}
       </button>
       <p className="text-center text-xs leading-5 text-zinc-500">
         You'll pay on Pesapal's secure page with M-Pesa, Visa, Mastercard or bank transfer.

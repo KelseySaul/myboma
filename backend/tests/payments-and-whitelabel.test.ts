@@ -3,6 +3,7 @@ import test from 'node:test';
 import {buildAccountPortalUrl, isLegacyHostUrl} from '../server/http/config.ts';
 import {buildOfficialReceiptAttachment} from '../server/services/email.ts';
 import {BRAND_FONTS, getBrandFontOption, HEX_COLOR_RE, isValidBrandFont} from '../../shared/whitelabel.ts';
+import {landlordSubscriptionCheckoutSchema} from '../server/landlordSubscriptionSchemas.ts';
 
 test('isLegacyHostUrl detects both myboma.kelseysaul.dev and myboma.onrender.com', () => {
   assert.equal(isLegacyHostUrl('https://myboma.kelseysaul.dev/api/payments/pesapal/callback'), true);
@@ -56,4 +57,21 @@ test('whitelabel font registry validates curated fonts and hex colors safely', (
   assert.equal(HEX_COLOR_RE.test('#1E3A8A'), true);
   assert.equal(HEX_COLOR_RE.test('#fff'), true);
   assert.equal(HEX_COLOR_RE.test('javascript:alert(1)'), false);
+});
+
+test('landlordSubscriptionCheckoutSchema allows lossless upgrades with preserveExistingDetails', () => {
+  const upgradeOk = landlordSubscriptionCheckoutSchema.safeParse({
+    tier: 'proplus',
+    billing: 'monthly',
+    paymentMethod: 'pesapal',
+    preserveExistingDetails: true,
+  });
+  assert.equal(upgradeOk.success, true);
+
+  const initialWithoutPayout = landlordSubscriptionCheckoutSchema.safeParse({
+    tier: 'starter',
+    billing: 'monthly',
+    paymentMethod: 'pesapal',
+  });
+  assert.equal(initialWithoutPayout.success, false);
 });
