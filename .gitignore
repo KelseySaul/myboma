@@ -31,3 +31,6 @@ r2keys.docx
 
 # Local development upload fallback storage
 backend/.uploads/
+
+# Compiled server (built at deploy start)
+backend/server.bundle.mjs
