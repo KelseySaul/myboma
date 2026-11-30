@@ -50,7 +50,7 @@ export default function TeamTab({
   onUpdateReport,
 }: TeamTabProps) {
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [form, setForm] = useState({ displayName: '', email: '', phone: '', propertyIds: [] as string[] });
+  const [form, setForm] = useState({ displayName: '', email: '', phone: '', buildingIds: [] as string[], propertyIds: [] as string[] });
   const [savingInvite, setSavingInvite] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
 
@@ -82,14 +82,14 @@ export default function TeamTab({
   const caretakerPager = usePagination(caretakers, 8);
   const reportPager = usePagination(filteredReports, 10);
 
-  const toggleProperty = (id: string) => {
+  const toggleIn = (key: 'buildingIds' | 'propertyIds', id: string) => {
     setForm((prev) => ({
       ...prev,
-      propertyIds: prev.propertyIds.includes(id)
-        ? prev.propertyIds.filter((x) => x !== id)
-        : [...prev.propertyIds, id],
+      [key]: prev[key].includes(id) ? prev[key].filter((x) => x !== id) : [...prev[key], id],
     }));
   };
+  const unitsIn = (buildingId: string) => properties.filter((p) => p.buildingId === buildingId);
+  const looseUnits = properties.filter((p) => !p.buildingId || !buildings.some((b) => b.id === p.buildingId));
 
   const submitInvite = async () => {
     if (form.displayName.trim().length < 2) return setInviteError('Enter the caretaker’s full name.');
@@ -101,10 +101,11 @@ export default function TeamTab({
         displayName: form.displayName.trim(),
         email: form.email.trim().toLowerCase(),
         phone: form.phone.trim(),
-        propertyIds: form.propertyIds,
+        // A building is stored as its units; the caretaker then covers the whole building.
+        propertyIds: [...new Set([...form.buildingIds.flatMap((id) => unitsIn(id).map((u) => u.id)), ...form.propertyIds])],
       });
       setInviteOpen(false);
-      setForm({ displayName: '', email: '', phone: '', propertyIds: [] });
+      setForm({ displayName: '', email: '', phone: '', buildingIds: [], propertyIds: [] });
     } catch (err: any) {
       setInviteError(err.message || 'Could not invite caretaker.');
     } finally {
@@ -408,32 +409,51 @@ export default function TeamTab({
               </Field>
             </div>
 
-            {properties.length > 0 && (
+            {(buildings.length > 0 || looseUnits.length > 0) && (
               <div className="space-y-2">
                 <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                  Assigned units <span className="font-normal text-zinc-400">(leave unchecked for all your properties)</span>
+                  Assigned buildings <span className="font-normal text-zinc-400">(leave unchecked for all your properties)</span>
                 </span>
-                <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-zinc-200 p-2.5 dark:border-zinc-700">
-                  {properties.map((p) => {
-                    const checked = form.propertyIds.includes(p.id);
+                <div className="max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-zinc-200 p-2.5 dark:border-zinc-700">
+                  {buildings.map((b) => {
+                    const units = unitsIn(b.id);
                     return (
                       <label
-                        key={p.id}
-                        className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+                        key={b.id}
+                        className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs ${units.length ? 'cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/60' : 'cursor-not-allowed opacity-50'}`}
                       >
                         <input
                           type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleProperty(p.id)}
-                          className="h-4 w-4 rounded border-zinc-300 accent-violet-700"
+                          disabled={units.length === 0}
+                          checked={form.buildingIds.includes(b.id)}
+                          onChange={() => toggleIn('buildingIds', b.id)}
+                          className="h-4 w-4 rounded border-zinc-300 accent-zinc-900"
                         />
-                        <span className="truncate font-medium text-zinc-900 dark:text-zinc-100">
-                          {p.title}{p.unitNumber ? ` · Unit ${p.unitNumber}` : ''}
-                        </span>
+                        <span className="min-w-0 flex-1 truncate font-medium text-zinc-900 dark:text-zinc-100">{b.name}</span>
+                        <span className="shrink-0 text-zinc-500">{units.length ? `${units.length} ${units.length === 1 ? 'unit' : 'units'}` : 'No units yet'}</span>
                       </label>
                     );
                   })}
+                  {looseUnits.length > 0 && (
+                    <>
+                      {buildings.length > 0 && <p className="px-2 pt-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Units not in a building</p>}
+                      {looseUnits.map((p) => (
+                        <label key={p.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
+                          <input
+                            type="checkbox"
+                            checked={form.propertyIds.includes(p.id)}
+                            onChange={() => toggleIn('propertyIds', p.id)}
+                            className="h-4 w-4 rounded border-zinc-300 accent-zinc-900"
+                          />
+                          <span className="truncate font-medium text-zinc-900 dark:text-zinc-100">
+                            {p.title}{p.unitNumber ? ` · Unit ${p.unitNumber}` : ''}
+                          </span>
+                        </label>
+                      ))}
+                    </>
+                  )}
                 </div>
+                <p className="text-[11px] text-zinc-500">A caretaker covers every unit in their buildings, including units you add later.</p>
               </div>
             )}
 
