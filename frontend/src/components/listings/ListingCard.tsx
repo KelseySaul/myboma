@@ -1,5 +1,5 @@
 import {useState, type KeyboardEvent, type MouseEvent} from 'react';
-import { Bookmark, Heart, Home, MapPin } from 'lucide-react';
+import { Bookmark, Building2, Heart, Home, MapPin } from 'lucide-react';
 import { resolveMediaUrl } from '../../lib/fileUrl';
 import { TYPE_LABELS, formatKes, type Listing } from './types';
 
@@ -10,9 +10,12 @@ interface ListingCardProps {
   onToggleLike: (event: MouseEvent, id: string) => void;
   onToggleSave: (event: MouseEvent, id: string) => void;
   onOpen: (listing: Listing) => void;
+  /** Set when this card stands for a whole building: shows the unit count and a "from" price. */
+  unitCount?: number;
 }
 
-export default function ListingCard({ listing, liked, saved, onToggleLike, onToggleSave, onOpen }: ListingCardProps) {
+export default function ListingCard({ listing, liked, saved, onToggleLike, onToggleSave, onOpen, unitCount }: ListingCardProps) {
+  const isBuilding = unitCount !== undefined;
   const [imageFailed, setImageFailed] = useState(false);
   const open = () => onOpen(listing);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -53,8 +56,14 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
           {TYPE_LABELS[listing.type] ?? listing.type}
         </span>
 
+        {isBuilding && (
+          <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white sm:bottom-3 sm:left-3 sm:px-2.5 sm:py-1 sm:text-[11px]">
+            <Building2 className="h-3 w-3" /> {unitCount} units available
+          </span>
+        )}
+
         {/* Dual action buttons: Save for later (no account needed) + Like (account required) */}
-        <div className="absolute right-2 top-2 flex items-center gap-1.5 sm:right-3 sm:top-3">
+        <div className={`absolute right-2 top-2 flex items-center gap-1.5 sm:right-3 sm:top-3 ${isBuilding ? 'hidden' : ''}`}>
           <button
             type="button"
             title={saved ? 'Saved for later' : 'Save for later (no account needed)'}
@@ -91,6 +100,7 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
 
       <div className="px-0.5 pt-2.5 sm:pt-3">
         <p className="text-sm font-bold tabular-nums text-zinc-950 dark:text-white sm:text-base">
+          {isBuilding && <span className="mr-1 text-xs font-normal text-zinc-500">From</span>}
           {formatKes(listing.price)}
           <span className="ml-1 text-xs font-normal text-zinc-500">/{listing.type === 'bnb' ? 'night' : 'mo'}</span>
         </p>

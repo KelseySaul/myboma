@@ -17,7 +17,9 @@ import {
 } from '../lib/savedListings';
 import ListingCard from './listings/ListingCard';
 import ListingDialog from './listings/ListingDialog';
-import type { Listing } from './listings/types';
+import { formatKes, priceUnit, type Listing } from './listings/types';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { resolveMediaUrl } from '../lib/fileUrl';
 import { searchListings } from '../../../shared/listingSearch';
 
 const PROPERTY_FILTERS = [
@@ -56,6 +58,7 @@ export default function HunterDashboard({
   const filterType = activeTab === 'dashboard' || activeTab === 'all' || !activeTab ? 'all' : activeTab;
   const setFilterType = setActiveTab;
   const [selected, setSelected] = useState<Listing | null>(null);
+  const [openGroup, setOpenGroup] = useState<{ name: string; units: Listing[] } | null>(null);
 
   const [savedIds, setSavedIds] = useState<Set<string>>(() => getSavedForLaterIds());
   const [likedIds, setLikedIds] = useState<Set<string>>(() => getLikedPropertyIds(profile?.uid));
@@ -111,7 +114,30 @@ export default function HunterDashboard({
           Number(savedIds.has(b.id)) - Number(savedIds.has(a.id)),
       );
 
-  const listingsPager = usePagination(filteredProperties, 12);
+  // Units in the same building show once on the homepage; Saved/Liked stay per unit.
+  type GridItem = { kind: 'unit'; listing: Listing } | { kind: 'building'; key: string; name: string; units: Listing[] };
+  const gridItems: GridItem[] = (() => {
+    if (filterType === 'saved' || filterType === 'liked') return filteredProperties.map((listing) => ({ kind: 'unit' as const, listing }));
+    const byBuilding = new Map<string, Listing[]>();
+    for (const listing of filteredProperties) {
+      if (!listing.buildingId) continue;
+      byBuilding.set(listing.buildingId, [...(byBuilding.get(listing.buildingId) ?? []), listing]);
+    }
+    const placed = new Set<string>();
+    const items: GridItem[] = [];
+    for (const listing of filteredProperties) {
+      const units = listing.buildingId ? byBuilding.get(listing.buildingId) ?? [] : [];
+      if (units.length < 2) {
+        items.push({ kind: 'unit', listing });
+      } else if (!placed.has(listing.buildingId!)) {
+        placed.add(listing.buildingId!);
+        items.push({ kind: 'building', key: listing.buildingId!, name: listing.buildingName || listing.location, units });
+      }
+    }
+    return items;
+  })();
+
+  const listingsPager = usePagination(gridItems, 12);
 
   const searchInput = (
     <div data-tour="hunter-search" className="relative group w-full">
@@ -214,17 +240,35 @@ export default function HunterDashboard({
         ) : (
           <>
             <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-5 sm:gap-y-8 lg:grid-cols-3 xl:grid-cols-4">
-              {listingsPager.pageItems.map((property) => (
-                <ListingCard
-                  key={property.id}
-                  listing={property}
-                  liked={likedIds.has(property.id)}
-                  saved={savedIds.has(property.id)}
-                  onToggleLike={handleToggleLike}
-                  onToggleSave={handleToggleSave}
-                  onOpen={setSelected}
-                />
-              ))}
+              {listingsPager.pageItems.map((item) => {
+                if (item.kind === 'unit') {
+                  return (
+                    <ListingCard
+                      key={item.listing.id}
+                      listing={item.listing}
+                      liked={likedIds.has(item.listing.id)}
+                      saved={savedIds.has(item.listing.id)}
+                      onToggleLike={handleToggleLike}
+                      onToggleSave={handleToggleSave}
+                      onOpen={setSelected}
+                    />
+                  );
+                }
+                const cover = item.units.find((u) => u.images?.[0]) ?? item.units[0];
+                const cheapest = Math.min(...item.units.map((u) => Number(u.price) || 0));
+                return (
+                  <ListingCard
+                    key={`building-${item.key}`}
+                    listing={{ ...cover, id: `building-${item.key}`, title: item.name, price: cheapest }}
+                    unitCount={item.units.length}
+                    liked={false}
+                    saved={false}
+                    onToggleLike={handleToggleLike}
+                    onToggleSave={handleToggleSave}
+                    onOpen={() => setOpenGroup({ name: item.name, units: item.units })}
+                  />
+                );
+              })}
             </div>
             <div className="mt-6">
               <Pagination
@@ -277,6 +321,45 @@ export default function HunterDashboard({
           </div>
         )}
       </div>
+
+      <Dialog open={Boolean(openGroup)} onOpenChange={(open) => !open && setOpenGroup(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{openGroup?.name}</DialogTitle>
+            <DialogDescription>
+              {openGroup?.units.length} units available{openGroup?.units[0]?.location ? ` · ${openGroup.units[0].location}` : ''}. Tap a unit to see photos and request a viewing.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-[60vh] divide-y divide-zinc-100 overflow-auto dark:divide-zinc-800">
+            {openGroup?.units.map((unit) => (
+              <li key={unit.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenGroup(null);
+                    setSelected(unit);
+                  }}
+                  className="flex w-full items-center gap-3 rounded-lg px-1 py-2.5 text-left transition hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+                >
+                  <span className="h-14 w-20 shrink-0 overflow-hidden rounded-lg bg-zinc-100 dark:bg-zinc-800">
+                    {unit.images?.[0] && <img src={resolveMediaUrl(unit.images[0])} alt="" loading="lazy" className="h-full w-full object-cover" />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-zinc-950 dark:text-white">
+                      {unit.unitNumber ? `Unit ${unit.unitNumber}` : unit.title}
+                    </span>
+                    <span className="block truncate text-xs text-zinc-500">{unit.title}</span>
+                  </span>
+                  <span className="shrink-0 text-sm font-semibold tabular-nums text-zinc-950 dark:text-white">
+                    {formatKes(unit.price)}
+                    <span className="text-xs font-normal text-zinc-500">/{priceUnit(unit.type) === 'night' ? 'night' : 'mo'}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </DialogContent>
+      </Dialog>
 
       <ListingDialog
         listing={selected}

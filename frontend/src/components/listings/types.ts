@@ -11,6 +11,9 @@ export interface Listing {
   status: 'available' | 'rented' | 'booked';
   amenities: string[];
   createdAt?: string;
+  buildingId?: string | null;
+  buildingName?: string | null;
+  unitNumber?: string | null;
 }
 
 export const TYPE_LABELS: Record<Listing['type'], string> = {
