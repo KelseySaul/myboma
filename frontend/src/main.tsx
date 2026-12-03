@@ -34,6 +34,46 @@ if ('serviceWorker' in navigator) {
     .catch(() => undefined);
 }
 
+let appMounted = false;
+
+const showBootErrorScreen = (detail?: string) => {
+  if (appMounted) return;
+  const rootEl = document.getElementById('root');
+  if (!rootEl) return;
+  const safeDetail = detail
+    ? String(detail)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .slice(0, 260)
+    : '';
+  rootEl.innerHTML =
+    '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#111111;text-align:center;"><div style="max-width:340px;">' +
+    '<h2 style="font-size:18px;font-weight:700;margin:0 0 8px;">MyBoma could not start</h2>' +
+    '<p style="font-size:13px;color:#52525b;margin:0 0 14px;">Please tap reload to try again.</p>' +
+    (safeDetail
+      ? '<pre style="text-align:left;font-size:11px;line-height:1.4;background:#f4f4f5;color:#3f3f46;padding:10px;border-radius:8px;overflow:auto;max-height:120px;margin:0 0 14px;white-space:pre-wrap;word-break:break-word;">' +
+        safeDetail +
+        '</pre>'
+      : '') +
+    '<button type="button" id="myboma-boot-reload" style="background:#111111;color:#fff;border:0;border-radius:10px;padding:11px 22px;font-weight:600;font-size:14px;">Reload</button>' +
+    '</div></div>';
+  document.getElementById('myboma-boot-reload')?.addEventListener('click', () => window.location.reload());
+};
+
+window.addEventListener('error', (event) => {
+  if (!appMounted) {
+    showBootErrorScreen(event.message || String(event.error || 'Startup error'));
+  }
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  if (!appMounted) {
+    const reason = event.reason instanceof Error ? event.reason.message : String(event.reason || '');
+    if (reason) showBootErrorScreen(reason);
+  }
+});
+
 const renderApp = () => {
   const rootEl = document.getElementById('root');
   if (!rootEl) return;
@@ -49,10 +89,10 @@ const renderApp = () => {
         </ErrorBoundary>
       </StrictMode>,
     );
+    appMounted = true;
   } catch (err) {
     console.error('[boot] Failed to mount MyBoma:', err);
-    rootEl.innerHTML =
-      '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,sans-serif;background:#fafafa;color:#18181b;text-align:center;"><div><h2 style="font-size:18px;font-weight:700;margin:0 0 8px;">MyBoma could not start</h2><p style="font-size:13px;color:#52525b;margin:0 0 16px;">Please tap reload to try again.</p><button onclick="window.location.reload()" style="background:#5B21B6;color:#fff;border:0;border-radius:10px;padding:10px 20px;font-weight:600;font-size:14px;">Reload</button></div></div>';
+    showBootErrorScreen(err instanceof Error ? err.message : String(err));
   }
 };
 
@@ -60,5 +100,5 @@ const renderApp = () => {
 // unavailable native plugin can never leave the WebView on a blank screen.
 void Promise.race([
   authStorageReady.catch(() => undefined),
-  new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+  new Promise<void>((resolve) => setTimeout(resolve, 600)),
 ]).finally(renderApp);
