@@ -3,7 +3,7 @@ import {type Router} from 'express';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
 import {withSystemAccess} from '../../db/requestContext.ts';
-import {canAdministerBuilding, canManageProperty, isCaretakerOfLandlord, isSuperAdmin} from '../../db/authz.ts';
+import {canAdministerBuilding, canManageProperty, isAgencyManagerOfLandlord, isCaretakerOfLandlord, isSuperAdmin} from '../../db/authz.ts';
 import {
   CHARGE_KINDS,
   CHARGE_LABELS,
@@ -20,6 +20,7 @@ import {addLineToInvoice, applyReceivedPayment, chargeableInvoiceFor} from '../s
 import {reconcilePaybillTransaction, registerPaybillMatching} from '../services/paybill.ts';
 import {resolveRentRecipient} from '../services/landlordMpesa.ts';
 import {toActor, type UserProfileRecord} from '../types.ts';
+import {resolveCaretakerScope} from './caretaker.ts';
 import {landlordReachMany} from './landlord.ts';
 
 const money = z.coerce.number().finite().min(0).max(100_000_000);
@@ -91,8 +92,12 @@ const loadManageableProperty = async (profile: UserProfileRecord, propertyId: st
   const property = await db.query.properties.findFirst({where: eq(schema.properties.id, propertyId)});
   if (!property) return null;
   const actor = toActor(profile);
+  if (profile.role === 'caretaker') {
+    if (!allowCaretaker || !isCaretakerOfLandlord(actor, property.landlordId)) return null;
+    const {assignedPropertyIds} = await resolveCaretakerScope(profile.uid, profile.managedByAdminId);
+    return !assignedPropertyIds.length || assignedPropertyIds.includes(property.id) ? property : null;
+  }
   if (await canManageProperty(actor, property)) return property;
-  if (allowCaretaker && isCaretakerOfLandlord(actor, property.landlordId)) return property;
   return null;
 };
 
@@ -166,7 +171,7 @@ export function registerBillingRoutes(bffRouter: Router) {
     validateBody(buildingBillingSchema),
     asyncHandler(async (req, res) => {
       const building = await db.query.buildings.findFirst({where: eq(schema.buildings.id, String(req.params.id))});
-      if (!building || !(await canAdministerBuilding(toActor(req.profile!), building))) {
+      if (!building || !(canAdministerBuilding(toActor(req.profile!), building) || (isAgencyAdmin(req.profile!) && await isAgencyManagerOfLandlord(toActor(req.profile!), building.landlordId)))) {
         res.status(403).json({error: 'You can only change billing on your own buildings'});
         return;
       }
@@ -187,12 +192,13 @@ export function registerBillingRoutes(bffRouter: Router) {
     asyncHandler(async (req, res) => {
       const {landlordIds, managedPropertyIds} = await billingScope(req.profile!, req.query.accountIds);
       const caretakerLandlord = req.profile!.role === 'caretaker' ? req.profile!.managedByAdminId : null;
+      const caretakerScope = caretakerLandlord ? await resolveCaretakerScope(req.profile!.uid, caretakerLandlord) : null;
       const owners = caretakerLandlord ? [caretakerLandlord] : landlordIds;
       const rows = await db
         .select()
         .from(schema.meterReadings)
         .where(
-          managedPropertyIds.length && !caretakerLandlord
+          caretakerScope?.assignedPropertyIds.length ? inArray(schema.meterReadings.propertyId, caretakerScope.assignedPropertyIds) : managedPropertyIds.length && !caretakerLandlord
             ? or(inArray(schema.meterReadings.landlordId, owners), inArray(schema.meterReadings.propertyId, managedPropertyIds))
             : inArray(schema.meterReadings.landlordId, owners.length ? owners : ['00000000-0000-0000-0000-000000000000']),
         )

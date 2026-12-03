@@ -189,6 +189,11 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
     profile = target as unknown as UserProfileRecord;
   }
 
+  const routePath = req.route?.path;
+  if (profile.role === 'caretaker' && typeof routePath === 'string' && routePath.startsWith('/landlord/') && routePath !== '/landlord/meter-readings') {
+    res.status(403).json({error: 'Landlord access required'});
+    return;
+  }
   req.authUser = {id: session.user.id, email: session.user.email};
   req.profile = profile;
   req.clientKind = getClientKind(req);

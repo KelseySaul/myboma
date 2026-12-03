@@ -1,4 +1,5 @@
 import { betterAuth } from 'better-auth';
+import { promoteVerifiedTenant } from './leases.ts';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { bearer } from 'better-auth/plugins/bearer';
 import { and, eq, isNull, sql } from 'drizzle-orm';
@@ -148,6 +149,8 @@ async function applyInvitationAfterVerification(authUser: { id: string; email?: 
     .update(schema.leases)
     .set({ tenantUserId: authUser.id })
     .where(and(sql`lower(${schema.leases.tenantEmail}) = ${email}`, isNull(schema.leases.tenantUserId)));
+  // Assigned to a unit before verifying (no invitation row): now they can see it.
+  await promoteVerifiedTenant(email);
 }
 
 export const auth = betterAuth({

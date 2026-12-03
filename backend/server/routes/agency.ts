@@ -1,4 +1,4 @@
-import {desc, eq, inArray} from 'drizzle-orm';
+import {and, desc, eq, inArray} from 'drizzle-orm';
 import {type Router} from 'express';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
@@ -116,7 +116,7 @@ export function registerAgencyRoutes(bffRouter: Router) {
     validateBody(buildingFeeSchema),
     asyncHandler(async (req, res) => {
       const building = await db.query.buildings.findFirst({where: eq(schema.buildings.id, String(req.params.id))});
-      if (!building || !(await canAdministerBuilding(toActor(req.profile!), building)) || building.landlordId === req.profile!.uid && !isSuperAdmin(toActor(req.profile!))) {
+      if (!building || !(canAdministerBuilding(toActor(req.profile!), building) || await canActForLandlord(req.profile!, building.landlordId)) || building.landlordId === req.profile!.uid && !isSuperAdmin(toActor(req.profile!))) {
         res.status(403).json({error: 'Only the managing agency can set a building fee'});
         return;
       }
@@ -240,7 +240,17 @@ export function registerAgencyRoutes(bffRouter: Router) {
         const {candidates} = await paybillCandidates(owner.uid);
         for (const row of rows) {
           // M-Pesa receipt codes are globally unique and shared with STK/C2B; bank refs are namespaced.
-          const transId = source === 'bank' ? `BANK-${row.reference}`.slice(0, 40) : row.reference.toUpperCase();
+          if (source === 'bank') {
+            const legacy = await db.query.paybillTransactions.findFirst({
+              where: and(eq(schema.paybillTransactions.landlordId, owner.uid), eq(schema.paybillTransactions.transId, `BANK-${row.reference}`.slice(0, 40))),
+              columns: {id: true},
+            });
+            if (legacy) {
+              summary.duplicates++;
+              continue;
+            }
+          }
+          const transId = source === 'bank' ? `BANK-${owner.uid}-${row.reference}` : row.reference.toUpperCase();
           const recorded = await recordMpesaReceipt({
             landlordId: owner.uid,
             platformId: owner.platformId ?? null,

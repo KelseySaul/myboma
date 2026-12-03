@@ -16,7 +16,7 @@ import {
 import {parseSubscriptionPlan, SUBSCRIPTION_TIERS} from '../../../shared/landlordSubscription.ts';
 import {resolveLivePlanEntitlements} from '../services/subscriptionPlans.ts';
 import {ensureRentInvoiceForProperty, recordInitialAssignmentInvoices, syncAutomaticRentInvoices} from '../rentInvoiceSync.ts';
-import {endLeaseForProperty, endLeasesForTenant, settleLeaseOnMoveOut, startLease} from '../leases.ts';
+import {endLeaseForProperty, endLeasesForTenant, promoteVerifiedTenant, settleLeaseOnMoveOut, startLease} from '../leases.ts';
 import {normalizeMediaArray, normalizeStoredFileUrl} from '../http/fileUrls.ts';
 import {insertNotification, notifyDepositRefundCompleted, notifyMoveOutSettlement} from '../services/notify.ts';
 import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
@@ -40,7 +40,7 @@ import {
 } from '../http/middleware.ts';
 import {emailSchema, mediaUrlSchema, parseAccountIdsParam} from '../http/schemas.ts';
 import {invalidatePublicListings} from '../http/cache.ts';
-import {createAndSendInvite} from '../inviteService.ts';
+import {createAndSendInvite, revokeInvitesForEmail} from '../inviteService.ts';
 import {INVITE_IDENTIFIER_PREFIX, parseInvitePayload, type InvitePayload} from '../invitePolicy.ts';
 
 /**
@@ -219,7 +219,7 @@ const expenseInputSchema = z
     category: z.string().min(1).max(80),
     description: z.string().min(1).max(500),
     amount: z.number().min(0),
-    expenseDate: z.string(),
+    expenseDate: z.iso.date(),
     receiptUrl: mediaUrlSchema.nullable().optional(),
   })
   .strict();
@@ -600,6 +600,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
       }
 
       const ownerLandlordId = invitation.landlordId ?? actor.id;
+      await revokeInvitesForEmail(target);
       await db.delete(schema.invitations).where(sql`lower(${schema.invitations.email}) = ${target}`);
       await db
         .update(schema.properties)
@@ -892,7 +893,16 @@ export function registerLandlordRoutes(bffRouter: Router) {
         res.status(403).json({error: 'Only the owner or a co-owner can delete a unit'});
         return;
       }
-      await db.delete(schema.properties).where(eq(schema.properties.id, req.params.id));
+      const [deleted] = await db.delete(schema.properties).where(and(
+        eq(schema.properties.id, req.params.id),
+        sql`${schema.properties.tenantId} IS NULL AND ${schema.properties.status} <> 'rented'`,
+        sql`NOT EXISTS (SELECT 1 FROM ${schema.leases} WHERE ${schema.leases.propertyId} = ${schema.properties.id})`,
+        sql`NOT EXISTS (SELECT 1 FROM ${schema.rentPayments} WHERE ${schema.rentPayments.propertyId} = ${schema.properties.id})`,
+      )).returning({id: schema.properties.id});
+      if (!deleted) {
+        res.status(409).json({error: 'Units with tenants, leases or invoices must be retained for their records.'});
+        return;
+      }
       invalidatePublicListings();
       await recordAudit(req.profile!, 'PROPERTY_DELETE', 'property', property.id, {title: property.title});
       res.json({deleted: true});
@@ -973,6 +983,9 @@ export function registerLandlordRoutes(bffRouter: Router) {
         depositPaymentReference: body.depositPaid ? (body.paymentReference?.trim() || null) : null,
         depositPaidAt: body.depositPaid ? new Date() : null,
       });
+      // A self-registered, verified account becomes a tenant now that it has a unit. The
+      // lease and role update share the request transaction.
+      await promoteVerifiedTenant(tenantEmail);
 
       const payments = await db.query.rentPayments.findMany({where: eq(schema.rentPayments.propertyId, updated.id)});
       const prepaidMonths = body.prepaidMonths ?? 0;
@@ -1026,7 +1039,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
               timeZone: 'UTC',
             })
           : null;
-        void insertNotification({
+        await insertNotification({
           recipientEmail: tenantEmail,
           platformId: updated.platformId ?? null,
           type: 'receipt',
@@ -1038,7 +1051,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
       } else if (hasDepositRequirement && (depositAmount ?? 0) > 0) {
         const rentAmt = Number(updated.price || 0);
         const totalDue = rentAmt + Number(depositAmount || 0);
-        void insertNotification({
+        await insertNotification({
           recipientEmail: tenantEmail,
           platformId: updated.platformId ?? null,
           type: 'payment',
@@ -1074,7 +1087,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
       // Find matching tenant properties the caller is allowed to manage.
       const candidateProperties = await db.query.properties.findMany({
         where: body.propertyId
-          ? eq(schema.properties.id, body.propertyId)
+          ? and(eq(schema.properties.id, body.propertyId), sql`lower(${schema.properties.tenantId}) = ${email}`)
           : sql`lower(${schema.properties.tenantId}) = ${email}`,
       });
       const managedProperties = [];
@@ -1220,8 +1233,13 @@ export function registerLandlordRoutes(bffRouter: Router) {
           depositRefundReference: body.refundReference?.trim() || null,
           depositRefundedAt: now,
         })
-        .where(eq(schema.leases.id, lease.id))
+        .where(and(eq(schema.leases.id, lease.id), eq(schema.leases.status, 'ended'),
+          eq(schema.leases.depositRefundStatus, 'pending'), sql`${schema.leases.depositRefundAmount} > 0`))
         .returning();
+      if (!updated) {
+        res.status(409).json({error: 'This lease has no pending refund.'});
+        return;
+      }
 
       const [owner, tenantUser] = await Promise.all([
         db.query.users.findFirst({
@@ -1360,6 +1378,14 @@ export function registerLandlordRoutes(bffRouter: Router) {
         })
         .where(eq(schema.maintenanceRequests.id, req.params.id))
         .returning();
+      if (updated && request.status !== status) {
+        const tenant = await db.query.users.findFirst({where: eq(schema.users.uid, request.tenantId), columns: {email: true}});
+        if (tenant) await insertNotification({
+          recipientEmail: tenant.email, platformId: request.platformId, type: 'maintenance',
+          title: `Repair updated: ${request.title}`, message: `Your repair is now ${status}.${resolutionNotes ? ' ' + resolutionNotes : ''}`,
+          propertyId: request.propertyId, read: false,
+        });
+      }
       res.json(updated);
     }),
   );

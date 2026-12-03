@@ -339,8 +339,8 @@ export default function LandlordDashboard({
     setConfirm({
       title: isVerifying ? 'Confirm tenant payment' : 'Mark rent as paid',
       body: isVerifying
-        ? `Confirm ${tenantName(payment.tenantId)}'s payment of KES ${Number(payment.amount).toLocaleString('en-KE')}${submittedReceipt ? ` (${submittedReceipt})` : ''}? They will receive a receipt immediately.`
-        : `Mark ${tenantName(payment.tenantId)}'s invoice of KES ${Number(payment.amount).toLocaleString('en-KE')} as paid? They will get a receipt.`,
+        ? `Confirm ${tenantName(payment.tenantId)}'s payment of KES ${invoiceBalance(payment).toLocaleString('en-KE')}${submittedReceipt ? ` (${submittedReceipt})` : ''}? They will receive a receipt immediately.`
+        : `Mark ${tenantName(payment.tenantId)}'s remaining KES ${invoiceBalance(payment).toLocaleString('en-KE')} as paid? They will get a receipt.`,
       confirmLabel: isVerifying ? 'Confirm paid' : 'Mark as paid',
       action: async () => {
         await run(`cash-${payment.id}`, async () => {

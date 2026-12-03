@@ -102,9 +102,9 @@ async function resolveAdminScope(actor: ReturnType<typeof toActor>): Promise<Adm
 async function getInvitedEmailsForOwners(ownerIds: string[]): Promise<string[]> {
   if (ownerIds.length === 0) return [];
   const rows = await db
-    .select({email: schema.invitations.email})
-    .from(schema.invitations)
-    .where(inArray(schema.invitations.landlordId, ownerIds));
+    .select({email: schema.users.email})
+    .from(schema.users)
+    .where(inArray(schema.users.invitedByUserId, ownerIds));
   return [...new Set(rows.map((r) => r.email.trim().toLowerCase()).filter(Boolean))];
 }
 
@@ -760,7 +760,12 @@ export function registerAdminRoutes(bffRouter: Router) {
       const [platform] = await db
         .insert(schema.platforms)
         .values({name: body.name, slug: body.slug, ownerEmail})
+        .onConflictDoNothing({target: schema.platforms.slug})
         .returning();
+      if (!platform) {
+        res.status(409).json({error: 'This platform slug is already in use.'});
+        return;
+      }
 
       await db
         .insert(schema.invitations)

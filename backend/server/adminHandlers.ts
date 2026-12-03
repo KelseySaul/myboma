@@ -1,6 +1,7 @@
 import type {Response} from 'express';
 import {withSystemAccess} from '../db/requestContext.ts';
 import {eq, ne, and, or, sql} from 'drizzle-orm';
+import {resolveLivePlanEntitlements} from './services/subscriptionPlans.ts';
 import {z} from 'zod';
 import {createAndSendInvite} from './inviteService.ts';
 import {db, schema} from '../db/client.ts';
@@ -54,7 +55,20 @@ export const syncSuperAdminFromEnv = async (
   return updated as unknown as UserProfileRecord;
 };
 
-export const handleProvisionUser = async (req: AuthenticatedRequest, res: Response, isAgencyAdmin = false) => {
+export type AuditRecorder = (
+  actor: {uid: string; email: string; platformId?: string | null} | null,
+  action: string,
+  resource: string | null,
+  resourceId: string | null,
+  metadata?: Record<string, unknown>,
+) => Promise<void>;
+
+export const handleProvisionUser = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  isAgencyAdmin = false,
+  audit?: AuditRecorder,
+) => {
   const body = req.validatedBody as z.infer<typeof provisionUserSchema>;
   const actor = req.profile!;
   assertCanProvision(actor, body, isAgencyAdmin);
@@ -66,6 +80,18 @@ export const handleProvisionUser = async (req: AuthenticatedRequest, res: Respon
     body.role === 'tenant' || body.role === 'caretaker'
       ? body.landlordId || actor.uid
       : (body.landlordId ?? actor.uid);
+
+  if (body.landlordId && body.landlordId !== actor.uid && !actor.isSuperAdmin) {
+    const owner = await db.query.users.findFirst({where: eq(schema.users.uid, body.landlordId)});
+    if (!actor.isAdmin || !actor.platformId || owner?.platformId !== actor.platformId) {
+      res.status(403).json({error: 'This landlord is outside your platform.'});
+      return;
+    }
+  }
+  if (body.role === 'caretaker' && !actor.isAdmin && !actor.isSuperAdmin && !(await resolveLivePlanEntitlements(actor)).caretakerAccess) {
+    res.status(403).json({error: 'Your plan does not include caretakers.'});
+    return;
+  }
 
   // Provisioning invites NEW people only. Updating an existing user from here let any
   // landlord rewrite someone else's role, admin flags and rent routing.
@@ -145,9 +171,14 @@ export const handleProvisionUser = async (req: AuthenticatedRequest, res: Respon
     db
       .insert(schema.invitations)
       .values(invitationValues)
-      .onConflictDoUpdate({target: schema.invitations.email, set: invitationValues})
+      .onConflictDoUpdate({target: schema.invitations.email, set: invitationValues, setWhere: eq(schema.invitations.landlordId, landlordId)})
       .returning(),
   );
+
+  if (!invitation) {
+    res.status(409).json({error: 'An invitation is already pending for this email.'});
+    return;
+  }
 
   try {
     await createAndSendInvite({
@@ -168,6 +199,7 @@ export const handleProvisionUser = async (req: AuthenticatedRequest, res: Respon
   }
 
   console.log(`[Provisioning] Invited ${body.role} ${email} (by ${actor.uid})`);
+  await audit?.(actor, 'USER_PROVISION', 'user', email, {role: body.role});
   res.status(201).json({uid: null, email, invitation, invited: true});
 };
 
@@ -182,7 +214,7 @@ const isDedicatedWhiteLabelAdmin = async (actor: {isAdmin?: boolean; isSuperAdmi
   return Boolean(platform?.ownerEmail);
 };
 
-export const handleSuspendUser = async (req: AuthenticatedRequest, res: Response) => {
+export const handleSuspendUser = async (req: AuthenticatedRequest, res: Response, audit?: AuditRecorder) => {
   const {status} = req.validatedBody as z.infer<typeof suspendUserSchema>;
   const targetUid = req.params.uid;
   if (!targetUid) {
@@ -221,11 +253,12 @@ export const handleSuspendUser = async (req: AuthenticatedRequest, res: Response
   // Enforced at app.ts's requireAuth (checks profile.status on every request) — there is
   // no separate auth-provider-level ban to set, unlike the old Supabase Auth admin API.
   await db.update(schema.users).set({status}).where(eq(schema.users.uid, targetUid));
+  await audit?.(actor, 'USER_STATUS_CHANGE', 'user', targetUid, {status});
 
   res.json({uid: targetUid, status});
 };
 
-export const handleDeleteUser = async (req: AuthenticatedRequest, res: Response) => {
+export const handleDeleteUser = async (req: AuthenticatedRequest, res: Response, audit?: AuditRecorder) => {
   const targetUid = req.params.uid;
   const actor = req.profile!;
 
@@ -318,6 +351,7 @@ export const handleDeleteUser = async (req: AuthenticatedRequest, res: Response)
         );
     }));
     invalidatePublicListings();
+    await audit?.(actor, 'USER_DELETE', 'user', targetUid);
 
     res.json({deleted: true});
   } catch (err: any) {

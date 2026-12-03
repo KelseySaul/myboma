@@ -25,6 +25,8 @@ interface UnitRentRow {
   payment: RentPayment | null;
   status: 'paid' | 'overdue' | 'due-soon' | 'verifying' | 'unbilled' | 'vacant';
   amount: number;
+  /** Received so far on this invoice (part payments). */
+  paid: number;
   lateDays: number;
   daysUntilDue: number | null;
   submittedReceipt: string | null;
@@ -38,6 +40,8 @@ interface UnitRentBoardProps {
   onRemind: (payment: RentPayment) => void;
   onRemindAll: (payments: RentPayment[]) => void;
   onRecordCash: (payment: RentPayment) => void;
+  /** Opens the record-payment dialog (amount, method, reference) instead of marking paid in full. */
+  onRecordPayment?: (payment: RentPayment) => void;
   onAssign?: (property: Property) => void;
   onViewAll?: () => void;
   /** Compact overview mode shows the collection summary + top actionable/unit rows. */
@@ -91,6 +95,7 @@ export default function UnitRentBoard({
   onRemind,
   onRemindAll,
   onRecordCash,
+  onRecordPayment,
   onAssign,
   onViewAll,
   compact = false,
@@ -138,6 +143,7 @@ export default function UnitRentBoard({
         const tenantEmail = (chosen?.tenantId || property.tenantId || '').toLowerCase();
         const tenantLabel = tenantEmail ? tenantName(tenantEmail) : 'Vacant unit';
         const amount = Number(chosen?.amount ?? property.price ?? 0);
+        const paid = chosen?.status === 'paid' ? amount : Number(chosen?.amountPaid ?? 0);
         const submittedReceipt =
           chosen && typeof (chosen as any).paymentMetadata?.submittedReceipt === 'string'
             ? String((chosen as any).paymentMetadata.submittedReceipt)
@@ -151,6 +157,7 @@ export default function UnitRentBoard({
             payment: null,
             status: 'vacant',
             amount: Number(property.price || 0),
+            paid: 0,
             lateDays: 0,
             daysUntilDue: null,
             submittedReceipt: null,
@@ -165,6 +172,7 @@ export default function UnitRentBoard({
             payment: null,
             status: 'unbilled',
             amount: Number(property.price || 0),
+            paid: 0,
             lateDays: 0,
             daysUntilDue: null,
             submittedReceipt: null,
@@ -179,6 +187,7 @@ export default function UnitRentBoard({
             payment: chosen,
             status: 'paid',
             amount,
+            paid,
             lateDays: 0,
             daysUntilDue: null,
             submittedReceipt,
@@ -193,6 +202,7 @@ export default function UnitRentBoard({
             payment: chosen,
             status: 'verifying',
             amount,
+            paid,
             lateDays: daysLate(chosen.dueDate),
             daysUntilDue: daysUntil(chosen.dueDate),
             submittedReceipt,
@@ -207,6 +217,7 @@ export default function UnitRentBoard({
           payment: chosen,
           status: late ? 'overdue' : 'due-soon',
           amount,
+          paid,
           lateDays: late ? daysLate(chosen.dueDate) : 0,
           daysUntilDue: daysUntil(chosen.dueDate),
           submittedReceipt,
@@ -239,10 +250,11 @@ export default function UnitRentBoard({
   );
 
   const totals = useMemo(() => {
+    // Part payments count as collected; overdue / due soon are what is still owed.
     const expected = occupiedRows.reduce((sum, r) => sum + r.amount, 0);
-    const collected = paidRows.reduce((sum, r) => sum + r.amount, 0);
-    const overdue = overdueRows.reduce((sum, r) => sum + r.amount, 0);
-    const dueSoon = dueSoonRows.reduce((sum, r) => sum + r.amount, 0);
+    const collected = occupiedRows.reduce((sum, r) => sum + r.paid, 0);
+    const overdue = overdueRows.reduce((sum, r) => sum + Math.max(0, r.amount - r.paid), 0);
+    const dueSoon = dueSoonRows.reduce((sum, r) => sum + Math.max(0, r.amount - r.paid), 0);
     const pct = occupiedRows.length > 0 ? Math.round((paidRows.length / occupiedRows.length) * 100) : 0;
     const moneyPct = expected > 0 ? Math.round((collected / expected) * 100) : 0;
     return { expected, collected, overdue, dueSoon, pct, moneyPct };
@@ -527,7 +539,8 @@ export default function UnitRentBoard({
 
                   <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#221844]/[0.05] pt-2.5 dark:border-white/[0.05] sm:shrink-0 sm:justify-end sm:border-0 sm:pt-0">
                     <span className="text-sm font-bold tabular-nums text-[#161426] dark:text-white">
-                      {kes(row.amount)}
+                      {kes(row.status === 'paid' || row.status === 'vacant' || row.status === 'unbilled' ? row.amount : Math.max(0, row.amount - row.paid))}
+                      {row.paid > 0 && row.status !== 'paid' && <span className="ml-1 text-xs font-normal text-[#8A86A1]">of {kes(row.amount)}</span>}
                       {row.status === 'vacant' && <span className="text-xs font-normal text-[#8A86A1]">/mo</span>}
                     </span>
 
@@ -545,9 +558,9 @@ export default function UnitRentBoard({
                         <ActionButton
                           size="sm"
                           loading={isBusy(`cash-${p.id}`)}
-                          onClick={() => onRecordCash(p)}
+                          onClick={() => (onRecordPayment ? onRecordPayment(p) : onRecordCash(p))}
                         >
-                          Mark paid
+                          {onRecordPayment ? 'Record payment' : 'Mark paid'}
                         </ActionButton>
                       </div>
                     )}

@@ -94,7 +94,7 @@ const selfProfileUpdateSchema = z
     mpesaAccountType: z.enum(['phone', 'paybill', 'till']).nullable().optional(),
     mpesaPaybillNumber: z.string().max(24).nullable().optional(),
     mpesaPaybillAccount: z.string().max(60).nullable().optional(),
-    mpesaTillNumber: z.string().max(24).nullable().optional(),
+    mpesaTillNumber: z.string().regex(/^\d{0,24}$/).nullable().optional(),
     rentOnlineCheckoutEnabled: z.boolean().optional(),
     onboardingTourVersion: z.string().max(40).nullable().optional(),
   })
@@ -410,11 +410,7 @@ export function registerUserRoutes(bffRouter: Router) {
     inviteSendLimiter,
     validateBody(provisionUserSchema),
     asyncHandler(async (req, res) => {
-      await handleProvisionUser(req, res, isAgencyAdmin(req.profile!));
-      if (res.statusCode < 300) {
-        const body = req.validatedBody as {email: string; role: string};
-        await recordAudit(req.profile!, 'USER_PROVISION', 'user', body.email, {role: body.role});
-      }
+      await handleProvisionUser(req, res, isAgencyAdmin(req.profile!), recordAudit);
     }),
   );
 
@@ -424,10 +420,7 @@ export function registerUserRoutes(bffRouter: Router) {
     requireAdmin,
     validateBody(suspendUserSchema),
     asyncHandler(async (req, res) => {
-      await handleSuspendUser(req, res);
-      if (res.statusCode < 300) {
-        await recordAudit(req.profile!, 'USER_STATUS_CHANGE', 'user', req.params.uid, req.validatedBody as Record<string, unknown>);
-      }
+      await handleSuspendUser(req, res, recordAudit);
     }),
   );
 
@@ -436,8 +429,7 @@ export function registerUserRoutes(bffRouter: Router) {
     requireAuth,
     requireAdmin,
     asyncHandler(async (req, res) => {
-      await handleDeleteUser(req, res);
-      if (res.statusCode < 300) await recordAudit(req.profile!, 'USER_DELETE', 'user', req.params.uid);
+      await handleDeleteUser(req, res, recordAudit);
     }),
   );
 

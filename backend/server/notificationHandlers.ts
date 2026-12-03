@@ -2,7 +2,7 @@ import {and, eq, gte, inArray, lte, sql} from 'drizzle-orm';
 import {invoiceBalance} from '../../shared/billing.ts';
 import {billingDateInDays, billingToday, daysUntilDueDate} from '../../shared/rentInvoices.ts';
 import {db, schema} from '../db/client.ts';
-import {canViewRentPayment} from '../db/authz.ts';
+import {canManageRentPayment} from '../db/authz.ts';
 import {appBaseUrl, buildAccountPortalUrl} from './http/config.ts';
 import type {SendEmailInput} from './services/email.ts';
 import {smsTenant} from './services/ledger.ts';
@@ -59,7 +59,7 @@ async function dispatchRentReminderForPayment(
   }
   const payment = row.payment;
 
-  if (!(await canViewRentPayment(actor, payment))) {
+  if (actor.role === 'caretaker' || !(await canManageRentPayment(actor, payment))) {
     return {ok: false, status: 403, error: 'You do not have permission to send reminders for this property.'};
   }
 

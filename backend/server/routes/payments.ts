@@ -1,4 +1,4 @@
-import {and, desc, eq} from 'drizzle-orm';
+import {and, desc, eq, ne} from 'drizzle-orm';
 import {type Router} from 'express';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
@@ -142,7 +142,7 @@ export function registerPaymentRoutes(bffRouter: Router) {
           landlordId: rentPayment.landlordId,
           platformId: rentPayment.platformId ?? null,
         }));
-      const canSettle = isOwner || isPlatformAdmin || isPropertyManager;
+      const canSettle = actor.role !== 'caretaker' && (isOwner || isPlatformAdmin || isPropertyManager);
 
       if (!canSettle && !isTenant) {
         console.warn(`[Manual Payment] Unauthorized attempt by ${actor.email} to mark payment ${paymentId} as paid.`);
@@ -153,7 +153,7 @@ export function registerPaymentRoutes(bffRouter: Router) {
       if (isTenant && !canSettle) {
         // Tenant is submitting receipt for verification
         const existingMeta = (payment.paymentMetadata as Record<string, unknown>) || {};
-        await db
+        const [submitted] = await db
           .update(schema.rentPayments)
           .set({
             status: 'verifying',
@@ -163,7 +163,12 @@ export function registerPaymentRoutes(bffRouter: Router) {
               submittedAt: new Date().toISOString(),
             },
           })
-          .where(eq(schema.rentPayments.id, paymentId));
+          .where(and(eq(schema.rentPayments.id, paymentId), ne(schema.rentPayments.status, 'paid')))
+          .returning({id: schema.rentPayments.id});
+        if (!submitted) {
+          res.status(409).json({error: 'This invoice is already paid.'});
+          return;
+        }
 
         // Notify landlord so they can confirm the payment immediately from their dashboard
         try {

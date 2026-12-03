@@ -67,10 +67,16 @@ export default function PaymentsTab(props: PaymentsTabProps) {
   const summary = useMemo(() => {
     const paidThisMonth = payments.filter((p) => p.status === 'paid' && inThisMonth(p.paidAt || p.dueDate));
     const unpaid = payments.filter((p) => p.status !== 'paid');
-    // Part payments count as received, and only what is still owed counts as unpaid.
-    const partReceived = unpaid.filter((p) => inThisMonth(p.dueDate)).reduce((s, p) => s + Number(p.amountPaid || 0), 0);
+    // Money received this month, by the date it arrived: part payments on open invoices, and
+    // for invoices cleared this month whatever was not already received in earlier months.
+    const receipts = (p: RentPayment) =>
+      (Array.isArray(p.paymentMetadata?.receipts) ? (p.paymentMetadata!.receipts as Array<{ amount?: number; receivedAt?: string }>) : []);
+    const receivedThisMonth = (p: RentPayment) => receipts(p).filter((r) => inThisMonth(r.receivedAt)).reduce((s, r) => s + Number(r.amount || 0), 0);
+    const receivedEarlier = (p: RentPayment) => receipts(p).filter((r) => r.receivedAt && !inThisMonth(r.receivedAt)).reduce((s, r) => s + Number(r.amount || 0), 0);
     return {
-      received: paidThisMonth.reduce((s, p) => s + Number(p.amount || 0), 0) + partReceived,
+      received:
+        paidThisMonth.reduce((s, p) => s + Math.max(0, Number(p.amount || 0) - receivedEarlier(p)), 0) +
+        unpaid.reduce((s, p) => s + receivedThisMonth(p), 0),
       unpaid: unpaid.reduce((s, p) => s + invoiceBalance(p), 0),
       late: payments.filter(isLate).reduce((s, p) => s + invoiceBalance(p), 0),
       expenses: expenses.filter((e) => inThisMonth(e.expenseDate)).reduce((s, e) => s + Number(e.amount || 0), 0),
@@ -207,6 +213,7 @@ export default function PaymentsTab(props: PaymentsTabProps) {
         onRemind={props.onRemind}
         onRemindAll={props.onRemindAll}
         onRecordCash={props.onRecordCash}
+        onRecordPayment={(payment) => setInvoiceAction({ mode: 'payment', payment })}
         onAssign={props.onAssignProperty}
       />
 
