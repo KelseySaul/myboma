@@ -27,6 +27,8 @@ import {
 import { resolveMediaUrl } from '../lib/fileUrl';
 import { queryKeys, useCaretakerDashboard } from '../lib/queries';
 import PhotoCaptureControl from './PhotoCaptureControl';
+import MeterReadingsPanel from './landlord/billing/MeterReadingsPanel';
+import type { Building, Property } from './landlord/types';
 import { ActionButton, EmptyBlock, Field, FilterChips, Panel, SearchInput, StatusPill, inputClass, shortDate, useBusy } from './landlord/ui';
 
 type ReportCategory = 'maintenance' | 'security' | 'cleanliness' | 'utility' | 'tenant_issue' | 'inspection' | 'other';
@@ -222,7 +224,7 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
     }
   };
 
-  const tab = (['repairs', 'reports', 'automations'] as const).includes(activeTab as any) ? activeTab : 'dashboard';
+  const tab = (['repairs', 'reports', 'meters', 'automations'] as const).includes(activeTab as any) ? activeTab : 'dashboard';
   const firstName = profile.displayName?.split(' ')[0] || 'Caretaker';
 
   if (isPending && !data) {
@@ -584,6 +586,22 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
               </>
             )}
           </Panel>
+        </div>
+      )}
+
+      {tab === 'meters' && (
+        <div className="space-y-5">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-zinc-950 dark:text-white sm:text-2xl">Meter readings</h1>
+            <p className="text-xs text-zinc-500 sm:text-sm">Read each unit's meter and enter it here. The landlord's rate is applied and the tenant is billed automatically.</p>
+          </div>
+          <MeterReadingsPanel
+            properties={properties as Property[]}
+            buildings={buildings as Building[]}
+            propertyName={(id) => propertyLabel(id) ?? 'Unit'}
+            tenantName={(ref) => ref}
+            onChanged={refresh}
+          />
         </div>
       )}
 

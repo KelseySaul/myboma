@@ -11,6 +11,7 @@ import {
   getValidatedBody,
   cronLimiter,
   enquiryLimiter,
+  paybillLimiter,
   publicLimiter,
   validateBody,
   waitlistLimiter,
@@ -30,6 +31,7 @@ import {
   type PublicContactInput,
 } from '../contactPolicy.ts';
 import {handleMpesaB2cResult, handleMpesaCallback, handlePesapalCallback, handlePesapalIpn} from '../services/payments.ts';
+import {handleC2bConfirmation, handleC2bValidation} from '../services/paybill.ts';
 import {listSubscriptionPlans} from '../services/subscriptionPlans.ts';
 
 const waitlistSignupSchema = z
@@ -395,6 +397,10 @@ export function registerPublicRoutes(app: Express) {
     verifyMpesaCallback(isProduction),
     handleMpesaCallback,
   );
+  // Paybill/Till C2B (no "mpesa" in the path: Daraja rejects such URLs). The per-landlord
+  // secret in the path authenticates Safaricom; unknown secrets get a 404.
+  app.post('/api/hooks/c2b/:token/validation', paybillLimiter, handleC2bValidation);
+  app.post('/api/hooks/c2b/:token/confirmation', paybillLimiter, asyncHandler(handleC2bConfirmation));
   app.post('/api/webhooks/mpesa/b2c-result', webhookLimiter, verifyMpesaCallback(), handleMpesaB2cResult('result'));
   app.post('/api/webhooks/mpesa/b2c-timeout', webhookLimiter, verifyMpesaCallback(), handleMpesaB2cResult('timeout'));
   app.get('/api/payments/pesapal/callback', webhookLimiter, handlePesapalCallback);

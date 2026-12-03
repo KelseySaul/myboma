@@ -58,6 +58,7 @@ import {
   faBolt,
   faGlobe,
   faClipboardList,
+  faGaugeHigh,
   faCog,
   faHome,
   faSignOutAlt,
@@ -111,6 +112,10 @@ export interface UserProfile {
   termsVersion?: string;
   privacyVersion?: string;
   onboardingTourVersion?: string | null;
+  lateFeeType?: 'none' | 'flat' | 'percent';
+  lateFeeValue?: number | string;
+  lateFeeGraceDays?: number;
+  smsNotificationsEnabled?: boolean;
 }
 
 const VALID_ROLES: UserRole[] = ['landlord', 'tenant', 'hunter', 'admin', 'caretaker'];
@@ -1516,6 +1521,7 @@ export default function App() {
               { id: 'dashboard',   label: 'Home',     icon: faChartPie },
               { id: 'repairs',     label: 'Repairs',  icon: faTools },
               { id: 'reports',     label: 'Reports',  icon: faClipboardList },
+              { id: 'meters',      label: 'Meters',   icon: faGaugeHigh },
               { id: 'automations', label: 'Alerts',   icon: faBell },
               { id: 'settings',    label: 'Settings', icon: faCog },
             ].map(t => {

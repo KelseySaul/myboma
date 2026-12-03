@@ -1,9 +1,11 @@
 import {and, eq, gte, inArray, lte, sql} from 'drizzle-orm';
+import {invoiceBalance} from '../../shared/billing.ts';
 import {billingDateInDays, billingToday, daysUntilDueDate} from '../../shared/rentInvoices.ts';
 import {db, schema} from '../db/client.ts';
 import {canViewRentPayment} from '../db/authz.ts';
 import {appBaseUrl, buildAccountPortalUrl} from './http/config.ts';
 import type {SendEmailInput} from './services/email.ts';
+import {smsTenant} from './services/ledger.ts';
 import {sendPushToEmail} from './services/notify.ts';
 import {toActor} from './types.ts';
 import type {AuthenticatedRequest} from './types.ts';
@@ -76,7 +78,7 @@ async function dispatchRentReminderForPayment(
     return {ok: false, status: 422, error: 'Tenant email not found or invalid.'};
   }
 
-  const amount = Number(payment.amount).toLocaleString('en-KE');
+  const amount = invoiceBalance(payment).toLocaleString('en-KE');
   const propertyLabel = row.propertyTitle || row.propertyUnitNumber || 'your unit';
   const dueDateStr = new Date(payment.dueDate).toLocaleDateString('en-KE', {weekday: 'short', month: 'short', day: 'numeric'});
   const todayIso = new Date().toISOString().split('T')[0];
@@ -114,6 +116,7 @@ async function dispatchRentReminderForPayment(
         footerNote: 'Already paid? You can ignore this reminder.',
       },
     }),
+    smsTenant(payment.landlordId, payment.tenantId, `MyBoma: ${message}`),
   ]);
 
   return {ok: true, tenantEmail: tenantEmail.toLowerCase()};
@@ -238,7 +241,8 @@ export const processAutomatedRentReminders = async (deps: NotificationDependenci
       platformId = platformId || tenant.platformId;
     }
 
-    const amount = Number(payment.amount).toLocaleString('en-KE');
+    // The balance still owed (part payments and added charges included), not the original bill.
+    const amount = invoiceBalance(payment).toLocaleString('en-KE');
     const propertyLabel = row.propertyTitle || row.propertyUnitNumber || 'your unit';
     const daysLeft = daysUntilDueDate(payment.dueDate, todayIso);
     const dueDateObj = new Date(`${String(payment.dueDate).slice(0, 10)}T00:00:00Z`);
@@ -308,6 +312,7 @@ export const processAutomatedRentReminders = async (deps: NotificationDependenci
           footerNote: 'Already paid? You can ignore this reminder.',
         },
       }),
+      smsTenant(payment.landlordId, payment.tenantId, `MyBoma: ${message}`),
     ]);
     for (const result of results) {
       if (result.status === 'rejected') console.error(`[Reminders] Delivery failed for payment ${payment.id}:`, result.reason);

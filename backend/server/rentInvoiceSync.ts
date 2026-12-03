@@ -6,7 +6,7 @@
  */
 import {and, eq, lt} from 'drizzle-orm';
 import {db, schema} from '../db/client.ts';
-import {activeLeaseIdsByProperty} from './leases.ts';
+import {activeLeaseDueDaysByProperty, activeLeaseIdsByProperty} from './leases.ts';
 import {
   addMonthsToBillingDate,
   billingDateInDays,
@@ -175,6 +175,10 @@ export const recordInitialAssignmentInvoices = async (
           tenantId: plan.tenantId,
           propertyId: property.id,
           amount: String(inv.amount),
+          lineItems: [
+            {kind: 'rent', description: 'First month rent', amount: plan.amount},
+            {kind: 'deposit', description: 'Security deposit (refundable)', amount: inv.depositPortion},
+          ],
           invoiceType: inv.invoiceType,
           depositPortion: String(inv.depositPortion),
           dueDate: inv.dueDate,
@@ -205,6 +209,7 @@ export const recordInitialAssignmentInvoices = async (
         tenantId: plan.tenantId,
         propertyId: property.id,
         amount: String(row.amount),
+        amountPaid: String(row.amount),
         invoiceType: hasDepositOnRow ? 'move_in' : 'rent',
         depositPortion: hasDepositOnRow ? String(options.depositAmount ?? 0) : '0',
         dueDate: row.dueDate,
@@ -278,15 +283,19 @@ export const syncAutomaticRentInvoices = async (properties: RentableProperty[], 
   const stale = existingPayments.filter((p) => p.status === 'pending' && p.dueDate < today);
   const overdueUpdated = stale.length ? await refreshAllOverdueStatuses() : 0;
 
-  const currentDueDate = currentBillingDueDate();
-  const currentMonthKey = billingMonthKey(currentDueDate);
-  const nextDueDate = nextBillingDueDate();
-  const nextMonthKey = billingMonthKey(nextDueDate);
+  const currentMonthKey = billingMonthKey(currentBillingDueDate());
+  const nextMonthKey = billingMonthKey(nextBillingDueDate());
+  const rentable = properties.filter(isRentableUnit);
+  // Each tenancy's invoices fall due on its lease's due day (the 1st without a lease).
+  const dueDays = await activeLeaseDueDaysByProperty(rentable.map((p) => p.id));
 
   const inserts: InvoicePayload[] = [];
 
-  for (const property of properties.filter(isRentableUnit)) {
+  for (const property of rentable) {
     const tenantId = String(property.tenantId);
+    const dueDay = property.dueDay ?? dueDays.get(property.id) ?? 1;
+    const currentDueDate = currentBillingDueDate(new Date(), dueDay);
+    const nextDueDate = nextBillingDueDate(new Date(), dueDay);
     const forProperty = existingPayments.filter((p) => p.propertyId === property.id);
     const hasCurrent = propertyHasInvoiceForMonth(forProperty, property.id, currentMonthKey);
     const hasFuture = forProperty.some((p) => p.dueDate > today);

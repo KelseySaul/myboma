@@ -53,7 +53,7 @@ export function FormDialog({
 }
 
 /** Wraps an async submit with busy + error state. Returns true on success. */
-function useSubmit(onClose: () => void) {
+export function useSubmit(onClose: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async (action: () => Promise<void>) => {

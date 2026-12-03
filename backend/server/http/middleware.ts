@@ -372,6 +372,13 @@ export const webhookLimiter = limiter('webhookLimiter', {
   error: 'Webhook rate limit exceeded.',
 });
 
+/** Paybill confirmations: a busy Paybill on the 1st of the month sends far more than STK callbacks. */
+export const paybillLimiter = limiter('paybillLimiter', {
+  windowMs: MINUTE,
+  limit: 1200,
+  error: 'Webhook rate limit exceeded.',
+});
+
 export const waitlistLimiter = limiter('waitlistLimiter', {
   windowMs: 15 * MINUTE,
   limit: 20,

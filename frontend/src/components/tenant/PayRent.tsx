@@ -15,6 +15,7 @@ import {
   markRentPaymentManual,
 } from '../../lib/api';
 import { extractMpesaCodeFromText } from '../../../../shared/depositSettlement';
+import { invoiceBalance } from '../../../../shared/billing';
 import { formatMoney, returnUrl, type RentPayment, type TenantLandlord, type TenantProperty } from './helpers';
 
 interface PayRentProps {
@@ -263,7 +264,7 @@ function StkDialog({
             <CheckCircle2 className="mx-auto h-10 w-10 text-zinc-950 dark:text-white" />
             <DialogTitle className="mt-4">Check your phone</DialogTitle>
             <DialogDescription className="mt-2">
-              We sent an M-Pesa prompt to {cleaned}. Enter your M-Pesa PIN to pay {formatMoney(payment.amount)}. Your invoice is marked paid automatically as soon as M-Pesa confirms.
+              We sent an M-Pesa prompt to {cleaned}. Enter your M-Pesa PIN to pay {formatMoney(invoiceBalance(payment))}. Your invoice is marked paid automatically as soon as M-Pesa confirms.
             </DialogDescription>
             <Button className="mt-6 w-full" onClick={() => onOpenChange(false)}>
               Done
@@ -272,7 +273,7 @@ function StkDialog({
         ) : (
           <>
             <DialogHeader>
-              <DialogTitle>Pay {formatMoney(payment.amount)} with M-Pesa</DialogTitle>
+              <DialogTitle>Pay {formatMoney(invoiceBalance(payment))} with M-Pesa</DialogTitle>
               <DialogDescription>We will send a payment prompt to this Safaricom number.</DialogDescription>
             </DialogHeader>
             <div className="space-y-1.5">
@@ -330,7 +331,14 @@ function DirectMpesaDialog({
   const accountType = landlord.mpesaAccountType || 'phone';
   const sendPhone = landlord.mpesaSettlementPhone || landlord.phone || '';
   const paybillNo = landlord.mpesaPaybillNumber || '';
-  const paybillAcc = landlord.mpesaPaybillAccount || property?.unitNumber || property?.title || 'Rent';
+  // With automatic matching each unit has its own account number; otherwise the landlord's.
+  const paybillAcc =
+    property?.accountRef ||
+    (landlord.paybillMatching ? property?.unitNumber : null) ||
+    landlord.mpesaPaybillAccount ||
+    property?.unitNumber ||
+    property?.title ||
+    'Rent';
   const tillNo = landlord.mpesaTillNumber || '';
 
   const submit = async () => {
@@ -356,7 +364,7 @@ function DirectMpesaDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            Pay {formatMoney(payment.amount)} via{' '}
+            Pay {formatMoney(invoiceBalance(payment))} via{' '}
             {accountType === 'paybill' ? 'M-Pesa Paybill' : accountType === 'till' ? 'M-Pesa Till' : 'M-Pesa'}
           </DialogTitle>
           <DialogDescription>
@@ -383,7 +391,7 @@ function DirectMpesaDialog({
               <CopyableRow label="M-Pesa number" value={sendPhone} mono />
             </>
           )}
-          <CopyableRow label="Amount" value={formatMoney(payment.amount)} />
+          <CopyableRow label="Amount" value={formatMoney(invoiceBalance(payment))} />
         </dl>
 
         <div className="space-y-1.5">
@@ -458,7 +466,7 @@ function BankDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Pay {formatMoney(payment.amount)} by bank transfer</DialogTitle>
+          <DialogTitle>Pay {formatMoney(invoiceBalance(payment))} by bank transfer</DialogTitle>
           <DialogDescription>
             Transfer directly to your landlord&apos;s bank account, then submit your bank reference number below so they can confirm and send your receipt.
           </DialogDescription>
@@ -467,7 +475,7 @@ function BankDialog({
           <CopyableRow label="Bank" value={landlord.bankName ?? ''} />
           <CopyableRow label="Account name" value={landlord.bankAccountName || landlord.displayName} />
           <CopyableRow label="Account number" value={landlord.bankAccountNumber ?? ''} mono />
-          <CopyableRow label="Amount" value={formatMoney(payment.amount)} />
+          <CopyableRow label="Amount" value={formatMoney(invoiceBalance(payment))} />
         </dl>
 
         <div className="space-y-1.5">
@@ -533,7 +541,7 @@ function CashDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Pay {formatMoney(payment.amount)} in cash</DialogTitle>
+          <DialogTitle>Pay {formatMoney(invoiceBalance(payment))} in cash</DialogTitle>
           <DialogDescription>
             Your landlord collects rent directly in cash and confirms it on MyBoma to issue your receipt.
           </DialogDescription>
@@ -542,7 +550,7 @@ function CashDialog({
           <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Landlord instructions</p>
           <p className="mt-1.5 leading-relaxed">
             {landlord?.cashPayoutNotes ||
-              `Pay ${formatMoney(payment.amount)} directly to ${landlord?.displayName || 'your landlord'} or their caretaker, then tap below so they can confirm and issue your official receipt.`}
+              `Pay ${formatMoney(invoiceBalance(payment))} directly to ${landlord?.displayName || 'your landlord'} or their caretaker, then tap below so they can confirm and issue your official receipt.`}
           </p>
         </div>
         <div className="space-y-1.5">

@@ -84,6 +84,7 @@ export function registerTenantRoutes(bffRouter: Router) {
         const stkCredentials = await getLandlordMpesaStatus(landlord.uid).catch(() => ({configured: false}));
         landlord = {
           ...landlord,
+          paybillMatching: Boolean(stkCredentials.configured && 'paybillMatchingSince' in stkCredentials && stkCredentials.paybillMatchingSince),
           rentOnlineCheckoutEnabled: process.env.RENT_PLATFORM_CHECKOUT_ENABLED === 'true' && landlord.rentOnlineCheckoutEnabled,
           mpesaStkEnabled:
             stkCredentials.configured &&
@@ -128,6 +129,7 @@ export function registerTenantRoutes(bffRouter: Router) {
       const normalizedPayments = payments.map((p) => ({
         ...p,
         amount: Number(p.amount),
+        amountPaid: Number(p.amountPaid ?? 0),
         invoiceType: p.invoiceType || 'rent',
         depositPortion: Number(p.depositPortion ?? 0),
         receiptUrl: p.receiptUrl ? normalizeStoredFileUrl(req, p.receiptUrl) : p.receiptUrl,

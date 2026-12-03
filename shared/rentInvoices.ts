@@ -1,4 +1,5 @@
 import type {RentPaymentStatus} from './rentUtils';
+import {monthlyInvoiceLines, sumLines, type RecurringCharge} from './billing';
 
 export interface RentableProperty {
   id: string;
@@ -8,6 +9,9 @@ export interface RentableProperty {
   price: number | string;
   status: string;
   type: string;
+  recurringCharges?: RecurringCharge[] | null;
+  /** Day of the month rent falls due under the active lease (1–28). Defaults to the 1st. */
+  dueDay?: number | null;
 }
 
 export interface RentPaymentRow {
@@ -48,20 +52,24 @@ export const billingMonthKey = (dueDate: string) => String(dueDate).slice(0, 7);
  * `new Date(y, m, 1).toISOString()` shifted to the previous day in any timezone ahead
  * of UTC (e.g. Nairobi), dating November invoices October 31.
  */
-export const dueDateForMonth = (year: number, monthIndex: number) => {
+export const dueDateForMonth = (year: number, monthIndex: number, dueDay = 1) => {
   const normalizedYear = year + Math.floor(monthIndex / 12);
   const normalizedMonth = ((monthIndex % 12) + 12) % 12;
-  return `${normalizedYear}-${pad(normalizedMonth + 1)}-01`;
+  return `${normalizedYear}-${pad(normalizedMonth + 1)}-${pad(clampDueDay(dueDay))}`;
 };
 
-export const currentBillingDueDate = (reference = new Date()) => {
+/** Leases allow due days 1–28 so every month has one. */
+export const clampDueDay = (dueDay: number | null | undefined) =>
+  Number.isInteger(dueDay) ? Math.min(28, Math.max(1, Number(dueDay))) : 1;
+
+export const currentBillingDueDate = (reference = new Date(), dueDay = 1) => {
   const {year, monthIndex} = billingCalendarParts(reference);
-  return dueDateForMonth(year, monthIndex);
+  return dueDateForMonth(year, monthIndex, dueDay);
 };
 
-export const nextBillingDueDate = (reference = new Date()) => {
+export const nextBillingDueDate = (reference = new Date(), dueDay = 1) => {
   const {year, monthIndex} = billingCalendarParts(reference);
-  return dueDateForMonth(year, monthIndex + 1);
+  return dueDateForMonth(year, monthIndex + 1, dueDay);
 };
 
 /** YYYY-MM-DD that is `days` after today in Nairobi. */
@@ -111,13 +119,18 @@ export const isRentableUnit = (property: RentableProperty) =>
  * caller (the old signature) let a manager or admin who loaded the dashboard first become
  * the invoice's landlord — and therefore the Stripe/M-Pesa payout destination.
  */
-export const buildRentInvoicePayload = (property: RentableProperty, tenantId: string, dueDate: string) => ({
-  landlordId: property.landlordId,
-  platformId: property.platformId ?? null,
-  tenantId: tenantId.trim().toLowerCase(),
-  propertyId: property.id,
-  amount: Number(property.price || 0),
-  dueDate,
-  status: invoiceStatusForDueDate(dueDate),
-  createdAt: new Date().toISOString(),
-});
+export const buildRentInvoicePayload = (property: RentableProperty, tenantId: string, dueDate: string) => {
+  // Rent plus the unit's fixed monthly charges (service charge, garbage…), itemised.
+  const lineItems = monthlyInvoiceLines(Number(property.price || 0), property.recurringCharges);
+  return {
+    landlordId: property.landlordId,
+    platformId: property.platformId ?? null,
+    tenantId: tenantId.trim().toLowerCase(),
+    propertyId: property.id,
+    amount: sumLines(lineItems),
+    lineItems,
+    dueDate,
+    status: invoiceStatusForDueDate(dueDate),
+    createdAt: new Date().toISOString(),
+  };
+};

@@ -80,6 +80,23 @@ Before enabling payments in production:
    - Stripe: `users.stripeAccountId` must be a Stripe Connect account ID.
    - M-Pesa: `users.mpesaSettlementPhone` is used for optional B2C settlement after successful STK confirmation.
 
+10. Apply `backend/migrations/17-billing-engine.sql` (itemised invoices, part payments, meter readings, Paybill transactions, late fees) or run `npm run db:push`.
+11. Optional SMS: set `AT_USERNAME`, `AT_API_KEY` and `AT_SENDER_ID` (Africa's Talking). Landlords can turn SMS off in Billing setup.
+
+### Billing engine
+
+- **Itemised invoices**: rent plus each unit's monthly charges (service charge, garbage, security, parking), metered water/electricity, one-off charges and late fees, all as line items on the month's invoice.
+- **Part payments**: invoices track `amountPaid`; money is applied to the chosen invoice first, then oldest arrears; overpayments prepay the next months.
+- **Automatic Paybill matching (C2B)**: a landlord with Daraja keys clicks *Turn on* in Rent & payments → Billing setup. MyBoma registers a per-landlord secret confirmation URL with Safaricom (`/api/hooks/c2b/:token/confirmation`). Payments are matched by the unit's account number (or unit number / tenant phone); anything ambiguous lands in the *Paybill inbox* to assign. STK and C2B share one receipt ledger keyed by the M-Pesa code, so a payment reported both ways is applied once.
+- **Late fees**: flat or percentage, once per invoice after a grace period, applied by the daily cron.
+- **Reports**: arrears ageing, billed vs collected, owner statement, rent roll; CSV exports at `/landlord/reports/:kind.csv`.
+- **Agencies**: management fee per managed landlord (optional per-building override), owner statements (opening balance, collections, fee, expenses, payouts, balance due) and recorded owner payouts, with the landlord notified by email.
+- **Lease terms**: invoices fall due on the lease's due day (1–28); scheduled rent increases give tenants 30 days' notice and then update the rent automatically (daily cron).
+- **Statement import**: upload an M-Pesa organisation-portal or bank CSV from the Paybill inbox; rows go through the same receipt ledger (duplicates of STK/Paybill payments are skipped) and are matched by account number or narration.
+- **Caretakers** can record meter readings from their own dashboard.
+
+Check which migrations a database has with `npx tsx backend/scripts/migration-status.ts`, and apply one with `npx tsx backend/scripts/apply-migration.ts <file.sql> --apply` (omit `--apply` for a dry run).
+
 M-Pesa STK Push collects to the configured business shortcode. To move funds onward to landlords automatically, enable and configure the B2C settlement env vars.
 
 ## Legal and Monitoring

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { invoiceBalance, invoiceLines } from '../../../shared/billing';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -529,7 +530,8 @@ function RentCard({
   }
 
   const overdue = state.kind === 'overdue';
-  const amount = overdue ? state.total : state.payment.amount;
+  const amount = overdue ? state.total : invoiceBalance(state.payment);
+  const lines = invoiceLines(state.payment);
   const depositPortion = Number(state.payment.depositPortion ?? 0);
   const isMoveIn = state.payment.invoiceType === 'move_in' && depositPortion > 0;
   const rentPortion = Math.max(0, Number(state.payment.amount) - depositPortion);
@@ -544,6 +546,22 @@ function RentCard({
           <p className="mt-1 whitespace-nowrap text-2xl font-bold tabular-nums tracking-tight text-zinc-950 dark:text-white sm:mt-2 sm:text-4xl">
             {formatMoney(amount)}
           </p>
+          {!overdue && (lines.length > 1 || Number(state.payment.amountPaid || 0) > 0) && (
+            <ul className="mt-2 space-y-0.5 text-xs text-zinc-500">
+              {lines.map((line, index) => (
+                <li key={index} className="flex justify-between gap-4">
+                  <span className="truncate">{line.description}</span>
+                  <span className="tabular-nums">{formatMoney(line.amount)}</span>
+                </li>
+              ))}
+              {Number(state.payment.amountPaid || 0) > 0 && (
+                <li className="flex justify-between gap-4 text-emerald-700 dark:text-emerald-400">
+                  <span>Paid so far</span>
+                  <span className="tabular-nums">− {formatMoney(Number(state.payment.amountPaid))}</span>
+                </li>
+              )}
+            </ul>
+          )}
         </div>
         <span
           className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold ${
@@ -571,7 +589,7 @@ function RentCard({
           : `Due ${formatDate(state.payment.dueDate)}`}
       </p>
       {overdue && state.count > 1 && (
-        <p className="mt-1 text-xs text-zinc-500">Pay the oldest invoice first: {formatMoney(state.payment.amount)}.</p>
+        <p className="mt-1 text-xs text-zinc-500">Pay the oldest invoice first: {formatMoney(invoiceBalance(state.payment))}.</p>
       )}
       <div className="mt-4 sm:mt-5">
         <PayRent payment={state.payment} landlord={landlord} property={property} defaultPhone={phone} onSubmitted={onPaid} />
@@ -604,7 +622,10 @@ function PaymentRow({
     <li className="flex flex-wrap items-center justify-between gap-3 py-3">
       <div className="min-w-0">
         <p className="font-semibold tabular-nums text-zinc-950 dark:text-white">
-          {formatMoney(payment.amount)}
+          {formatMoney(payment.status === 'paid' ? payment.amount : invoiceBalance(payment))}
+          {payment.status !== 'paid' && Number(payment.amountPaid || 0) > 0 && (
+            <span className="ml-1.5 text-xs font-normal text-zinc-500">left of {formatMoney(payment.amount)}</span>
+          )}
           {!compact && <span className="ml-2 text-xs font-normal text-zinc-500">{invoiceLabel(payment)}</span>}
         </p>
         <p className="text-xs text-zinc-500">
@@ -681,10 +702,11 @@ function PaymentsTab({
     { value: 'paid', label: 'Paid' },
   ] as const;
   const { pageItems, ...pagination } = usePagination(filtered, 10);
-  const paidTotal = payments.filter((p) => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  // Part payments count towards "paid", and only the remaining balance is still to pay.
+  const paidTotal = payments.reduce((sum, p) => sum + (p.status === 'paid' ? Number(p.amount || 0) : Number(p.amountPaid || 0)), 0);
   const unpaidTotal = payments
     .filter((p) => p.status === 'pending' || p.status === 'overdue')
-    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    .reduce((sum, p) => sum + invoiceBalance(p), 0);
 
   if (!payments.length) {
     return <EmptyState icon={Receipt} title="No payments yet" body="Your rent invoices and receipts will be listed here." />;
@@ -754,7 +776,7 @@ function PaymentsTab({
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-xs text-zinc-500">Paying invoice due {formatDate(paying.dueDate)}</p>
-              <p className="text-xl font-bold tabular-nums text-zinc-950 dark:text-white">{formatMoney(paying.amount)}</p>
+              <p className="text-xl font-bold tabular-nums text-zinc-950 dark:text-white">{formatMoney(invoiceBalance(paying))}</p>
             </div>
             <button type="button" onClick={() => setPaying(null)} className="text-sm text-zinc-500 hover:text-zinc-950 dark:hover:text-white">
               Close

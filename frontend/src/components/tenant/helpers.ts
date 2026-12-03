@@ -1,3 +1,4 @@
+import { invoiceBalance, type InvoiceLine } from '../../../../shared/billing';
 import { downloadReceiptPdf } from '../../lib/receiptPdf';
 
 export interface RentPayment {
@@ -6,6 +7,8 @@ export interface RentPayment {
   propertyId: string;
   landlordId: string;
   amount: number;
+  amountPaid?: number;
+  lineItems?: InvoiceLine[];
   invoiceType?: 'rent' | 'deposit' | 'move_in';
   depositPortion?: number;
   status: 'paid' | 'pending' | 'overdue' | 'verifying';
@@ -32,6 +35,8 @@ export interface TenantProperty {
   title: string;
   location: string;
   unitNumber?: string | null;
+  /** The account number to type on the landlord's Paybill for this unit. */
+  accountRef?: string | null;
 }
 
 export interface TenantLandlord {
@@ -49,6 +54,8 @@ export interface TenantLandlord {
   mpesaPaybillNumber?: string | null;
   mpesaPaybillAccount?: string | null;
   mpesaTillNumber?: string | null;
+  /** Landlord's Paybill payments are matched to units automatically by account number. */
+  paybillMatching?: boolean;
   rentOnlineCheckoutEnabled?: boolean;
   /** Landlord saved their own Daraja keys: an STK prompt pays their Till / Paybill directly. */
   mpesaStkEnabled?: boolean;
@@ -125,7 +132,7 @@ export function rentState(payments: RentPayment[]): RentState {
     return {
       kind: 'overdue',
       payment: overdue[0],
-      total: overdue.reduce((sum, p) => sum + Number(p.amount || 0), 0),
+      total: overdue.reduce((sum, p) => sum + invoiceBalance(p), 0),
       count: overdue.length,
       days: Math.abs(daysUntil(overdue[0].dueDate)),
     };

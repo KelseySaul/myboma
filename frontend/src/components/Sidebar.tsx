@@ -21,6 +21,7 @@ import {
   Users,
   Wallet,
   Wrench,
+  Gauge,
   type LucideIcon,
 } from 'lucide-react';
 import type { UserProfile, UserRole } from '../App';
@@ -102,6 +103,7 @@ function getRoleNavSections(role: UserRole, isSuperAdmin?: boolean, profile?: Us
           items: [
             { id: 'repairs', label: 'Repairs & issues', icon: Wrench },
             { id: 'reports', label: 'Reports to landlord', icon: ClipboardList },
+            { id: 'meters', label: 'Meter readings', icon: Gauge },
           ],
         },
         {

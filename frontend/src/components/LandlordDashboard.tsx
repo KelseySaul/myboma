@@ -62,6 +62,8 @@ import {
 } from './landlord/dialogs';
 import { CompleteDepositRefundDialog, MoveOutSettlementDialog } from './landlord/MoveOutSettlementDialog';
 import { useBusy } from './landlord/ui';
+import LeaseTermsDialog from './landlord/LeaseTermsDialog';
+import { invoiceBalance } from '../../../shared/billing';
 import type {
   Booking,
   Building,
@@ -222,7 +224,7 @@ export default function LandlordDashboard({
         hasAccount,
         units,
         lease: leases.find((l) => l.tenantEmail.toLowerCase() === email),
-        balance: unpaid.reduce((s, p) => s + Number(p.amount || 0), 0),
+        balance: unpaid.reduce((s, p) => s + invoiceBalance(p), 0),
         status: (!hasAccount ? 'invited' : overdue ? 'overdue' : units.length ? 'active' : 'no-unit') as Tenant['status'],
         invitedAt: inv?.createdAt ?? '',
       };
@@ -242,6 +244,7 @@ export default function LandlordDashboard({
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [managerFor, setManagerFor] = useState<Property | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [leaseTerms, setLeaseTerms] = useState<{ lease: Lease; label: string } | null>(null);
   const [moveOutTarget, setMoveOutTarget] = useState<Tenant | null>(null);
   const [refundLeaseTarget, setRefundLeaseTarget] = useState<Lease | null>(null);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
@@ -749,6 +752,7 @@ export default function LandlordDashboard({
               onUnassign={tenantMoveOut}
               onRemove={removeTenant}
               onCompleteDepositRefund={setRefundLeaseTarget}
+              onEditLeaseTerms={(lease, label) => setLeaseTerms({ lease, label })}
             />
           )}
 
@@ -782,6 +786,10 @@ export default function LandlordDashboard({
 
           {tab === 'finances' && (
             <PaymentsTab
+              profile={profile}
+              buildings={buildings}
+              accountIds={isSuperAdminScoped ? selectedAccountIds : undefined}
+              onRefresh={refresh}
               properties={properties}
               payments={payments}
               expenses={expenses}
@@ -860,6 +868,15 @@ export default function LandlordDashboard({
         onSubmit={handleCompleteDepositRefund}
       />
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
+      <LeaseTermsDialog
+        lease={leaseTerms?.lease ?? null}
+        tenantLabel={leaseTerms?.label ?? ''}
+        onClose={() => setLeaseTerms(null)}
+        onSaved={() => {
+          toast.success('Lease terms saved.');
+          refresh();
+        }}
+      />
 
       <Dialog open={upgradeOpen} onOpenChange={setUpgradeOpen}>
         <DialogContent size="md">

@@ -47,7 +47,7 @@ import {INVITE_IDENTIFIER_PREFIX, parseInvitePayload, type InvitePayload} from '
  * Resolves the property/building ids one or more landlord accounts can reach: rows they
  * own directly, plus rows for properties they've been added as a manager on.
  */
-async function landlordReachMany(actorIds: string[]) {
+export async function landlordReachMany(actorIds: string[]) {
   if (actorIds.length === 0) return {managedPropertyIds: [] as string[], managedBuildingIds: [] as string[]};
   const managed = await db
     .select({propertyId: schema.propertyManagers.propertyId})
@@ -407,6 +407,9 @@ export function registerLandlordRoutes(bffRouter: Router) {
         depositRefundedAt: true,
         moveOutNotes: true,
         endedAt: true,
+        escalationPercent: true,
+        escalationIntervalMonths: true,
+        nextEscalationDate: true,
       } as const;
       const [leases, endedLeases, invitedAccounts, caretakers, caretakerReportRows] = await Promise.all([
         propertyIds.length
@@ -464,6 +467,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
         depositDeductionsTotal: Number(l.depositDeductionsTotal ?? 0),
         depositRefundAmount: Number(l.depositRefundAmount ?? 0),
         depositBalanceOwed: Number(l.depositBalanceOwed ?? 0),
+        escalationPercent: Number(l.escalationPercent ?? 0),
       });
 
       res.json({
@@ -477,6 +481,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
         payments: payments.map((p) => ({
           ...p,
           amount: Number(p.amount),
+          amountPaid: Number(p.amountPaid ?? 0),
           invoiceType: p.invoiceType || 'rent',
           depositPortion: Number(p.depositPortion ?? 0),
           receiptUrl: p.receiptUrl ? normalizeStoredFileUrl(req, p.receiptUrl) : p.receiptUrl,

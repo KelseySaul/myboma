@@ -1,3 +1,5 @@
+import type { InvoiceLine, RecurringCharge } from '../../../../shared/billing';
+
 export interface Building {
   id: string;
   platformId?: string;
@@ -6,6 +8,8 @@ export interface Building {
   latitude?: number | null;
   longitude?: number | null;
   landlordId: string;
+  waterRatePerUnit?: number | string | null;
+  managementFeePercent?: number | string | null;
 }
 
 export type PropertyType = 'residential' | 'commercial' | 'bnb';
@@ -26,6 +30,8 @@ export interface Property {
   status: PropertyStatus;
   amenities: string[];
   tenantId?: string | null;
+  recurringCharges?: RecurringCharge[];
+  accountRef?: string | null;
 }
 
 export type RequestStatus = 'pending' | 'in-progress' | 'resolved';
@@ -82,6 +88,8 @@ export interface RentPayment {
   propertyId: string;
   landlordId: string;
   amount: number;
+  amountPaid?: number;
+  lineItems?: InvoiceLine[];
   invoiceType?: 'rent' | 'deposit' | 'move_in';
   depositPortion?: number;
   status: 'paid' | 'pending' | 'overdue' | 'verifying';
@@ -129,6 +137,10 @@ export interface Lease {
   endedAt?: string | null;
   rentAmount: number;
   dueDay: number;
+  /** Scheduled rent increase: percent every escalationIntervalMonths, next on nextEscalationDate. */
+  escalationPercent?: number;
+  escalationIntervalMonths?: number;
+  nextEscalationDate?: string | null;
   depositAmount: number;
   depositStatus?: 'none' | 'unpaid' | 'held' | 'partially_refunded' | 'refunded' | 'forfeited';
   depositPaidAt?: string | null;

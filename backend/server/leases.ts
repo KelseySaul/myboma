@@ -238,6 +238,16 @@ export const endLeasesForTenant = async (tenantEmail: string, tenantUserId?: str
     );
 };
 
+/** Due day of each property's active lease (properties without one are absent). */
+export const activeLeaseDueDaysByProperty = async (propertyIds: string[]) => {
+  if (propertyIds.length === 0) return new Map<string, number>();
+  const rows = await db
+    .select({propertyId: schema.leases.propertyId, dueDay: schema.leases.dueDay})
+    .from(schema.leases)
+    .where(and(inArray(schema.leases.propertyId, propertyIds), eq(schema.leases.status, 'active')));
+  return new Map(rows.map((row) => [row.propertyId, row.dueDay]));
+};
+
 /** Active lease id per property, for stamping invoices. */
 export const activeLeaseIdsByProperty = async (propertyIds: string[]) => {
   if (propertyIds.length === 0) return new Map<string, string>();

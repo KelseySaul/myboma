@@ -19,6 +19,7 @@ interface TenantsTabProps {
   onUnassign: (tenant: Tenant) => void;
   onRemove: (tenant: Tenant) => void;
   onCompleteDepositRefund?: (lease: Lease) => void;
+  onEditLeaseTerms?: (lease: Lease, tenantLabel: string) => void;
 }
 
 const csvCell = (value: unknown) => {
@@ -39,6 +40,7 @@ export default function TenantsTab({
   onUnassign,
   onRemove,
   onCompleteDepositRefund,
+  onEditLeaseTerms,
 }: TenantsTabProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -160,7 +162,21 @@ export default function TenantsTab({
                     {tenant.lease ? (
                       <>
                         {shortDate(tenant.lease.startDate)} – {tenant.lease.endDate ? shortDate(tenant.lease.endDate) : 'ongoing'}
-                        <span className="block text-xs text-zinc-500">Due on day {tenant.lease.dueDay}</span>
+                        <span className="block text-xs text-zinc-500">
+                          Due on day {tenant.lease.dueDay}
+                          {Number(tenant.lease.escalationPercent || 0) > 0 && tenant.lease.nextEscalationDate && (
+                            <> · +{tenant.lease.escalationPercent}% on {shortDate(tenant.lease.nextEscalationDate)}</>
+                          )}
+                          {onEditLeaseTerms && (
+                            <button
+                              type="button"
+                              className="ml-1.5 font-medium text-violet-700 hover:underline dark:text-violet-300"
+                              onClick={() => onEditLeaseTerms(tenant.lease!, `${tenant.name || tenant.email} · ${tenant.units.map((u) => u.title).join(', ')}`)}
+                            >
+                              Edit terms
+                            </button>
+                          )}
+                        </span>
                         {Number(tenant.lease.depositAmount || 0) > 0 && (
                           <span
                             className={`mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${

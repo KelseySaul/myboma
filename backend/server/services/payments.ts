@@ -25,6 +25,8 @@ import {absoluteUrlSchema, phoneSchema, uuidSchema} from '../http/schemas.ts';
 import {insertNotification, notifyRentPaymentSuccess, sendEmail} from './notify.ts';
 import {markLeaseDepositHeld} from '../leases.ts';
 import {getDarajaAccessToken, getLandlordMpesaCredentials, resolveRentRecipient} from './landlordMpesa.ts';
+import {invoiceBalance} from '../../../shared/billing.ts';
+import {recordMpesaReceipt, reconcilePaybillTransaction} from './paybill.ts';
 
 export const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
 let pesapalTokenCache: {token: string; expiresAt: number} | null = null;
@@ -234,6 +236,7 @@ export const markRentPaid = async ({
     .set({
       status: 'paid',
       paidAt: new Date(),
+      amountPaid: sql`${schema.rentPayments.amount}`,
       paymentProvider: provider,
       providerReference,
       paymentMetadata: sql`coalesce(${schema.rentPayments.paymentMetadata}, '{}'::jsonb) || ${JSON.stringify(metadata ?? {})}::jsonb`,
@@ -308,7 +311,7 @@ export const createStripeCheckout = asyncHandler(async (req, res) => {
         quantity: 1,
         price_data: {
           currency: (process.env.STRIPE_CURRENCY || 'kes').toLowerCase(),
-          unit_amount: amountInMinorUnits(payment.amount),
+          unit_amount: amountInMinorUnits(invoiceBalance(payment)),
           product_data: {
             name: `Rent payment${property?.title ? ` - ${property.title}` : ''}`,
             description: `MyBoma rent payment ${payment.id}`,
@@ -333,7 +336,7 @@ export const createStripeCheckout = asyncHandler(async (req, res) => {
     },
   });
 
-  await recordPaymentAttempt({rentPaymentId: payment.id, provider: 'stripe', providerReference: session.id, amount: payment.amount});
+  await recordPaymentAttempt({rentPaymentId: payment.id, provider: 'stripe', providerReference: session.id, amount: invoiceBalance(payment)});
   await updateRentPayment(
     payment.id,
     {
@@ -757,7 +760,7 @@ export const processPesapalTransaction = async (orderTrackingId: string, merchan
   const rentPayment = payment as RentPaymentRecord;
   const paidAmount = Number(status.amount);
   // Fails closed: a status response without an amount is treated as a mismatch.
-  const amountCovered = Number.isFinite(paidAmount) && paidAmount + 0.5 >= Number(rentPayment.amount);
+  const amountCovered = Number.isFinite(paidAmount) && paidAmount + 0.5 >= invoiceBalance(rentPayment);
   if (completed && rentPayment.status !== 'paid' && !amountCovered) {
     Sentry.captureMessage(`Pesapal amount ${status.amount} below invoice ${rentPayment.amount} for ${rentPayment.id}`);
     await updateRentPayment(rentPayment.id, {
@@ -887,7 +890,7 @@ export const createPesapalRentCheckout = asyncHandler(async (req, res) => {
 
   const order = await submitPesapalOrder({
     merchantReference,
-    amount: payment.amount,
+    amount: invoiceBalance(payment),
     description: `Rent payment${property?.title ? ` for ${property.title}` : ''}`,
     customer: req.profile,
     cancellationUrl: cancelUrl || `${trimTrailingSlash(appBaseUrl)}/?rent_payment=cancelled&provider=pesapal`,
@@ -898,7 +901,7 @@ export const createPesapalRentCheckout = asyncHandler(async (req, res) => {
     provider: 'pesapal',
     providerReference: order.order_tracking_id,
     merchantReference: order.merchant_reference || merchantReference,
-    amount: payment.amount,
+    amount: invoiceBalance(payment),
   });
   await updateRentPayment(
     payment.id,
@@ -1040,7 +1043,8 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
       Password: password,
       Timestamp: timestamp,
       TransactionType: useBuyGoods ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline',
-      Amount: amountInKes(payment.amount),
+      // Only what is still owed: part payments and earlier receipts reduce the prompt.
+      Amount: amountInKes(invoiceBalance(payment)),
       PartyA: payerPhone,
       PartyB: partyB,
       PhoneNumber: payerPhone,
@@ -1081,7 +1085,7 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
     provider: 'mpesa',
     providerReference: body.CheckoutRequestID,
     merchantReference: body.MerchantRequestID,
-    amount: payment.amount,
+    amount: invoiceBalance(payment),
   });
   await updateRentPayment(
     payment.id,
@@ -1184,43 +1188,63 @@ export const handleMpesaCallback = asyncHandler(async (req, res) => {
     // A successful payment on a different attempt than the one that settled the invoice is
     // real money taken twice — flag it for refund instead of silently dropping it.
     const settledByThisAttempt = (rentPayment.paymentMetadata as Record<string, unknown> | null)?.checkoutRequestId === checkoutRequestId;
-    if (callback.ResultCode === 0 && !settledByThisAttempt) {
-      Sentry.captureMessage(`Duplicate M-Pesa payment ${checkoutRequestId} on already-paid invoice ${rentPayment.id}`);
-      await recordAudit(null, 'DUPLICATE_PAYMENT_NEEDS_REFUND', 'rentPayment', rentPayment.id, {
-        checkoutRequestId,
-        mpesaReceiptNumber: receiptNumber ?? null,
+    const callbackAmount = Number(callbackMetadataValue(metadataItems, 'Amount'));
+    if (callback.ResultCode === 0 && !settledByThisAttempt && Number.isFinite(callbackAmount) && callbackAmount > 0) {
+      // The receipt ledger is keyed by M-Pesa receipt: if the Paybill confirmation already
+      // recorded this exact payment, recordMpesaReceipt returns null and nothing happens.
+      // Otherwise it is genuinely extra money and is carried forward as prepaid rent.
+      const recorded = await recordMpesaReceipt({
+        landlordId: rentPayment.landlordId,
+        platformId: rentPayment.platformId ?? null,
+        transId: String(receiptNumber || checkoutRequestId).toUpperCase(),
+        amount: callbackAmount,
+        billRefNumber: `RENT-${rentPayment.id.slice(0, 8)}`,
       });
+      if (recorded) {
+        await recordAudit(null, 'DUPLICATE_PAYMENT_CARRIED_FORWARD', 'rentPayment', rentPayment.id, {
+          checkoutRequestId,
+          mpesaReceiptNumber: receiptNumber ?? null,
+        });
+        await reconcilePaybillTransaction(recorded, {propertyId: rentPayment.propertyId, metadata: {source: 'stk', checkoutRequestId}});
+      }
     }
     res.json({ResultCode: 0, ResultDesc: 'Accepted'});
     return;
   }
 
-  const {landlord, property} = await fetchPaymentContext(rentPayment.id);
-  const tenant = await getTenantProfileForPayment(rentPayment);
   const callbackAmount = Number(callbackMetadataValue(metadataItems, 'Amount'));
-  const amountCovered = Number.isFinite(callbackAmount) && callbackAmount >= amountInKes(rentPayment.amount);
 
-  if (callback.ResultCode === 0 && !amountCovered) {
-    Sentry.captureMessage(`M-Pesa callback amount ${callbackAmount} below invoice ${rentPayment.amount} for ${rentPayment.id}`);
+  if (callback.ResultCode === 0 && !(Number.isFinite(callbackAmount) && callbackAmount > 0)) {
+    Sentry.captureMessage(`M-Pesa callback without a usable amount for ${rentPayment.id}`);
     await updateRentPayment(rentPayment.id, {
-      paymentMetadata: {checkoutRequestId, flagged: 'amount_mismatch', callbackAmount, mpesaReceiptNumber: receiptNumber},
+      paymentMetadata: {checkoutRequestId, flagged: 'amount_missing', mpesaReceiptNumber: receiptNumber},
     });
   } else if (callback.ResultCode === 0) {
-    await markRentPaid({
-      payment: rentPayment,
-      tenant,
-      landlord,
-      property,
-      provider: 'mpesa',
-      providerReference: receiptNumber ? String(receiptNumber) : checkoutRequestId,
-      metadata: {
-        checkoutRequestId,
-        merchantRequestId: callback.MerchantRequestID,
-        mpesaReceiptNumber: receiptNumber,
-        transactionDate: callbackMetadataValue(metadataItems, 'TransactionDate'),
-        phoneNumber: callbackMetadataValue(metadataItems, 'PhoneNumber'),
-      },
+    // Every M-Pesa receipt goes through one idempotent ledger shared with Paybill (C2B)
+    // confirmations, so a payment Safaricom reports both ways is applied once. Short
+    // payments stay open with a lower balance; overpayments prepay the next invoice.
+    const transId = String(receiptNumber || checkoutRequestId).toUpperCase();
+    const recorded = await recordMpesaReceipt({
+      landlordId: rentPayment.landlordId,
+      platformId: rentPayment.platformId ?? null,
+      transId,
+      amount: callbackAmount,
+      msisdn: callbackMetadataValue(metadataItems, 'PhoneNumber') ? String(callbackMetadataValue(metadataItems, 'PhoneNumber')) : null,
+      billRefNumber: `RENT-${rentPayment.id.slice(0, 8)}`,
     });
+    if (recorded) {
+      await reconcilePaybillTransaction(recorded, {
+        propertyId: rentPayment.propertyId,
+        preferredInvoiceId: rentPayment.id,
+        metadata: {
+          source: 'stk',
+          checkoutRequestId,
+          merchantRequestId: callback.MerchantRequestID,
+          transactionDate: callbackMetadataValue(metadataItems, 'TransactionDate'),
+          phoneNumber: callbackMetadataValue(metadataItems, 'PhoneNumber'),
+        },
+      });
+    }
 
     // No B2C settlement: the STK prompt paid the landlord's own Till / Paybill directly.
   } else {
