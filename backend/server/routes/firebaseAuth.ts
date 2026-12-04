@@ -141,8 +141,17 @@ export function registerFirebaseAuthRoutes(app: Express) {
           return;
         }
 
-        // Link the firebase-phone provider account if matched via stored phone number.
+        // Security (CRIT-03): Never allow implicit login via unverified users.phone into
+        // privileged (admin/superadmin) or email-owned accounts. Only previously linked
+        // firebase-phone accounts or synthetic @phone.myboma.app accounts may sign in directly.
         if (!existingLinkedAccount) {
+          const isSyntheticPhoneAccount = existingUser.email.toLowerCase().endsWith('@phone.myboma.app');
+          if (existingUser.isSuperAdmin || existingUser.isAdmin || !isSyntheticPhoneAccount) {
+            res.status(409).json({
+              error: 'An account with this phone number already exists. Sign in with email and password or Google instead.',
+            });
+            return;
+          }
           await db
             .insert(schema.authAccount)
             .values({
@@ -183,6 +192,27 @@ export function registerFirebaseAuthRoutes(app: Express) {
       const pendingInvite = await db.query.invitations.findFirst({
         where: inArray(sql`regexp_replace(coalesce(${schema.invitations.phone}, ''), '[^0-9+]', '', 'g')`, phoneVariants),
       });
+
+      let phoneInviteProfile: Record<string, any> = {};
+      let consumedPhoneVerificationId: string | null = null;
+      if (pendingInvite) {
+        const now = new Date();
+        const inviteEmail = pendingInvite.email.toLowerCase();
+        const verificationRows = await db
+          .select({id: schema.authVerification.id, value: schema.authVerification.value, expiresAt: schema.authVerification.expiresAt})
+          .from(schema.authVerification)
+          .where(like(schema.authVerification.identifier, `${INVITE_IDENTIFIER_PREFIX}%`));
+        const matchingRow = verificationRows.find((row) => {
+          if (row.expiresAt && new Date(row.expiresAt) < now) return false;
+          const payload = parseInvitePayload(row.value);
+          return payload?.email === inviteEmail;
+        });
+        if (matchingRow) {
+          const payload = parseInvitePayload(matchingRow.value);
+          if (payload?.profile) phoneInviteProfile = payload.profile;
+          consumedPhoneVerificationId = matchingRow.id;
+        }
+      }
 
       const phoneDigits = verified.phoneNumber.replace(/[^\d]/g, '');
       const candidateEmail = (body.email || pendingInvite?.email || `${phoneDigits}@phone.myboma.app`).trim().toLowerCase();
@@ -231,13 +261,27 @@ export function registerFirebaseAuthRoutes(app: Express) {
         await tx.insert(schema.users).values({
           uid,
           platformId: pendingInvite?.platformId ?? null,
-          managedByAdminId: invitedRole === 'caretaker' ? (pendingInvite?.landlordId ?? null) : null,
+          managedByAdminId:
+            phoneInviteProfile.managedByAdminId ??
+            (invitedRole === 'caretaker' || invitedRole === 'landlord' ? (pendingInvite?.landlordId ?? null) : null),
+          rentRecipientId: phoneInviteProfile.rentRecipientId ?? null,
           email: candidateEmail,
           displayName,
           role: resolvedRole,
           isAdmin: false,
           isSuperAdmin: false,
           phone: verified.phoneNumber,
+          rentPayoutMethod: phoneInviteProfile.rentPayoutMethod ?? null,
+          mpesaSettlementPhone: phoneInviteProfile.mpesaSettlementPhone ?? null,
+          mpesaSettlementShortCode: phoneInviteProfile.mpesaSettlementShortCode ?? null,
+          bankName: phoneInviteProfile.bankName ?? null,
+          bankAccountNumber: phoneInviteProfile.bankAccountNumber ?? null,
+          bankAccountName: phoneInviteProfile.bankAccountName ?? null,
+          subscriptionPlan: phoneInviteProfile.subscriptionPlan ?? null,
+          subscriptionStatus: phoneInviteProfile.subscriptionStatus ?? 'none',
+          subscriptionExpiresAt: phoneInviteProfile.subscriptionExpiresAt
+            ? new Date(phoneInviteProfile.subscriptionExpiresAt)
+            : null,
           mustChangePassword: false,
           registrationSource: pendingInvite ? 'invited' : 'self_registered',
           invitedByUserId: pendingInvite?.landlordId ?? null,
@@ -247,6 +291,37 @@ export function registerFirebaseAuthRoutes(app: Express) {
             .update(schema.leases)
             .set({tenantUserId: uid})
             .where(and(sql`lower(${schema.leases.tenantEmail}) = ${pendingInvite.email.toLowerCase()}`, isNull(schema.leases.tenantUserId)));
+        }
+        // Preserve caretaker building/unit restrictions on phone OTP signup AND verify ownership (CRIT-04 + P2 #9)
+        if (invitedRole === 'caretaker' && Array.isArray(phoneInviteProfile.propertyIds) && phoneInviteProfile.propertyIds.length > 0) {
+          const managerOwnerId = phoneInviteProfile.managedByAdminId ?? pendingInvite?.landlordId ?? null;
+          if (managerOwnerId) {
+            const owned = await tx
+              .select({id: schema.properties.id})
+              .from(schema.properties)
+              .where(
+                and(
+                  eq(schema.properties.landlordId, managerOwnerId),
+                  inArray(schema.properties.id, phoneInviteProfile.propertyIds),
+                ),
+              );
+            if (owned.length > 0) {
+              await tx
+                .insert(schema.propertyManagers)
+                .values(
+                  owned.map(({id: propertyId}) => ({
+                    propertyId,
+                    userId: uid,
+                    landlordId: managerOwnerId,
+                    role: 'manager' as const,
+                  })),
+                )
+                .onConflictDoNothing();
+            }
+          }
+        }
+        if (consumedPhoneVerificationId) {
+          await tx.delete(schema.authVerification).where(eq(schema.authVerification.id, consumedPhoneVerificationId));
         }
       });
 
@@ -359,15 +434,23 @@ export function registerFirebaseAuthRoutes(app: Express) {
       });
 
       let inviteProfile: Record<string, any> = {};
+      let consumedGoogleVerificationId: string | null = null;
       if (pendingInvite) {
+        const now = new Date();
         const verificationRows = await db
-          .select({value: schema.authVerification.value})
+          .select({id: schema.authVerification.id, value: schema.authVerification.value, expiresAt: schema.authVerification.expiresAt})
           .from(schema.authVerification)
           .where(like(schema.authVerification.identifier, `${INVITE_IDENTIFIER_PREFIX}%`));
-        const matchingPayload = verificationRows
-          .map((row) => parseInvitePayload(row.value))
-          .find((p) => p?.email === email);
-        if (matchingPayload?.profile) inviteProfile = matchingPayload.profile;
+        const matchingRow = verificationRows.find((row) => {
+          if (row.expiresAt && new Date(row.expiresAt) < now) return false;
+          const payload = parseInvitePayload(row.value);
+          return payload?.email === email;
+        });
+        if (matchingRow) {
+          const payload = parseInvitePayload(matchingRow.value);
+          if (payload?.profile) inviteProfile = payload.profile;
+          consumedGoogleVerificationId = matchingRow.id;
+        }
       }
 
       const isEnvSuper = isSuperAdminEmail(email);
@@ -434,21 +517,36 @@ export function registerFirebaseAuthRoutes(app: Express) {
             .where(and(sql`lower(${schema.leases.tenantEmail}) = ${email}`, isNull(schema.leases.tenantUserId)));
         }
 
+        // Security (CRIT-04): Always verify invited propertyIds belong to the inviting landlord.
         if (invitedRole === 'caretaker' && Array.isArray(inviteProfile.propertyIds) && inviteProfile.propertyIds.length > 0) {
           const managerOwnerId = inviteProfile.managedByAdminId ?? pendingInvite?.landlordId ?? null;
           if (managerOwnerId) {
-            await tx
-              .insert(schema.propertyManagers)
-              .values(
-                inviteProfile.propertyIds.map((propertyId: string) => ({
-                  propertyId,
-                  userId: uid,
-                  landlordId: managerOwnerId,
-                  role: 'manager' as const,
-                })),
-              )
-              .onConflictDoNothing();
+            const owned = await tx
+              .select({id: schema.properties.id})
+              .from(schema.properties)
+              .where(
+                and(
+                  eq(schema.properties.landlordId, managerOwnerId),
+                  inArray(schema.properties.id, inviteProfile.propertyIds),
+                ),
+              );
+            if (owned.length > 0) {
+              await tx
+                .insert(schema.propertyManagers)
+                .values(
+                  owned.map(({id: propertyId}) => ({
+                    propertyId,
+                    userId: uid,
+                    landlordId: managerOwnerId,
+                    role: 'manager' as const,
+                  })),
+                )
+                .onConflictDoNothing();
+            }
           }
+        }
+        if (consumedGoogleVerificationId) {
+          await tx.delete(schema.authVerification).where(eq(schema.authVerification.id, consumedGoogleVerificationId));
         }
       });
 

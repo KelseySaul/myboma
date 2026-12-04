@@ -1,22 +1,18 @@
-import { useState } from 'react';
-import { Capacitor } from '@capacitor/core';
-import { Browser } from '@capacitor/browser';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Banknote, CheckCircle2, Copy, CreditCard, Landmark, Loader2, Smartphone } from 'lucide-react';
+import { Banknote, CheckCircle2, Copy, Landmark, Loader2, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
-  createPesapalRentCheckout,
-  createStripeRentCheckout,
   initiateMpesaRentPayment,
   markRentPaymentManual,
 } from '../../lib/api';
 import { extractMpesaCodeFromText } from '../../../../shared/depositSettlement';
 import { invoiceBalance } from '../../../../shared/billing';
-import { formatMoney, returnUrl, type RentPayment, type TenantLandlord, type TenantProperty } from './helpers';
+import { formatMoney, type RentPayment, type TenantLandlord, type TenantProperty } from './helpers';
 
 interface PayRentProps {
   payment: RentPayment;
@@ -28,18 +24,6 @@ interface PayRentProps {
 
 const KENYAN_PHONE = /^(?:\+?254|0)?(7|1)\d{8}$/;
 
-async function openCheckout(url: string) {
-  if (Capacitor.isNativePlatform()) {
-    try {
-      await Browser.open({ url, presentationStyle: 'popover' });
-    } catch {
-      if (!window.open(url, '_system')) window.location.href = url;
-    }
-  } else {
-    window.location.assign(url);
-  }
-}
-
 async function copyValue(label: string, value: string) {
   try {
     await navigator.clipboard.writeText(value);
@@ -49,9 +33,8 @@ async function copyValue(label: string, value: string) {
   }
 }
 
-/** Buttons and dialogs for paying one rent or move-in invoice. */
+/** Buttons and dialogs for paying one rent or move-in invoice directly to the landlord. */
 export default function PayRent({ payment, landlord, property, defaultPhone = '', onSubmitted }: PayRentProps) {
-  const isNative = Capacitor.isNativePlatform();
   const payoutMethod = landlord?.rentPayoutMethod || (landlord?.mpesaSettlementPhone ? 'mpesa' : landlord?.bankAccountNumber ? 'bank' : 'cash');
   const mpesaAccountType = landlord?.mpesaAccountType || 'phone';
   const hasDirectMpesa =
@@ -63,32 +46,14 @@ export default function PayRent({ payment, landlord, property, defaultPhone = ''
         landlord?.phone,
     );
   const hasBankDetails = Boolean(landlord?.bankAccountNumber && landlord?.bankName);
-  const onlineCheckoutEnabled = Boolean(landlord?.rentOnlineCheckoutEnabled);
+  // Landlord-owned Daraja STK push only when the landlord explicitly connected their own Daraja keys.
+  // MyBoma never collects or holds tenant rent directly.
   const stkEnabled = Boolean(landlord?.mpesaStkEnabled);
 
-  const [busy, setBusy] = useState<'card' | 'intl' | null>(null);
   const [stkOpen, setStkOpen] = useState(false);
   const [directMpesaOpen, setDirectMpesaOpen] = useState(false);
   const [bankOpen, setBankOpen] = useState(false);
   const [cashOpen, setCashOpen] = useState(false);
-
-  const payByCard = async (provider: 'pesapal' | 'stripe') => {
-    setBusy(provider === 'pesapal' ? 'card' : 'intl');
-    try {
-      const body = {
-        rentPaymentId: payment.id,
-        successUrl: returnUrl(`rent_payment=success&provider=${provider}`, isNative),
-        cancelUrl: returnUrl(`rent_payment=cancelled&provider=${provider}`, isNative),
-      };
-      const { checkoutUrl } = provider === 'pesapal' ? await createPesapalRentCheckout(body) : await createStripeRentCheckout(body);
-      if (!checkoutUrl) throw new Error('The payment page could not be opened. Please try again.');
-      await openCheckout(checkoutUrl);
-    } catch (error: any) {
-      toast.error(error.message || 'Could not start the payment.');
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const directButtonLabel =
     payoutMethod === 'mpesa'
@@ -96,9 +61,9 @@ export default function PayRent({ payment, landlord, property, defaultPhone = ''
         ? 'Pay via M-Pesa Paybill'
         : mpesaAccountType === 'till'
           ? 'Pay via M-Pesa Till'
-          : 'Pay with M-Pesa'
+          : 'Pay landlord via M-Pesa'
       : payoutMethod === 'bank' && hasBankDetails
-        ? 'Pay by Bank Transfer'
+        ? 'Pay landlord by Bank Transfer'
         : 'View cash payment details';
 
   const openDirectDialog = () => {
@@ -109,62 +74,36 @@ export default function PayRent({ payment, landlord, property, defaultPhone = ''
 
   return (
     <div className="space-y-2.5">
-      {/* Primary CTA: Online Checkout if landlord opted in, otherwise Direct-to-landlord */}
-      {onlineCheckoutEnabled ? (
-        <>
-          <Button className="finance-cta h-12 w-full text-base" onClick={() => payByCard('pesapal')} disabled={Boolean(busy)}>
-            {busy === 'card' ? <Loader2 className="animate-spin" /> : <CreditCard />}
-            {busy === 'card' ? 'Opening Pesapal…' : 'Pay online (M-Pesa or Card)'}
-          </Button>
-          <div className="grid grid-cols-2 gap-2">
-            <Button variant="outline" className="h-11" onClick={() => setStkOpen(true)} disabled={Boolean(busy)}>
-              <Smartphone /> M-Pesa prompt
-            </Button>
-            <Button variant="outline" className="h-11" onClick={openDirectDialog} disabled={Boolean(busy)}>
-              {payoutMethod === 'bank' ? <Landmark /> : payoutMethod === 'cash' ? <Banknote /> : <Smartphone />}
-              {payoutMethod === 'bank' ? 'Bank transfer' : payoutMethod === 'cash' ? 'Cash' : 'Direct M-Pesa'}
-            </Button>
-          </div>
-          <button
-            type="button"
-            onClick={() => payByCard('stripe')}
-            disabled={Boolean(busy)}
-            className="w-full py-1 text-center text-xs text-zinc-500 underline-offset-4 hover:text-zinc-900 hover:underline disabled:opacity-50 dark:hover:text-white"
-          >
-            {busy === 'intl' ? 'Opening…' : 'Paying with a card from outside Kenya?'}
-          </button>
-        </>
-      ) : (
-        <>
-          {stkEnabled && (
-            <Button className="finance-cta h-12 w-full text-base" onClick={() => setStkOpen(true)}>
-              <Smartphone /> Pay with M-Pesa prompt
-            </Button>
-          )}
-          <Button
-            variant={stkEnabled ? 'outline' : undefined}
-            className={stkEnabled ? 'h-11 w-full' : 'finance-cta h-12 w-full text-base'}
-            onClick={openDirectDialog}
-          >
-            {payoutMethod === 'bank' && hasBankDetails ? (
-              <Landmark />
-            ) : payoutMethod === 'cash' && !hasDirectMpesa ? (
-              <Banknote />
-            ) : (
-              <Smartphone />
-            )}
-            {directButtonLabel}
-          </Button>
-          {hasBankDetails && payoutMethod !== 'bank' && (
-            <Button variant="outline" className="h-10 w-full" onClick={() => setBankOpen(true)}>
-              <Landmark /> Or pay by Bank Transfer
-            </Button>
-          )}
-        </>
+      {stkEnabled && (
+        <Button className="finance-cta h-12 w-full text-base" onClick={() => setStkOpen(true)}>
+          <Smartphone /> Pay with M-Pesa prompt
+        </Button>
       )}
+      <Button
+        variant={stkEnabled ? 'outline' : undefined}
+        className={stkEnabled ? 'h-11 w-full' : 'finance-cta h-12 w-full text-base'}
+        onClick={openDirectDialog}
+      >
+        {payoutMethod === 'bank' && hasBankDetails ? (
+          <Landmark />
+        ) : payoutMethod === 'cash' && !hasDirectMpesa ? (
+          <Banknote />
+        ) : (
+          <Smartphone />
+        )}
+        {directButtonLabel}
+      </Button>
+      {hasBankDetails && payoutMethod !== 'bank' && (
+        <Button variant="outline" className="h-10 w-full" onClick={() => setBankOpen(true)}>
+          <Landmark /> Or pay by Bank Transfer
+        </Button>
+      )}
+      <p className="text-center text-[11px] text-zinc-500">
+        Paid directly to your landlord — MyBoma never holds your rent.
+      </p>
 
       {/* Dialogs */}
-      {(onlineCheckoutEnabled || stkEnabled) && (
+      {stkEnabled && (
         <StkDialog open={stkOpen} onOpenChange={setStkOpen} payment={payment} defaultPhone={defaultPhone} />
       )}
       {hasDirectMpesa && landlord && (
@@ -325,8 +264,15 @@ function DirectMpesaDialog({
   property?: TenantProperty | null;
   onSubmitted?: () => void;
 }) {
+  const balance = invoiceBalance(payment);
+  const [amountText, setAmountText] = useState(String(balance));
   const [rawInput, setRawInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  useEffect(() => {
+    if (open) setAmountText(String(balance));
+  }, [open, balance]);
+  const parsedAmount = Number(amountText);
+  const amountValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
   const extractedCode = extractMpesaCodeFromText(rawInput);
   const accountType = landlord.mpesaAccountType || 'phone';
   const sendPhone = landlord.mpesaSettlementPhone || landlord.phone || '';
@@ -342,12 +288,15 @@ function DirectMpesaDialog({
   const tillNo = landlord.mpesaTillNumber || '';
 
   const submit = async () => {
-    if (!extractedCode) return;
+    if (!extractedCode || !amountValid) return;
     setSubmitting(true);
     try {
       const channelLabel =
         accountType === 'paybill' ? 'M-Pesa Paybill' : accountType === 'till' ? 'M-Pesa Till' : 'M-Pesa';
-      await markRentPaymentManual(payment.id, `${channelLabel} code: ${extractedCode}`);
+      await markRentPaymentManual(payment.id, `${channelLabel} code: ${extractedCode}`, {
+        amount: parsedAmount,
+        method: 'mpesa',
+      });
       toast.success('M-Pesa code submitted. Your landlord has been notified to confirm.');
       setRawInput('');
       onOpenChange(false);
@@ -395,6 +344,25 @@ function DirectMpesaDialog({
         </dl>
 
         <div className="space-y-1.5">
+          <Label htmlFor="mpesa-amount">Amount sent (full or partial)</Label>
+          <Input
+            id="mpesa-amount"
+            type="number"
+            inputMode="decimal"
+            min={1}
+            step="any"
+            value={amountText}
+            onChange={(event) => setAmountText(event.target.value)}
+            className="h-11 font-mono"
+          />
+          {amountValid && parsedAmount < balance && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              Partial payment — {formatMoney(balance - parsedAmount)} will remain on this invoice after confirmation.
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-1.5">
           <Label htmlFor="mpesa-code">M-Pesa code or full M-Pesa SMS</Label>
           <Textarea
             id="mpesa-code"
@@ -420,7 +388,7 @@ function DirectMpesaDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={!extractedCode || submitting}>
+          <Button onClick={submit} disabled={!extractedCode || !amountValid || submitting}>
             {submitting && <Loader2 className="animate-spin" />} Submit for confirmation
           </Button>
         </DialogFooter>
@@ -442,15 +410,26 @@ function BankDialog({
   landlord: TenantLandlord;
   onSubmitted?: () => void;
 }) {
+  const balance = invoiceBalance(payment);
+  const [amountText, setAmountText] = useState(String(balance));
   const [reference, setReference] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const valid = reference.trim().length >= 4;
+  useEffect(() => {
+    if (open) setAmountText(String(balance));
+  }, [open, balance]);
+  const parsedAmount = Number(amountText);
+  const amountValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
+  const valid = reference.trim().length >= 4 && amountValid;
 
   const submit = async () => {
     if (!valid) return;
     setSubmitting(true);
     try {
-      await markRentPaymentManual(payment.id, `Bank transfer ref (${landlord.bankName || 'Bank'}): ${reference.trim()}`);
+      await markRentPaymentManual(
+        payment.id,
+        `Bank transfer ref (${landlord.bankName || 'Bank'}): ${reference.trim()}`,
+        { amount: parsedAmount, method: 'bank' },
+      );
       toast.success('Bank transfer reference submitted. Your landlord has been notified to confirm.');
       setReference('');
       onOpenChange(false);
@@ -477,6 +456,20 @@ function BankDialog({
           <CopyableRow label="Account number" value={landlord.bankAccountNumber ?? ''} mono />
           <CopyableRow label="Amount" value={formatMoney(invoiceBalance(payment))} />
         </dl>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="bank-amount">Amount transferred (full or partial)</Label>
+          <Input
+            id="bank-amount"
+            type="number"
+            inputMode="decimal"
+            min={1}
+            step="any"
+            value={amountText}
+            onChange={(e) => setAmountText(e.target.value)}
+            className="h-11 font-mono"
+          />
+        </div>
 
         <div className="space-y-1.5">
           <Label htmlFor="bank-ref">Bank transfer reference / slip number</Label>
@@ -518,14 +511,22 @@ function CashDialog({
   landlord: TenantLandlord | null;
   onSubmitted?: () => void;
 }) {
+  const balance = invoiceBalance(payment);
+  const [amountText, setAmountText] = useState(String(balance));
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  useEffect(() => {
+    if (open) setAmountText(String(balance));
+  }, [open, balance]);
+  const parsedAmount = Number(amountText);
+  const amountValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
 
   const submit = async () => {
+    if (!amountValid) return;
     setSubmitting(true);
     try {
       const detail = note.trim() ? `Cash payment (${note.trim()})` : 'Cash payment handed to landlord / caretaker';
-      await markRentPaymentManual(payment.id, detail);
+      await markRentPaymentManual(payment.id, detail, { amount: parsedAmount, method: 'cash' });
       toast.success('Your landlord has been notified to confirm your cash payment.');
       setNote('');
       onOpenChange(false);
@@ -554,6 +555,19 @@ function CashDialog({
           </p>
         </div>
         <div className="space-y-1.5">
+          <Label htmlFor="cash-amount">Amount paid (full or partial)</Label>
+          <Input
+            id="cash-amount"
+            type="number"
+            inputMode="decimal"
+            min={1}
+            step="any"
+            value={amountText}
+            onChange={(e) => setAmountText(e.target.value)}
+            className="h-11 font-mono"
+          />
+        </div>
+        <div className="space-y-1.5">
           <Label htmlFor="cash-note">Note for landlord (optional)</Label>
           <Input
             id="cash-note"
@@ -567,7 +581,7 @@ function CashDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Close
           </Button>
-          <Button onClick={submit} disabled={submitting}>
+          <Button onClick={submit} disabled={!amountValid || submitting}>
             {submitting && <Loader2 className="animate-spin" />} I have paid — notify landlord
           </Button>
         </DialogFooter>

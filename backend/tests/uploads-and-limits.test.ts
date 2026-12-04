@@ -54,9 +54,18 @@ describe('image uploads', () => {
 });
 
 describe('rate limit keys', () => {
-  it('uses the Cloudflare client IP when present', () => {
-    assert.equal(clientIp(fakeRequest({'cf-connecting-ip': '41.90.1.2'})), '41.90.1.2');
-    assert.equal(clientIp(fakeRequest({}, '10.0.0.9')), '10.0.0.9');
+  it('uses the Cloudflare client IP only when TRUST_CLOUDFLARE_PROXY=true', () => {
+    const prev = process.env.TRUST_CLOUDFLARE_PROXY;
+    try {
+      delete process.env.TRUST_CLOUDFLARE_PROXY;
+      assert.equal(clientIp(fakeRequest({'cf-connecting-ip': '41.90.1.2'}, '10.0.0.1')), '10.0.0.1');
+      process.env.TRUST_CLOUDFLARE_PROXY = 'true';
+      assert.equal(clientIp(fakeRequest({'cf-connecting-ip': '41.90.1.2'}, '10.0.0.1')), '41.90.1.2');
+      assert.equal(clientIp(fakeRequest({}, '10.0.0.9')), '10.0.0.9');
+    } finally {
+      if (prev === undefined) delete process.env.TRUST_CLOUDFLARE_PROXY;
+      else process.env.TRUST_CLOUDFLARE_PROXY = prev;
+    }
   });
 
   it('hashes the session cookie or bearer token, never storing it', () => {

@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { MapPin, Search, X } from 'lucide-react';
 import { matchingLocations, searchListings } from '../../../../shared/listingSearch';
 import { useAvailableProperties } from '../../lib/queries';
+import { formatDisplayMoney, isValidPublicListingPrice, normalizeDisplayText, useDisplayCurrency } from '../../lib/currency';
 import ListingDialog from '../listings/ListingDialog';
-import { formatKes, priceUnit, TYPE_LABELS, type Listing } from '../listings/types';
+import { priceUnit, TYPE_LABELS, type Listing } from '../listings/types';
 
 const SUGGESTIONS = ['Kilimani', 'Westlands', '2 bedroom', 'Bedsitter under 15k', 'Office', 'Short stay'];
 const MAX_RESULTS = 8;
@@ -25,12 +26,16 @@ interface SiteSearchProps {
 }
 
 export default function SiteSearch({ open, onClose }: SiteSearchProps) {
+  const [currency] = useDisplayCurrency();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [selected, setSelected] = useState<Listing | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const { data, isPending } = useAvailableProperties();
-  const listings = (Array.isArray(data) ? data : []) as Listing[];
+  const listings = useMemo(
+    () => ((Array.isArray(data) ? data : []) as Listing[]).filter((p) => isValidPublicListingPrice(p.price)),
+    [data],
+  );
 
   const results = useMemo(() => (query.trim() ? searchListings(listings, query) : []), [listings, query]);
   const areas = useMemo(() => matchingLocations(listings, query), [listings, query]);
@@ -156,13 +161,13 @@ export default function SiteSearch({ open, onClose }: SiteSearchProps) {
                           )}
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-semibold text-zinc-950">{listing.title}</span>
+                          <span className="block truncate text-sm font-semibold text-zinc-950">{normalizeDisplayText(listing.title)}</span>
                           <span className="block truncate text-xs text-zinc-500">
-                            {listing.location} · {TYPE_LABELS[listing.type]}
+                            {normalizeDisplayText(listing.location)} · {TYPE_LABELS[listing.type]}
                           </span>
                         </span>
                         <span className="shrink-0 text-right text-sm font-semibold tabular-nums text-zinc-950">
-                          {formatKes(listing.price)}
+                          {formatDisplayMoney(listing.price, currency)}
                           <span className="block text-xs font-normal text-zinc-500">/{priceUnit(listing.type)}</span>
                         </span>
                       </button>

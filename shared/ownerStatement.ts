@@ -3,13 +3,22 @@
  * expenses − payouts), rent escalation, and parsing imported M-Pesa / bank statements.
  */
 import {addMonthsToBillingDate} from './rentInvoices';
-import {normalizeAccountRef, roundMoney, type PaybillCandidate, type PaybillMatch} from './billing';
+import {
+  nonDepositBilled,
+  nonDepositCollected,
+  normalizeAccountRef,
+  roundMoney,
+  type PaybillCandidate,
+  type PaybillMatch,
+} from './billing';
 
 export interface StatementInvoice {
   propertyId: string;
   dueDate: string;
   amount: number | string;
   amountPaid: number | string;
+  depositPortion?: number | string | null;
+  invoiceType?: string | null;
 }
 export interface StatementExpense {
   propertyId?: string | null;
@@ -52,10 +61,14 @@ export const ownerStatement = (input: {
 }): OwnerStatementTotals => {
   const inPeriod = (date: string) => date >= input.from && date <= input.to;
   const before = (date: string) => date < input.from;
-  const fee = (invoice: StatementInvoice) => (Number(invoice.amountPaid) * Math.max(0, Math.min(100, input.feePercentFor(invoice.propertyId)))) / 100;
+  // Security/Accounting (CRIT-09): Refundable security deposits are trust liabilities,
+  // never rental income, so agency commission % is charged strictly on non-deposit rent collected.
+  const collectedOf = (invoice: StatementInvoice) => nonDepositCollected(invoice);
+  const billedOf = (invoice: StatementInvoice) => nonDepositBilled(invoice);
+  const fee = (invoice: StatementInvoice) => (collectedOf(invoice) * Math.max(0, Math.min(100, input.feePercentFor(invoice.propertyId)))) / 100;
 
   const netOf = (invoices: StatementInvoice[], expenses: StatementExpense[]) =>
-    sum(invoices.map((i) => Number(i.amountPaid) - fee(i))) - sum(expenses.map((e) => Number(e.amount)));
+    sum(invoices.map((i) => collectedOf(i) - fee(i))) - sum(expenses.map((e) => Number(e.amount)));
 
   const earlierInvoices = input.invoices.filter((i) => before(String(i.dueDate)));
   const earlierExpenses = input.expenses.filter((e) => before(String(e.expenseDate)));
@@ -65,13 +78,13 @@ export const ownerStatement = (input: {
   const invoices = input.invoices.filter((i) => inPeriod(String(i.dueDate)));
   const expenses = input.expenses.filter((e) => inPeriod(String(e.expenseDate)));
   const payouts = sum(input.payouts.filter((p) => inPeriod(String(p.paidOn))).map((p) => Number(p.amount)));
-  const collected = sum(invoices.map((i) => Number(i.amountPaid)));
+  const collected = sum(invoices.map(collectedOf));
   const commission = sum(invoices.map(fee));
   const expenseTotal = sum(expenses.map((e) => Number(e.amount)));
   const net = roundMoney(collected - commission - expenseTotal);
   return {
     opening,
-    billed: sum(invoices.map((i) => Number(i.amount))),
+    billed: sum(invoices.map(billedOf)),
     collected,
     commission,
     expenses: expenseTotal,
@@ -130,19 +143,54 @@ export const parseCsv = (text: string): string[][] => {
   return rows;
 };
 
+/** Parses KES/USD/GBP/EUR formatted numbers including "15,000.00", "1.250,50", and "850,00". */
 export const parseAmount = (value: string | undefined) => {
-  const cleaned = String(value ?? '').replace(/[^\d.\-]/g, '');
-  const amount = Number(cleaned);
+  const raw = String(value ?? '').replace(/[^\d.,\-]/g, '').trim();
+  if (!raw) return 0;
+  let normalized = raw;
+  const lastComma = raw.lastIndexOf(',');
+  const lastDot = raw.lastIndexOf('.');
+  if (lastComma > -1 && lastDot > -1) {
+    // Whichever appears last is the decimal separator (e.g. "1.250,50" vs "1,250.50")
+    normalized = lastComma > lastDot ? raw.replace(/\./g, '').replace(',', '.') : raw.replace(/,/g, '');
+  } else if (lastComma > -1) {
+    // Single comma with 1-2 trailing digits -> European decimal (e.g. "850,00" -> "850.00"); otherwise thousands separator
+    const decimals = raw.slice(lastComma + 1);
+    const commaCount = (raw.match(/,/g) || []).length;
+    normalized = commaCount === 1 && decimals.length >= 1 && decimals.length <= 2 ? raw.replace(',', '.') : raw.replace(/,/g, '');
+  }
+  const amount = Number(normalized);
   return Number.isFinite(amount) ? amount : 0;
 };
 
-/** dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd (optionally with a time) → YYYY-MM-DD. */
+/** dd/mm/yyyy, mm/dd/yyyy (when day > 12), dd-mm-yyyy, yyyy-mm-dd → YYYY-MM-DD. */
 export const parseStatementDate = (value: string | undefined) => {
   const text = String(value ?? '').trim();
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(text);
-  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  if (m) {
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    }
+    return null;
+  }
   m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/.exec(text);
-  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  if (m) {
+    const first = Number(m[1]);
+    const second = Number(m[2]);
+    let day = first;
+    let month = second;
+    // Handle US MM/DD/YYYY unambiguously when the second field is > 12 and the first is a valid month
+    if (second > 12 && first >= 1 && first <= 12) {
+      month = first;
+      day = second;
+    }
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${m[3]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+    return null;
+  }
   const parsed = new Date(text);
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
 };

@@ -3,7 +3,7 @@ import {type Router} from 'express';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
 import {withSystemAccess} from '../../db/requestContext.ts';
-import {canAdministerBuilding, canManageProperty, isAgencyManagerOfLandlord, isSuperAdmin} from '../../db/authz.ts';
+import {canAdministerBuilding, canAdministerProperty, isAgencyManagerOfLandlord, isSuperAdmin} from '../../db/authz.ts';
 import {matchPaybillReference, toCsv} from '../../../shared/billing.ts';
 import {matchNarration} from '../../../shared/ownerStatement.ts';
 import {billingToday, clampDueDay} from '../../../shared/rentInvoices.ts';
@@ -192,8 +192,13 @@ export function registerAgencyRoutes(bffRouter: Router) {
     validateBody(leaseTermsSchema),
     asyncHandler(async (req, res) => {
       const lease = await db.query.leases.findFirst({where: eq(schema.leases.id, String(req.params.id))});
-      if (!lease || lease.status !== 'active' || !(await canManageProperty(toActor(req.profile!), {id: lease.propertyId, landlordId: lease.landlordId, platformId: lease.platformId}))) {
-        res.status(403).json({error: 'You can only change active leases on units you manage'});
+      const actor = toActor(req.profile!);
+      const canEditTerms =
+        Boolean(lease && lease.status === 'active') &&
+        ((await canAdministerProperty(actor, {id: lease!.propertyId, landlordId: lease!.landlordId, platformId: lease!.platformId})) ||
+          (await isAgencyManagerOfLandlord(actor, lease!.landlordId)));
+      if (!lease || !canEditTerms) {
+        res.status(403).json({error: 'Only the property owner, co-owner, or agency admin can change lease terms'});
         return;
       }
       const body = getValidatedBody<z.infer<typeof leaseTermsSchema>>(req);

@@ -121,9 +121,19 @@ export const paybillCandidates = async (paybillOwnerId: string) => {
         .from(schema.users)
         .where(or(inArray(sql`lower(${schema.users.email})`, tenantRefs), inArray(sql`${schema.users.uid}::text`, tenantRefs)))
     : [];
+  const invitePhones = tenantRefs.length
+    ? await db
+        .select({email: schema.invitations.email, phone: schema.invitations.phone})
+        .from(schema.invitations)
+        .where(inArray(sql`lower(${schema.invitations.email})`, tenantRefs))
+    : [];
   const phoneFor = (ref: string | null) => {
     const key = ref?.toLowerCase();
-    return tenants.find((t) => t.email.toLowerCase() === key || t.uid === key)?.phone ?? null;
+    return (
+      tenants.find((t) => t.email.toLowerCase() === key || t.uid === key)?.phone ??
+      invitePhones.find((i) => i.email.toLowerCase() === key)?.phone ??
+      null
+    );
   };
   const candidates = properties.map((p) => ({
     propertyId: p.id,
@@ -163,12 +173,38 @@ export const reconcilePaybillTransaction = async (
       const match = matchPaybillReference(transaction.billRefNumber, candidates);
       if (match.kind === 'matched') propertyId = match.propertyId;
     }
+    // Buy Goods Till payments carry blank BillRefNumber: fall back to matching unmasked MSISDN
+    // against tenant phone numbers when available (HIGH-05).
+    if (!propertyId && transaction.msisdn && /^\+?\d{9,15}$/.test(transaction.msisdn.replace(/\s+/g, ''))) {
+      const phoneMatch = matchPaybillReference(transaction.msisdn, candidates);
+      if (phoneMatch.kind === 'matched') propertyId = phoneMatch.propertyId;
+    }
   }
 
   if (propertyId) property = await db.query.properties.findFirst({where: eq(schema.properties.id, propertyId)});
   if (!property?.tenantId) {
     if (!options.silent) await notifyUnmatched(transaction);
     return {status: 'unmatched' as const};
+  }
+
+  // Security (CRIT-05): Atomically claim the unmatched row BEFORE allocating any money so
+  // concurrent /assign clicks or retries can never double-credit the tenant.
+  const [claimed] = await db
+    .update(schema.paybillTransactions)
+    .set({
+      status: 'matched',
+      propertyId: property.id,
+      landlordId: property.landlordId,
+      platformId: property.platformId,
+      tenantRef: property.tenantId.toLowerCase(),
+      resolvedById: options.resolvedById ?? null,
+      resolvedAt: new Date(),
+    })
+    .where(and(eq(schema.paybillTransactions.id, transaction.id), eq(schema.paybillTransactions.status, 'unmatched')))
+    .returning({id: schema.paybillTransactions.id});
+
+  if (!claimed) {
+    return {status: 'already_matched' as const};
   }
 
   const tenantRef = property.tenantId;
@@ -181,48 +217,58 @@ export const reconcilePaybillTransaction = async (
     billRefNumber: transaction.billRefNumber,
     paybillTransactionId: transaction.id,
   };
-  const first = await applyReceivedPayment({
-    propertyId: property.id,
-    tenantRef,
-    amount,
-    provider,
-    providerReference: transaction.transId,
-    preferredInvoiceId: options.preferredInvoiceId,
-    metadata,
-  });
-  const allocations = first.allocations.map(({invoiceId, applied}) => ({invoiceId, applied}));
-  let credit = first.credit;
 
-  // Overpayment: issue the next month(s) now and prepay them.
-  for (let month = 0; credit > 0 && month < 3; month += 1) {
-    const next = await chargeableInvoiceFor(property as unknown as RentableProperty, tenantRef);
-    if (!next) break;
-    const carried = await applyReceivedPayment({
+  let allocations: Array<{invoiceId: string; applied: number}> = [];
+  let credit = 0;
+  try {
+    const first = await applyReceivedPayment({
       propertyId: property.id,
       tenantRef,
-      amount: credit,
+      amount,
       provider,
       providerReference: transaction.transId,
-      preferredInvoiceId: next.id,
-      metadata: {...metadata, carriedForward: true},
+      preferredInvoiceId: options.preferredInvoiceId,
+      metadata,
+      receivedAt: transaction.transTime ?? undefined,
     });
-    if (carried.allocations.length === 0) break;
-    allocations.push(...carried.allocations.map(({invoiceId, applied}) => ({invoiceId, applied})));
-    credit = carried.credit;
+    allocations = first.allocations.map(({invoiceId, applied}) => ({invoiceId, applied}));
+    credit = first.credit;
+
+    // Overpayment: issue the next month(s) now and prepay them.
+    for (let month = 0; credit > 0 && month < 3; month += 1) {
+      const next = await chargeableInvoiceFor(property as unknown as RentableProperty, tenantRef);
+      if (!next) break;
+      const carried = await applyReceivedPayment({
+        propertyId: property.id,
+        tenantRef,
+        amount: credit,
+        provider,
+        providerReference: transaction.transId,
+        preferredInvoiceId: next.id,
+        metadata: {...metadata, carriedForward: true},
+        receivedAt: transaction.transTime ?? undefined,
+      });
+      if (carried.allocations.length === 0) break;
+      allocations.push(...carried.allocations.map(({invoiceId, applied}) => ({invoiceId, applied})));
+      credit = carried.credit;
+    }
+  } catch (error) {
+    // Roll back the claim if allocation failed before anything was applied.
+    if (allocations.length === 0) {
+      await db
+        .update(schema.paybillTransactions)
+        .set({status: 'unmatched', resolvedById: null, resolvedAt: null})
+        .where(eq(schema.paybillTransactions.id, transaction.id))
+        .catch(() => {});
+    }
+    throw error;
   }
 
   await db
     .update(schema.paybillTransactions)
     .set({
-      status: 'matched',
-      propertyId: property.id,
-      landlordId: property.landlordId,
-      platformId: property.platformId,
-      tenantRef: tenantRef.toLowerCase(),
       allocations,
       creditAmount: String(roundMoney(credit)),
-      resolvedById: options.resolvedById ?? null,
-      resolvedAt: new Date(),
     })
     .where(eq(schema.paybillTransactions.id, transaction.id));
 
@@ -260,8 +306,13 @@ const c2bConfirmationSchema = z
   })
   .passthrough();
 
-/** Accept every payment: MyBoma never blocks a tenant from paying rent. */
-export const handleC2bValidation = (_req: Request, res: Response) => {
+/** Accept valid per-landlord payments; reject unknown tokens so unauthenticated probes get 404. */
+export const handleC2bValidation = async (req: Request, res: Response) => {
+  const owner = await findLandlordByC2bTokenHash(hashToken(String(req.params.token ?? '')));
+  if (!owner) {
+    res.status(404).json({ResultCode: '1', ResultDesc: 'Unknown endpoint'});
+    return;
+  }
   res.json({ResultCode: '0', ResultDesc: 'Accepted'});
 };
 
@@ -277,6 +328,14 @@ export const handleC2bConfirmation = async (req: Request, res: Response) => {
     return;
   }
   const body = parsed.data;
+  if (
+    body.BusinessShortCode !== undefined &&
+    owner.shortcode &&
+    String(body.BusinessShortCode).trim() !== String(owner.shortcode).trim()
+  ) {
+    res.status(400).json({ResultCode: '1', ResultDesc: 'Shortcode mismatch'});
+    return;
+  }
   const amount = Number(body.TransAmount);
   // Always acknowledge once the payload is understood; Safaricom retries otherwise.
   try {

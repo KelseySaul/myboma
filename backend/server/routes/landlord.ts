@@ -16,6 +16,7 @@ import {
 import {parseSubscriptionPlan, SUBSCRIPTION_TIERS} from '../../../shared/landlordSubscription.ts';
 import {resolveLivePlanEntitlements} from '../services/subscriptionPlans.ts';
 import {ensureRentInvoiceForProperty, recordInitialAssignmentInvoices, syncAutomaticRentInvoices} from '../rentInvoiceSync.ts';
+import {cancelOrCloseOpenInvoicesOnMoveOut} from '../services/ledger.ts';
 import {endLeaseForProperty, endLeasesForTenant, promoteVerifiedTenant, settleLeaseOnMoveOut, startLease} from '../leases.ts';
 import {normalizeMediaArray, normalizeStoredFileUrl} from '../http/fileUrls.ts';
 import {insertNotification, notifyDepositRefundCompleted, notifyMoveOutSettlement} from '../services/notify.ts';
@@ -533,7 +534,8 @@ export function registerLandlordRoutes(bffRouter: Router) {
       const allowed =
         isSuperAdmin(actor) ||
         invitation.landlordId === actor.id ||
-        (actor.isAdmin && actor.platformId && invitation.platformId === actor.platformId);
+        (actor.isAdmin && actor.platformId && invitation.platformId === actor.platformId) ||
+        (Boolean(invitation.landlordId) && isAgencyAdmin(req.profile!) && (await isAgencyManagerOfLandlord(actor, invitation.landlordId!)));
       if (!allowed) {
         res.status(403).json({error: 'You can only resend invitations you created.'});
         return;
@@ -593,7 +595,8 @@ export function registerLandlordRoutes(bffRouter: Router) {
       const allowed =
         isSuperAdmin(actor) ||
         invitation.landlordId === actor.id ||
-        (actor.isAdmin && actor.platformId && invitation.platformId === actor.platformId);
+        (actor.isAdmin && actor.platformId && invitation.platformId === actor.platformId) ||
+        (Boolean(invitation.landlordId) && isAgencyAdmin(req.profile!) && (await isAgencyManagerOfLandlord(actor, invitation.landlordId!)));
       if (!allowed) {
         res.status(403).json({error: 'You can only cancel invitations you created.'});
         return;
@@ -606,9 +609,11 @@ export function registerLandlordRoutes(bffRouter: Router) {
         .update(schema.properties)
         .set({tenantId: null, status: 'available'})
         .where(and(sql`lower(${schema.properties.tenantId}) = ${target}`, eq(schema.properties.landlordId, ownerLandlordId)));
-      await db
-        .delete(schema.rentPayments)
-        .where(and(sql`lower(${schema.rentPayments.tenantId}) = ${target}`, eq(schema.rentPayments.landlordId, ownerLandlordId), ne(schema.rentPayments.status, 'paid')));
+      await cancelOrCloseOpenInvoicesOnMoveOut(
+        db,
+        and(sql`lower(${schema.rentPayments.tenantId}) = ${target}`, eq(schema.rentPayments.landlordId, ownerLandlordId)),
+        'invite_cancelled',
+      );
       invalidatePublicListings();
       await endLeasesForTenant(target, undefined, ownerLandlordId);
       await recordAudit(req.profile!, 'INVITE_CANCELLED', 'invitation', target);
@@ -621,11 +626,24 @@ export function registerLandlordRoutes(bffRouter: Router) {
     requireAuth,
     asyncHandler(async (req, res) => {
       const actor = toActor(req.profile!);
-      const {managedPropertyIds} = await landlordReach(actor.id);
+      const managedLandlords = isAgencyAdmin(req.profile!)
+        ? (
+            await db
+              .select({uid: schema.users.uid})
+              .from(schema.users)
+              .where(eq(schema.users.managedByAdminId, actor.id))
+          ).map((r) => r.uid)
+        : [];
+      const ownerIds = [actor.id, ...managedLandlords];
+      const {managedPropertyIds} = await landlordReachMany(ownerIds);
       const properties = await db
         .select()
         .from(schema.properties)
-        .where(or(eq(schema.properties.landlordId, actor.id), inArray(schema.properties.id, managedPropertyIds)));
+        .where(
+          managedPropertyIds.length
+            ? or(inArray(schema.properties.landlordId, ownerIds), inArray(schema.properties.id, managedPropertyIds))
+            : inArray(schema.properties.landlordId, ownerIds),
+        );
       const propertyIds = properties.map((p) => p.id);
       const payments = propertyIds.length
         ? await db.query.rentPayments.findMany({where: inArray(schema.rentPayments.propertyId, propertyIds)})
@@ -799,10 +817,28 @@ export function registerLandlordRoutes(bffRouter: Router) {
         res.status(403).json({error: 'Forbidden'});
         return;
       }
+      if (property.type === 'bnb') {
+        res.status(400).json({
+          error: 'Short-stay (BnB) units use nightly bookings instead of monthly tenant leases. Change the unit type to residential or commercial first.',
+        });
+        return;
+      }
 
       const body = getValidatedBody<z.infer<typeof propertyUpdateSchema>>(req);
       if (body.price !== undefined && Number(body.price) !== Number(property.price) && !(await canAdministerProperty(actor, property))) {
         res.status(403).json({error: 'Only the owner or a co-owner can change the rent'});
+        return;
+      }
+
+      // Guard (HIGH-11): Never switch a unit across BnB <-> long-term while occupied or booked.
+      if (
+        body.type !== undefined &&
+        (String(body.type) === 'bnb') !== (String(property.type) === 'bnb') &&
+        (property.status === 'rented' || property.status === 'booked' || Boolean(property.tenantId))
+      ) {
+        res.status(409).json({
+          error: 'Vacate the tenant or clear active bookings before switching between short-stay (BnB) and long-term rental.',
+        });
         return;
       }
 
@@ -816,10 +852,15 @@ export function registerLandlordRoutes(bffRouter: Router) {
         }
         const newOwner = await db.query.users.findFirst({
           where: eq(schema.users.uid, body.landlordId!),
-          columns: {uid: true, role: true},
+          columns: {uid: true, role: true, platformId: true, isSuperAdmin: true},
         });
         if (!newOwner || (newOwner.role !== 'landlord' && newOwner.role !== 'admin')) {
           res.status(400).json({error: 'Choose a landlord or property manager account to assign this unit to.'});
+          return;
+        }
+        // Security (HIGH-03): Platform admins can only reassign units to landlords in their own platform.
+        if (!actor.isSuperAdmin && (newOwner.isSuperAdmin || newOwner.platformId !== property.platformId)) {
+          res.status(403).json({error: 'Target landlord must belong to your platform.'});
           return;
         }
         // The current building belongs to the previous owner, so detach unless one of the new owner's is sent.
@@ -955,6 +996,12 @@ export function registerLandlordRoutes(bffRouter: Router) {
       }
       if (!(await canManageProperty(actor, property))) {
         res.status(403).json({error: 'Forbidden'});
+        return;
+      }
+      if (property.type === 'bnb') {
+        res.status(400).json({
+          error: 'Short-stay (BnB) units use nightly bookings instead of monthly tenant leases. Change the unit type to residential or commercial first.',
+        });
         return;
       }
 
@@ -1136,15 +1183,11 @@ export function registerLandlordRoutes(bffRouter: Router) {
         .update(schema.properties)
         .set({tenantId: null, status: 'available'})
         .where(inArray(schema.properties.id, propertyIds));
-      await db
-        .delete(schema.rentPayments)
-        .where(
-          and(
-            inArray(schema.rentPayments.propertyId, propertyIds),
-            sql`lower(${schema.rentPayments.tenantId}) = ${email}`,
-            ne(schema.rentPayments.status, 'paid'),
-          ),
-        );
+      await cancelOrCloseOpenInvoicesOnMoveOut(
+        db,
+        and(inArray(schema.rentPayments.propertyId, propertyIds), sql`lower(${schema.rentPayments.tenantId}) = ${email}`),
+        'move_out_settled',
+      );
       for (const prop of managedProperties) {
         await endLeaseForProperty(prop.id);
       }
@@ -1218,8 +1261,13 @@ export function registerLandlordRoutes(bffRouter: Router) {
         return;
       }
       const property = await db.query.properties.findFirst({where: eq(schema.properties.id, lease.propertyId)});
-      if (!property || !(await canManageProperty(toActor(req.profile!), property))) {
-        res.status(403).json({error: 'Forbidden'});
+      const actor = toActor(req.profile!);
+      const canRefund =
+        Boolean(property) &&
+        ((await canAdministerProperty(actor, property!)) ||
+          (isAgencyAdmin(req.profile!) && (await isAgencyManagerOfLandlord(actor, property!.landlordId))));
+      if (!property || !canRefund) {
+        res.status(403).json({error: 'Only the property owner, co-owner, or agency admin can disburse deposit refunds.'});
         return;
       }
 
@@ -1291,17 +1339,51 @@ export function registerLandlordRoutes(bffRouter: Router) {
       }
       const actor = req.profile!;
       const email = parsed.data.email.toLowerCase();
+      const managedLandlords = isAgencyAdmin(actor)
+        ? (
+            await db
+              .select({uid: schema.users.uid})
+              .from(schema.users)
+              .where(eq(schema.users.managedByAdminId, actor.uid))
+          ).map((r) => r.uid)
+        : [];
+      const {managedPropertyIds} = await landlordReach(actor.uid);
+      const ownerIds = [actor.uid, ...managedLandlords];
+      const propScope = managedPropertyIds.length
+        ? or(inArray(schema.properties.landlordId, ownerIds), inArray(schema.properties.id, managedPropertyIds))
+        : inArray(schema.properties.landlordId, ownerIds);
 
-      await db
-        .update(schema.properties)
-        .set({tenantId: null, status: 'available'})
-        .where(and(sql`lower(${schema.properties.tenantId}) = ${email}`, eq(schema.properties.landlordId, actor.uid)));
-      await db
-        .delete(schema.rentPayments)
-        .where(and(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, eq(schema.rentPayments.landlordId, actor.uid), ne(schema.rentPayments.status, 'paid')));
+      const affectedProps = await db
+        .select({id: schema.properties.id, landlordId: schema.properties.landlordId})
+        .from(schema.properties)
+        .where(and(sql`lower(${schema.properties.tenantId}) = ${email}`, propScope));
+      const affectedIds = affectedProps.map((p) => p.id);
+
+      if (affectedIds.length > 0) {
+        await db
+          .update(schema.properties)
+          .set({tenantId: null, status: 'available'})
+          .where(inArray(schema.properties.id, affectedIds));
+        await cancelOrCloseOpenInvoicesOnMoveOut(
+          db,
+          and(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, inArray(schema.rentPayments.propertyId, affectedIds)),
+          'tenant_unassigned',
+        );
+        for (const ownerId of new Set(affectedProps.map((p) => p.landlordId))) {
+          await endLeasesForTenant(email, undefined, ownerId);
+        }
+      } else {
+        await cancelOrCloseOpenInvoicesOnMoveOut(
+          db,
+          and(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, inArray(schema.rentPayments.landlordId, ownerIds)),
+          'tenant_unassigned',
+        );
+        for (const ownerId of ownerIds) {
+          await endLeasesForTenant(email, undefined, ownerId);
+        }
+      }
 
       invalidatePublicListings();
-      await endLeasesForTenant(email, undefined, actor.uid);
       res.json({unassigned: true});
     }),
   );
@@ -1317,18 +1399,44 @@ export function registerLandlordRoutes(bffRouter: Router) {
       }
       const actor = req.profile!;
       const email = parsed.data.email.toLowerCase();
+      const managedLandlords = isAgencyAdmin(actor)
+        ? (
+            await db
+              .select({uid: schema.users.uid})
+              .from(schema.users)
+              .where(eq(schema.users.managedByAdminId, actor.uid))
+          ).map((r) => r.uid)
+        : [];
+      const ownerIds = [actor.uid, ...managedLandlords];
 
-      await db.delete(schema.invitations).where(and(sql`lower(${schema.invitations.email}) = ${email}`, eq(schema.invitations.landlordId, actor.uid)));
-      await db
-        .update(schema.properties)
-        .set({tenantId: null, status: 'available'})
-        .where(and(sql`lower(${schema.properties.tenantId}) = ${email}`, eq(schema.properties.landlordId, actor.uid)));
-      await db
-        .delete(schema.rentPayments)
-        .where(and(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, eq(schema.rentPayments.landlordId, actor.uid), ne(schema.rentPayments.status, 'paid')));
+      await db.delete(schema.invitations).where(and(sql`lower(${schema.invitations.email}) = ${email}`, inArray(schema.invitations.landlordId, ownerIds)));
+      const affectedProps = await db
+        .select({id: schema.properties.id, landlordId: schema.properties.landlordId})
+        .from(schema.properties)
+        .where(and(sql`lower(${schema.properties.tenantId}) = ${email}`, inArray(schema.properties.landlordId, ownerIds)));
+      if (affectedProps.length > 0) {
+        const affectedIds = affectedProps.map((p) => p.id);
+        await db
+          .update(schema.properties)
+          .set({tenantId: null, status: 'available'})
+          .where(inArray(schema.properties.id, affectedIds));
+        await cancelOrCloseOpenInvoicesOnMoveOut(
+          db,
+          and(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, inArray(schema.rentPayments.propertyId, affectedIds)),
+          'tenant_removed',
+        );
+      } else {
+        await cancelOrCloseOpenInvoicesOnMoveOut(
+          db,
+          and(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, inArray(schema.rentPayments.landlordId, ownerIds)),
+          'tenant_removed',
+        );
+      }
 
       invalidatePublicListings();
-      await endLeasesForTenant(email, undefined, actor.uid);
+      for (const ownerId of ownerIds) {
+        await endLeasesForTenant(email, undefined, ownerId);
+      }
       res.json({deleted: true});
     }),
   );
@@ -1404,7 +1512,10 @@ export function registerLandlordRoutes(bffRouter: Router) {
         res.status(404).json({error: 'Caretaker report not found'});
         return;
       }
-      if (!canUpdateCaretakerReport(actor, report)) {
+      const canUpdateReport =
+        canUpdateCaretakerReport(actor, report) ||
+        (isAgencyAdmin(req.profile!) && (await isAgencyManagerOfLandlord(actor, report.landlordId)));
+      if (!canUpdateReport) {
         res.status(403).json({error: 'Forbidden'});
         return;
       }
@@ -1458,7 +1569,11 @@ export function registerLandlordRoutes(bffRouter: Router) {
         res.status(404).json({error: 'Caretaker not found'});
         return;
       }
-      if (!isSuperAdmin(actor) && caretaker.managedByAdminId !== actor.id) {
+      const canChangeCaretaker =
+        isSuperAdmin(actor) ||
+        caretaker.managedByAdminId === actor.id ||
+        (isAgencyAdmin(req.profile!) && (await isAgencyManagerOfLandlord(actor, caretaker.managedByAdminId)));
+      if (!canChangeCaretaker) {
         res.status(403).json({error: 'You can only change caretakers on your own team.'});
         return;
       }
@@ -1508,7 +1623,11 @@ export function registerLandlordRoutes(bffRouter: Router) {
         res.status(404).json({error: 'Caretaker not found'});
         return;
       }
-      if (!isSuperAdmin(actor) && caretaker.managedByAdminId !== actor.id) {
+      const canRemoveCaretaker =
+        isSuperAdmin(actor) ||
+        caretaker.managedByAdminId === actor.id ||
+        (Boolean(caretaker.managedByAdminId) && isAgencyAdmin(req.profile!) && (await isAgencyManagerOfLandlord(actor, caretaker.managedByAdminId!)));
+      if (!canRemoveCaretaker) {
         res.status(403).json({error: 'You can only remove caretakers on your own team.'});
         return;
       }
@@ -1539,16 +1658,21 @@ export function registerLandlordRoutes(bffRouter: Router) {
     asyncHandler(async (req, res) => {
       const body = getValidatedBody<z.infer<typeof expenseInputSchema>>(req);
       const actor = req.profile!;
+      let targetLandlordId = actor.uid;
+      let targetPlatformId = actor.platformId ?? null;
       if (body.propertyId) {
         const property = await db.query.properties.findFirst({where: eq(schema.properties.id, body.propertyId)});
         if (!property || !(await canManageProperty(toActor(actor), property))) {
           res.status(403).json({error: 'You can only record expenses against your own units'});
           return;
         }
+        // Attribute property expenses to the unit's actual owner so Agency statements are accurate (HIGH-10).
+        targetLandlordId = property.landlordId;
+        targetPlatformId = property.platformId ?? targetPlatformId;
       }
       const [expense] = await db
         .insert(schema.expenses)
-        .values({...body, amount: String(body.amount), landlordId: actor.uid, platformId: actor.platformId ?? null})
+        .values({...body, amount: String(body.amount), landlordId: targetLandlordId, platformId: targetPlatformId})
         .returning();
       res.status(201).json(expense);
     }),

@@ -11,8 +11,10 @@ import {
   Sparkles,
   UserPlus,
   Wallet,
+  XCircle,
 } from 'lucide-react';
 import { Pagination, usePagination } from '@/components/ui/pagination';
+import { nonDepositBilled, nonDepositCollected } from '../../../../shared/billing';
 import type { Property, RentPayment } from './types';
 import { ActionButton, EmptyBlock, Panel, SearchInput, StatusPill, daysLate, isLate, kes, shortDate } from './ui';
 
@@ -42,6 +44,8 @@ interface UnitRentBoardProps {
   onRecordCash: (payment: RentPayment) => void;
   /** Opens the record-payment dialog (amount, method, reference) instead of marking paid in full. */
   onRecordPayment?: (payment: RentPayment) => void;
+  /** Rejects an unverified tenant M-Pesa / bank submission. */
+  onRejectPayment?: (payment: RentPayment) => void;
   onAssign?: (property: Property) => void;
   onViewAll?: () => void;
   /** Compact overview mode shows the collection summary + top actionable/unit rows. */
@@ -53,6 +57,14 @@ const PROVIDERS: Record<string, string> = {
   pesapal: 'Card',
   stripe: 'Card',
   manual: 'Cash / Manual',
+};
+
+const formatProviderLabel = (p: RentPayment) => {
+  const metaMethod = String(p.paymentMetadata?.method || p.paymentMetadata?.submittedMethod || '').toLowerCase();
+  if (metaMethod === 'bank') return 'Bank transfer';
+  if (metaMethod === 'mpesa') return 'M-Pesa';
+  if (metaMethod === 'cash') return 'Cash';
+  return p.paymentProvider ? PROVIDERS[p.paymentProvider] ?? p.paymentProvider : '';
 };
 
 const toMonthKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
@@ -96,6 +108,7 @@ export default function UnitRentBoard({
   onRemindAll,
   onRecordCash,
   onRecordPayment,
+  onRejectPayment,
   onAssign,
   onViewAll,
   compact = false,
@@ -126,7 +139,9 @@ export default function UnitRentBoard({
       byProperty.set(p.propertyId, list);
     }
 
+    // Monthly rent board covers long-term residential & commercial rentals only (exclude nightly BnB studios).
     return properties
+      .filter((property) => property.type !== 'bnb')
       .map((property): UnitRentRow => {
         const unitPayments = byProperty.get(property.id) ?? [];
         const monthPayments = unitPayments.filter((p) => paymentMonthKey(p) === selectedMonth);
@@ -142,8 +157,9 @@ export default function UnitRentBoard({
         const isVacant = property.status === 'available' && !property.tenantId && !chosen;
         const tenantEmail = (chosen?.tenantId || property.tenantId || '').toLowerCase();
         const tenantLabel = tenantEmail ? tenantName(tenantEmail) : 'Vacant unit';
-        const amount = Number(chosen?.amount ?? property.price ?? 0);
-        const paid = chosen?.status === 'paid' ? amount : Number(chosen?.amountPaid ?? 0);
+        const amount = chosen ? nonDepositBilled(chosen) : Number(property.price ?? 0);
+        const rawPaid = chosen ? (chosen.status === 'paid' ? Number(chosen.amount || 0) : Number(chosen.amountPaid ?? 0)) : 0;
+        const paid = chosen ? nonDepositCollected({ ...chosen, amountPaid: rawPaid }) : 0;
         const submittedReceipt =
           chosen && typeof (chosen as any).paymentMetadata?.submittedReceipt === 'string'
             ? String((chosen as any).paymentMetadata.submittedReceipt)
@@ -241,12 +257,13 @@ export default function UnitRentBoard({
     () => occupiedRows.filter((r) => r.status === 'overdue' || r.status === 'due-soon' || r.status === 'verifying'),
     [occupiedRows],
   );
-  const remindablePayments = useMemo(
-    () =>
-      occupiedRows
-        .filter((r) => (r.status === 'overdue' || r.status === 'due-soon') && r.payment)
-        .map((r) => r.payment!),
-    [occupiedRows],
+  const overduePayments = useMemo(
+    () => overdueRows.filter((r) => r.payment).map((r) => r.payment!),
+    [overdueRows],
+  );
+  const dueSoonPayments = useMemo(
+    () => dueSoonRows.filter((r) => r.payment).map((r) => r.payment!),
+    [dueSoonRows],
   );
 
   const totals = useMemo(() => {
@@ -318,14 +335,25 @@ export default function UnitRentBoard({
               </div>
             )}
 
-            {remindablePayments.length > 0 && (
+            {overduePayments.length > 0 && (
               <ActionButton
                 size="sm"
                 loading={isBusy('remind-bulk')}
                 icon={<Bell className="h-3.5 w-3.5" />}
-                onClick={() => onRemindAll(remindablePayments)}
+                onClick={() => onRemindAll(overduePayments)}
               >
-                Remind all unpaid ({remindablePayments.length})
+                Remind overdue ({overduePayments.length})
+              </ActionButton>
+            )}
+            {!compact && dueSoonPayments.length > 0 && (
+              <ActionButton
+                size="sm"
+                variant="secondary"
+                loading={isBusy('remind-bulk')}
+                icon={<Bell className="h-3.5 w-3.5" />}
+                onClick={() => onRemindAll(dueSoonPayments)}
+              >
+                Remind due soon ({dueSoonPayments.length})
               </ActionButton>
             )}
 
@@ -362,7 +390,8 @@ export default function UnitRentBoard({
               />
             </div>
 
-            {/* 4 Clickable Summary Tiles */}
+            {/* 4 Clickable Summary Tiles (shown in full Rent & payments view; hidden in compact Overview to avoid KPI duplication) */}
+            {!compact && (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <SummaryTile
                 active={filter === 'paid'}
@@ -401,9 +430,10 @@ export default function UnitRentBoard({
                 tone={verifyingRows.length > 0 ? 'amber' : 'slate'}
                 label={verifyingRows.length > 0 ? 'To confirm' : 'Vacant units'}
                 count={verifyingRows.length > 0 ? verifyingRows.length : vacantRows.length}
-                amount={verifyingRows.length > 0 ? 'M-Pesa codes' : 'Ready to let'}
+                amount={verifyingRows.length > 0 ? 'Codes to check' : 'Ready to let'}
               />
             </div>
+            )}
           </div>
         )}
       </div>
@@ -497,7 +527,7 @@ export default function UnitRentBoard({
                         {row.status === 'paid' && p && (
                           <>
                             {' · '}Paid {shortDate(p.paidAt || p.dueDate)}
-                            {p.paymentProvider ? ` via ${PROVIDERS[p.paymentProvider] ?? p.paymentProvider}` : ''}
+                            {formatProviderLabel(p) ? ` via ${formatProviderLabel(p)}` : ''}
                           </>
                         )}
                         {row.status === 'overdue' && p && (
@@ -566,14 +596,27 @@ export default function UnitRentBoard({
                     )}
 
                     {p && isVerifying && (
-                      <ActionButton
-                        size="sm"
-                        icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-                        loading={isBusy(`cash-${p.id}`)}
-                        onClick={() => onRecordCash(p)}
-                      >
-                        Confirm paid
-                      </ActionButton>
+                      <div className="flex items-center gap-1.5">
+                        {onRejectPayment && (
+                          <ActionButton
+                            size="sm"
+                            variant="secondary"
+                            icon={<XCircle className="h-3.5 w-3.5" />}
+                            loading={isBusy(`reject-${p.id}`)}
+                            onClick={() => onRejectPayment(p)}
+                          >
+                            Reject
+                          </ActionButton>
+                        )}
+                        <ActionButton
+                          size="sm"
+                          icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                          loading={isBusy(`cash-${p.id}`)}
+                          onClick={() => onRecordCash(p)}
+                        >
+                          Confirm paid
+                        </ActionButton>
+                      </div>
                     )}
 
                     {row.status === 'vacant' && onAssign && (

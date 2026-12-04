@@ -3,7 +3,8 @@ import {type Router} from 'express';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
 import {withSystemAccess} from '../../db/requestContext.ts';
-import {canAdministerBuilding, canManageProperty, isAgencyManagerOfLandlord, isCaretakerOfLandlord, isSuperAdmin} from '../../db/authz.ts';
+import {canAdministerBuilding, canAdministerProperty, canManageProperty, isAgencyManagerOfLandlord, isCaretakerOfLandlord, isSuperAdmin} from '../../db/authz.ts';
+import {extractMpesaCodeFromText} from '../../../shared/depositSettlement.ts';
 import {
   CHARGE_KINDS,
   CHARGE_LABELS,
@@ -88,6 +89,15 @@ export const billingScope = async (profile: UserProfileRecord, accountIdsParam?:
   return {landlordIds, managedPropertyIds};
 };
 
+const loadAdministerableProperty = async (profile: UserProfileRecord, propertyId: string) => {
+  const property = await db.query.properties.findFirst({where: eq(schema.properties.id, propertyId)});
+  if (!property) return null;
+  const actor = toActor(profile);
+  if (await canAdministerProperty(actor, property)) return property;
+  if (isAgencyAdmin(profile) && (await isAgencyManagerOfLandlord(actor, property.landlordId))) return property;
+  return null;
+};
+
 const loadManageableProperty = async (profile: UserProfileRecord, propertyId: string, allowCaretaker = false) => {
   const property = await db.query.properties.findFirst({where: eq(schema.properties.id, propertyId)});
   if (!property) return null;
@@ -135,9 +145,9 @@ export function registerBillingRoutes(bffRouter: Router) {
     requireAuth,
     validateBody(propertyBillingSchema),
     asyncHandler(async (req, res) => {
-      const property = await loadManageableProperty(req.profile!, String(req.params.id));
+      const property = await loadAdministerableProperty(req.profile!, String(req.params.id));
       if (!property) {
-        res.status(403).json({error: 'You can only change billing on units you manage'});
+        res.status(403).json({error: 'Only the property owner or co-owner can change unit billing settings'});
         return;
       }
       const body = getValidatedBody<z.infer<typeof propertyBillingSchema>>(req);
@@ -299,9 +309,9 @@ export function registerBillingRoutes(bffRouter: Router) {
     validateBody(chargeSchema),
     asyncHandler(async (req, res) => {
       const invoice = await db.query.rentPayments.findFirst({where: eq(schema.rentPayments.id, String(req.params.id))});
-      const property = invoice ? await loadManageableProperty(req.profile!, invoice.propertyId) : null;
+      const property = invoice ? await loadAdministerableProperty(req.profile!, invoice.propertyId) : null;
       if (!invoice || !property) {
-        res.status(403).json({error: 'You can only add charges to invoices for units you manage'});
+        res.status(403).json({error: 'Only the property owner or co-owner can add charges to invoices'});
         return;
       }
       const body = getValidatedBody<z.infer<typeof chargeSchema>>(req);
@@ -319,7 +329,7 @@ export function registerBillingRoutes(bffRouter: Router) {
     }),
   );
 
-  /** Cash, bank or M-Pesa money the landlord received directly; part payments allowed. */
+  /** Cash, bank or M-Pesa money the landlord received directly; part payments & overpayments supported. */
   bffRouter.post(
     '/landlord/rent-payments/:id/record-payment',
     requireAuth,
@@ -336,18 +346,92 @@ export function registerBillingRoutes(bffRouter: Router) {
         return;
       }
       const body = getValidatedBody<z.infer<typeof recordPaymentSchema>>(req);
-      const reference = body.reference || `${body.method.toUpperCase()}-${Date.now()}`;
-      const result = await applyReceivedPayment({
+      const idempotencyKey =
+        typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'].trim().slice(0, 128) : '';
+      const existingMeta = (invoice.paymentMetadata as Record<string, unknown>) || {};
+      const priorKeys = Array.isArray(existingMeta.idempotencyKeys)
+        ? (existingMeta.idempotencyKeys as string[])
+        : [];
+      if (idempotencyKey && priorKeys.includes(idempotencyKey)) {
+        res.json({allocations: [], credit: 0, deduplicated: true});
+        return;
+      }
+
+      const extractedMpesa = body.reference ? extractMpesaCodeFromText(body.reference) : null;
+      const reference = extractedMpesa || body.reference || `${body.method.toUpperCase()}-${Date.now()}`;
+      const provider = body.method === 'mpesa' ? ('mpesa' as const) : ('manual' as const);
+      const metaPayload: Record<string, unknown> = {
+        markedBy: req.profile!.uid,
+        paymentMethod: body.method,
+        method: body.method,
+        note: `Recorded ${body.method} payment`,
+        ...(extractedMpesa ? {mpesaReceiptNumber: extractedMpesa} : {}),
+        ...(idempotencyKey ? {idempotencyKeys: [...priorKeys.slice(-19), idempotencyKey]} : {}),
+      };
+
+      // Dedupe confirmed M-Pesa codes into paybill_transactions so later CSV imports never double-credit.
+      if (extractedMpesa) {
+        await withSystemAccess(() =>
+          db
+            .insert(schema.paybillTransactions)
+            .values({
+              source: 'mpesa',
+              landlordId: invoice.landlordId,
+              platformId: invoice.platformId ?? null,
+              propertyId: invoice.propertyId,
+              tenantRef: invoice.tenantId.toLowerCase(),
+              transId: extractedMpesa,
+              amount: String(body.amount),
+              status: 'matched',
+              transTime: new Date(),
+              allocations: [{invoiceId: invoice.id, applied: body.amount}],
+              resolvedById: req.profile!.uid,
+              resolvedAt: new Date(),
+            })
+            .onConflictDoNothing(),
+        ).catch(() => {});
+      }
+
+      const first = await applyReceivedPayment({
         propertyId: invoice.propertyId,
         tenantRef: invoice.tenantId,
         amount: body.amount,
-        provider: 'manual',
+        provider,
         providerReference: reference,
         preferredInvoiceId: invoice.id,
-        metadata: {markedBy: req.profile!.uid, paymentMethod: body.method, note: `Recorded ${body.method} payment`},
+        metadata: metaPayload,
       });
-      await recordAudit(req.profile!, 'RENT_PAYMENT_RECORDED', 'rentPayment', invoice.id, {...body, allocations: result.allocations, credit: result.credit});
-      res.json(result);
+
+      const allocations = [...first.allocations];
+      let credit = first.credit;
+
+      // Carry overpayment credit forward onto upcoming invoices instead of discarding it (HIGH-07).
+      for (let month = 0; credit > 0 && month < 3; month += 1) {
+        const next = await withSystemAccess(() =>
+          chargeableInvoiceFor(property as unknown as RentableProperty, invoice.tenantId),
+        );
+        if (!next) break;
+        const carried = await applyReceivedPayment({
+          propertyId: invoice.propertyId,
+          tenantRef: invoice.tenantId,
+          amount: credit,
+          provider,
+          providerReference: reference,
+          preferredInvoiceId: next.id,
+          metadata: {...metaPayload, carriedForward: true},
+        });
+        if (carried.allocations.length === 0) break;
+        allocations.push(...carried.allocations);
+        credit = carried.credit;
+      }
+
+      await recordAudit(req.profile!, 'RENT_PAYMENT_RECORDED', 'rentPayment', invoice.id, {
+        ...body,
+        reference,
+        allocations,
+        credit,
+      });
+      res.json({allocations, credit});
     }),
   );
 
@@ -396,9 +480,25 @@ export function registerBillingRoutes(bffRouter: Router) {
     requireAuth,
     validateBody(assignTransactionSchema),
     asyncHandler(async (req, res) => {
-      const transaction = await db.query.paybillTransactions.findFirst({where: eq(schema.paybillTransactions.id, String(req.params.id))});
-      if (!transaction || transaction.status === 'matched') {
-        res.status(transaction ? 409 : 404).json({error: transaction ? 'This payment is already matched' : 'Payment not found'});
+      const {landlordIds} = await billingScope(req.profile!, req.query.accountIds);
+      const recipients = await Promise.all(landlordIds.map((id) => resolveRentRecipient(id).catch(() => null)));
+      const allowedOwners = new Set([
+        ...landlordIds,
+        ...recipients.map((r) => r?.uid).filter((id): id is string => Boolean(id)),
+      ]);
+
+      const transaction = await db.query.paybillTransactions.findFirst({
+        where: eq(schema.paybillTransactions.id, String(req.params.id)),
+      });
+      // Security (CRIT-05): Verify caller owns/manages the transaction AND it is strictly 'unmatched'
+      if (!transaction || (!req.profile!.isSuperAdmin && !allowedOwners.has(transaction.landlordId))) {
+        res.status(404).json({error: 'Payment not found'});
+        return;
+      }
+      if (transaction.status !== 'unmatched') {
+        res.status(409).json({
+          error: transaction.status === 'matched' ? 'This payment is already matched' : 'Only unmatched payments can be assigned',
+        });
         return;
       }
       const {propertyId} = getValidatedBody<z.infer<typeof assignTransactionSchema>>(req);
@@ -412,6 +512,10 @@ export function registerBillingRoutes(bffRouter: Router) {
       const result = await withSystemAccess(() =>
         reconcilePaybillTransaction(transaction, {propertyId, resolvedById: req.profile!.uid, metadata: {source: 'manual_match'}}),
       );
+      if (result.status === 'already_matched') {
+        res.status(409).json({error: 'This payment was already matched by another request'});
+        return;
+      }
       await recordAudit(req.profile!, 'PAYBILL_TRANSACTION_ASSIGNED', 'paybillTransaction', transaction.id, {propertyId});
       res.json(result);
     }),
@@ -421,10 +525,26 @@ export function registerBillingRoutes(bffRouter: Router) {
     '/landlord/paybill-transactions/:id/ignore',
     requireAuth,
     asyncHandler(async (req, res) => {
+      const {landlordIds} = await billingScope(req.profile!, req.query.accountIds);
+      const recipients = await Promise.all(landlordIds.map((id) => resolveRentRecipient(id).catch(() => null)));
+      const owners = [
+        ...new Set([...landlordIds, ...recipients.map((r) => r?.uid).filter((id): id is string => Boolean(id))]),
+      ];
       const [updated] = await db
         .update(schema.paybillTransactions)
         .set({status: 'ignored', resolvedById: req.profile!.uid, resolvedAt: new Date()})
-        .where(and(eq(schema.paybillTransactions.id, String(req.params.id)), eq(schema.paybillTransactions.status, 'unmatched'), eq(schema.paybillTransactions.landlordId, req.profile!.uid)))
+        .where(
+          and(
+            eq(schema.paybillTransactions.id, String(req.params.id)),
+            eq(schema.paybillTransactions.status, 'unmatched'),
+            req.profile!.isSuperAdmin
+              ? undefined
+              : inArray(
+                  schema.paybillTransactions.landlordId,
+                  owners.length ? owners : ['00000000-0000-0000-0000-000000000000'],
+                ),
+          ),
+        )
         .returning({id: schema.paybillTransactions.id});
       if (!updated) {
         res.status(404).json({error: 'Unmatched payment not found'});

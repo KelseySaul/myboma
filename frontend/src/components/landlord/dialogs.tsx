@@ -507,7 +507,7 @@ export interface BuildingSaveValues {
 
 type AddressResult = { label: string; latitude: number; longitude: number };
 
-/** Free OpenStreetMap address lookup (Kenya first); debounced and cancelled as the user types. */
+/** Free OpenStreetMap global address lookup; debounced and cancelled as the user types. */
 function useAddressSearch(query: string) {
   const [results, setResults] = useState<AddressResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -521,7 +521,7 @@ function useAddressSearch(query: string) {
     const timer = window.setTimeout(async () => {
       setLoading(true);
       try {
-        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=ke&accept-language=en&q=${encodeURIComponent(q)}`;
+        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=en&q=${encodeURIComponent(q)}`;
         const response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
         const rows = response.ok ? ((await response.json()) as Array<{ display_name: string; lat: string; lon: string }>) : [];
         setResults(
@@ -711,7 +711,7 @@ export function BuildingDialog({ open, onClose, building, existingUnits = [], re
         {addUnits && (
           <div className="mt-3 grid gap-3">
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Monthly rent (KES)"><input className={inputClass} type="number" inputMode="numeric" value={units.price} onChange={(e) => setUnits({ ...units, price: e.target.value })} /></Field>
+              <Field label={units.type === 'bnb' ? 'Nightly rate (KES)' : 'Monthly rent (KES)'}><input className={inputClass} type="number" inputMode="numeric" value={units.price} onChange={(e) => setUnits({ ...units, price: e.target.value })} /></Field>
               <Field label="Type">
                 <select className={inputClass} value={units.type} onChange={(e) => setUnits({ ...units, type: e.target.value as PropertyType })}>
                   <option value="residential">Home</option>
@@ -841,7 +841,7 @@ export function BulkUnitsDialog({ open, onClose, buildings, remaining, onCreate 
         </select>
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Monthly rent (KES)"><input className={inputClass} type="number" inputMode="numeric" value={values.price} onChange={(e) => setValues({ ...values, price: e.target.value })} /></Field>
+        <Field label={values.type === 'bnb' ? 'Nightly rate (KES)' : 'Monthly rent (KES)'}><input className={inputClass} type="number" inputMode="numeric" value={values.price} onChange={(e) => setValues({ ...values, price: e.target.value })} /></Field>
         <Field label="Type">
           <select className={inputClass} value={values.type} onChange={(e) => setValues({ ...values, type: e.target.value as PropertyType })}>
             <option value="residential">Home</option>

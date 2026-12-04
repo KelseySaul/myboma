@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/node';
-import {and, desc, eq, inArray, isNull, ne, sql} from 'drizzle-orm';
+import {and, asc, desc, eq, inArray, isNull, ne, notInArray, sql} from 'drizzle-orm';
 import {db, schema} from '../../db/client.ts';
 import {
   allocatePayment,
@@ -66,8 +66,10 @@ export const smsTenant = async (landlordId: string, tenantRef: string, message: 
 
 /**
  * Applies money received for a tenancy to its open invoices (the chosen invoice first, then
- * oldest due first). Invoices brought to zero go through markRentPaid (receipts, deposits,
- * notifications); the rest record a partial payment and stay open with a lower balance.
+ * oldest due first). Runs inside a DB transaction with SELECT ... FOR UPDATE row locking so
+ * concurrent partial payments can never corrupt status or silently drop tenant funds (CRIT-07).
+ * Invoices brought to zero go through markRentPaid (receipts, deposits, notifications);
+ * the rest record a partial payment and stay open with a lower balance.
  */
 export const applyReceivedPayment = async (input: {
   propertyId: string;
@@ -77,51 +79,142 @@ export const applyReceivedPayment = async (input: {
   providerReference: string;
   preferredInvoiceId?: string;
   metadata?: Record<string, unknown>;
+  receivedAt?: Date | string | null;
 }): Promise<{allocations: Allocation[]; credit: number}> => {
-  const open = await openInvoicesForTenancy(input.propertyId, input.tenantRef);
-  const result = allocatePayment(
-    input.amount,
-    open.map((invoice) => ({...invoice, dueDate: String(invoice.dueDate)})),
-    input.preferredInvoiceId,
-  );
-  const receivedAt = new Date().toISOString();
+  const parsedReceived = input.receivedAt ? new Date(input.receivedAt) : null;
+  const effectiveDate = parsedReceived && Number.isFinite(parsedReceived.getTime()) ? parsedReceived : new Date();
+  const receivedAtIso = effectiveDate.toISOString();
+  const normalizedTenant = input.tenantRef.trim().toLowerCase();
 
-  for (const allocation of result.allocations) {
-    const invoice = open.find((row) => row.id === allocation.invoiceId)!;
-    const receipt = {provider: input.provider, reference: input.providerReference, amount: allocation.applied, receivedAt};
+  const settledNotifications: Array<{invoiceId: string; reference: string}> = [];
+  const partialNotifications: Array<{invoice: RentPaymentRecord; applied: number; remaining: number}> = [];
 
-    if (allocation.settles) {
-      const {landlord, property} = await fetchPaymentContext(invoice.id);
-      const tenant = await getTenantProfileForPayment(invoice as unknown as RentPaymentRecord);
-      await markRentPaid({
-        payment: invoice as unknown as RentPaymentRecord,
-        landlord,
-        tenant,
-        property,
+  const result = await db.transaction(async (tx) => {
+    const lockedOpen = await tx
+      .select()
+      .from(schema.rentPayments)
+      .where(
+        and(
+          eq(schema.rentPayments.propertyId, input.propertyId),
+          sql`lower(${schema.rentPayments.tenantId}) = ${normalizedTenant}`,
+          inArray(schema.rentPayments.status, ['pending', 'overdue', 'verifying']),
+        ),
+      )
+      .orderBy(asc(schema.rentPayments.dueDate))
+      .for('update');
+
+    const allocationResult = allocatePayment(
+      input.amount,
+      lockedOpen.map((invoice) => ({...invoice, dueDate: String(invoice.dueDate)})),
+      input.preferredInvoiceId,
+    );
+
+    for (const allocation of allocationResult.allocations) {
+      const invoice = lockedOpen.find((row) => row.id === allocation.invoiceId)!;
+      const currentPaid = Number(invoice.amountPaid ?? 0);
+      const totalAmount = Number(invoice.amount ?? 0);
+      const newPaid = roundMoney(currentPaid + allocation.applied);
+      const settles = allocation.settles || newPaid >= totalAmount;
+      const receipt = {
         provider: input.provider,
-        providerReference: input.providerReference,
-        metadata: {...(input.metadata ?? {}), lastReceipt: receipt},
+        reference: input.providerReference,
+        amount: allocation.applied,
+        receivedAt: receivedAtIso,
+      };
+
+      if (settles) {
+        const transitioned = await tx
+          .update(schema.rentPayments)
+          .set({
+            status: 'paid',
+            paidAt: effectiveDate,
+            amountPaid: sql`${schema.rentPayments.amount}`,
+            paymentProvider: input.provider,
+            providerReference: input.providerReference,
+            paymentMetadata: sql`coalesce(${schema.rentPayments.paymentMetadata}, '{}'::jsonb)
+              || ${JSON.stringify({...(input.metadata ?? {}), lastReceipt: receipt})}::jsonb
+              || jsonb_build_object('receipts', coalesce(${schema.rentPayments.paymentMetadata} -> 'receipts', '[]'::jsonb) || ${JSON.stringify([receipt])}::jsonb)`,
+          })
+          .where(and(eq(schema.rentPayments.id, invoice.id), ne(schema.rentPayments.status, 'paid')))
+          .returning({id: schema.rentPayments.id});
+        if (transitioned.length > 0) {
+          settledNotifications.push({invoiceId: invoice.id, reference: input.providerReference});
+        }
+        continue;
+      }
+
+      await tx
+        .update(schema.rentPayments)
+        .set({
+          amountPaid: String(Math.min(totalAmount, newPaid)),
+          // Money arriving resolves a tenant's "I paid" submission back to an ordinary open invoice.
+          status: invoiceStatusForDueDate(String(invoice.dueDate)),
+          paymentMetadata: sql`coalesce(${schema.rentPayments.paymentMetadata}, '{}'::jsonb)
+            || ${JSON.stringify(input.metadata ?? {})}::jsonb
+            || jsonb_build_object('receipts', coalesce(${schema.rentPayments.paymentMetadata} -> 'receipts', '[]'::jsonb) || ${JSON.stringify([receipt])}::jsonb)`,
+        })
+        .where(and(eq(schema.rentPayments.id, invoice.id), ne(schema.rentPayments.status, 'paid')));
+
+      const remaining = roundMoney(Math.max(0, totalAmount - newPaid));
+      partialNotifications.push({
+        invoice: invoice as unknown as RentPaymentRecord,
+        applied: allocation.applied,
+        remaining,
       });
-      continue;
     }
 
-    await db
-      .update(schema.rentPayments)
-      .set({
-        amountPaid: sql`least(${schema.rentPayments.amount}, ${schema.rentPayments.amountPaid} + ${allocation.applied})`,
-        // Money arriving resolves a tenant's "I paid" submission back to an ordinary open invoice.
-        status: invoiceStatusForDueDate(String(invoice.dueDate)),
-        paymentMetadata: sql`coalesce(${schema.rentPayments.paymentMetadata}, '{}'::jsonb)
-          || jsonb_build_object('receipts', coalesce(${schema.rentPayments.paymentMetadata} -> 'receipts', '[]'::jsonb) || ${JSON.stringify([receipt])}::jsonb)`,
-      })
-      .where(and(eq(schema.rentPayments.id, invoice.id), ne(schema.rentPayments.status, 'paid')));
+    return allocationResult;
+  });
 
-    const remaining = roundMoney(invoiceBalance(invoice) - allocation.applied);
-    await notifyPartialPayment(invoice as unknown as RentPaymentRecord, allocation.applied, remaining, input.providerReference);
+  // Run deposit holds and email/SMS notifications AFTER releasing row locks.
+  for (const item of settledNotifications) {
+    try {
+      const invoiceRow = await db.query.rentPayments.findFirst({where: eq(schema.rentPayments.id, item.invoiceId)});
+      if (!invoiceRow) continue;
+      const rentPayment = invoiceRow as unknown as RentPaymentRecord;
+      const {markLeaseDepositHeld} = await import('../leases.ts');
+      const depositPortion = Number(rentPayment.depositPortion ?? 0);
+      if (rentPayment.invoiceType === 'move_in' || rentPayment.invoiceType === 'deposit' || depositPortion > 0) {
+        await markLeaseDepositHeld({
+          leaseId: rentPayment.leaseId ?? null,
+          propertyId: rentPayment.propertyId,
+          depositAmount: depositPortion > 0 ? depositPortion : undefined,
+          paymentMethod: input.provider,
+          paymentReference: item.reference,
+        }).catch((err) => Sentry.captureException(err));
+      }
+      const landlord = await db.query.users.findFirst({
+        where: eq(schema.users.uid, rentPayment.landlordId),
+        columns: {uid: true, email: true, displayName: true, phone: true, smsNotificationsEnabled: true},
+      });
+      const property = await db.query.properties.findFirst({
+        where: eq(schema.properties.id, rentPayment.propertyId),
+        columns: {id: true, title: true, unitNumber: true, location: true},
+      });
+      const tenant = await getTenantProfileForPayment(rentPayment);
+      const {notifyRentPaymentSuccess} = await import('./notify.ts');
+      if (landlord) {
+        await notifyRentPaymentSuccess({
+          payment: rentPayment,
+          tenant,
+          landlord: landlord as any,
+          property,
+          providerReference: item.reference,
+        }).catch((err) => Sentry.captureException(err));
+      }
+    } catch (error) {
+      Sentry.captureException(error);
+    }
+  }
+
+  for (const item of partialNotifications) {
+    await notifyPartialPayment(item.invoice, item.applied, item.remaining, input.providerReference);
   }
 
   return result;
 };
+
+export {cancelOrCloseOpenInvoicesOnMoveOut} from './moveOutInvoices.ts';
 
 const notifyPartialPayment = async (invoice: RentPaymentRecord, applied: number, remaining: number, reference: string) => {
   try {
@@ -229,6 +322,7 @@ export const applyLateFees = async (today = billingToday()) => {
         isNull(schema.rentPayments.lateFeeAppliedAt),
         ne(schema.users.lateFeeType, 'none'),
         eq(schema.users.status, 'active'),
+        notInArray(schema.users.subscriptionStatus, ['expired', 'suspended']),
       ),
     );
 

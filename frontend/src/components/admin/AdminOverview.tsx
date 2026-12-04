@@ -153,8 +153,11 @@ function OverviewContent({
   const available = data.properties.filter((p) => p.status === 'available').reduce((sum, p) => sum + p.count, 0);
   const openRepairs = (data.maintenance.pending ?? 0) + (data.maintenance['in-progress'] ?? 0);
   const { collectedThisMonth, collectedLastMonth } = data.rent;
+  // Suppress meaningless MoM % spikes (e.g. +2249900%) when prior month had only tiny/test amounts (< KES 1,000)
   const change =
-    collectedLastMonth > 0 ? Math.round(((collectedThisMonth - collectedLastMonth) / collectedLastMonth) * 100) : null;
+    collectedLastMonth >= 1000
+      ? Math.round(((collectedThisMonth - collectedLastMonth) / collectedLastMonth) * 100)
+      : null;
 
   const summary = [
     data.rent.overdueCount > 0
@@ -245,7 +248,7 @@ function OverviewContent({
                 <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={1.85} />
               </span>
             </div>
-            <div className="mt-2 flex items-baseline gap-1.5 sm:mt-3 sm:gap-2">
+            <div className="mt-2 flex flex-wrap items-baseline gap-1.5 sm:mt-3 sm:gap-2">
               <p className="whitespace-nowrap text-xl font-semibold tabular-nums tracking-[-0.03em] text-[#1C2B33] sm:text-[28px] dark:text-white">
                 {value}
               </p>
@@ -257,8 +260,7 @@ function OverviewContent({
                       : 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
                   }`}
                 >
-                  {delta >= 0 ? '+' : ''}
-                  {delta}%
+                  {delta > 999 ? '>+999%' : `${delta >= 0 ? '+' : ''}${delta}%`}
                 </span>
               )}
             </div>
@@ -536,8 +538,13 @@ function TrendChart({ trend, onOpenFinances }: { trend: Overview['trend']; onOpe
           </div>
         </div>
       ) : (
-        <div className="relative mt-5 h-44">
-          <div aria-hidden className="pointer-events-none absolute inset-x-0 top-2 bottom-6 flex flex-col justify-between">
+        <div className="relative mt-5 h-44 pl-10">
+          <div aria-hidden className="pointer-events-none absolute inset-y-2 left-0 bottom-6 flex w-9 flex-col justify-between text-right text-[10px] tabular-nums text-[#8A94A6]">
+            <span>{metric === 'collected' ? compactKes(max) : max}</span>
+            <span>{metric === 'collected' ? compactKes(Math.round(max / 2)) : Math.round(max / 2)}</span>
+            <span>0</span>
+          </div>
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 left-10 top-2 bottom-6 flex flex-col justify-between">
             <div className="border-b border-dashed border-[#1C2B33]/[0.07] dark:border-white/[0.07]" />
             <div className="border-b border-dashed border-[#1C2B33]/[0.07] dark:border-white/[0.07]" />
             <div className="border-b border-[#1C2B33]/[0.09] dark:border-white/[0.09]" />
@@ -557,8 +564,12 @@ function TrendChart({ trend, onOpenFinances }: { trend: Overview['trend']; onOpe
                   className="group flex h-full flex-1 flex-col items-center justify-end gap-1.5"
                 >
                   <span
-                    className={`text-[11px] font-semibold tabular-nums transition ${
-                      active ? 'text-[#1C2B33] dark:text-white' : 'text-transparent'
+                    className={`text-[10px] font-semibold tabular-nums transition sm:text-[11px] ${
+                      active
+                        ? 'text-[#1C2B33] dark:text-white'
+                        : value > 0
+                          ? 'text-[#8A94A6] dark:text-slate-500'
+                          : 'text-transparent'
                     }`}
                   >
                     {metric === 'collected' ? compactKes(value) : value}

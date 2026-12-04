@@ -36,7 +36,7 @@ export function registerTenantRoutes(bffRouter: Router) {
       const uid = req.profile!.uid;
       const email = req.profile!.email.toLowerCase();
       const tenantMatch = (column: typeof schema.properties.tenantId | typeof schema.rentPayments.tenantId) =>
-        or(eq(column, email), eq(column, uid));
+        or(sql`lower(${column}) = ${email}`, eq(column, uid));
 
       // A tenant can rent more than one unit; return all of them (newest first) and keep
       // `property` as the primary one so existing clients keep working deterministically.
@@ -179,6 +179,16 @@ export function registerTenantRoutes(bffRouter: Router) {
       if (!property || (tenantRef !== actor.email.toLowerCase() && tenantRef !== actor.id.toLowerCase())) {
         res.status(403).json({error: 'You can only file maintenance requests for your own unit'});
         return;
+      }
+
+      // Enforce landlord's live maintenanceHub subscription gate server-side
+      const owner = await db.query.users.findFirst({where: eq(schema.users.uid, property.landlordId)});
+      if (owner && !owner.isAdmin && !owner.isSuperAdmin) {
+        const entitlements = await resolveLivePlanEntitlements(owner);
+        if (!entitlements.maintenanceHub) {
+          res.status(402).json({error: 'Online repair tracking is not enabled on your landlord’s current plan.'});
+          return;
+        }
       }
 
       const [request] = await db

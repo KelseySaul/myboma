@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Banknote, BellRing, Building2, Home, Mail, Plus, UserPlus, Wrench } from 'lucide-react';
+import { invoiceBalance, nonDepositBilled, nonDepositCollected } from '../../../../shared/billing';
 import type { LandlordTab, MaintenanceRequest, Property, RentPayment } from './types';
 import { ActionButton, EmptyBlock, Panel, Skeleton, StatusPill, daysLate, isLate, kes } from './ui';
 import UnitRentBoard from './UnitRentBoard';
@@ -22,6 +23,7 @@ interface OverviewTabProps {
   onRemind: (payment: RentPayment) => void;
   onRemindAll: (payments: RentPayment[]) => void;
   onRecordCash: (payment: RentPayment) => void;
+  onRejectCash?: (payment: RentPayment) => void;
   onAssignProperty: (property: Property) => void;
   onAddProperty: () => void;
   onInviteTenant: () => void;
@@ -36,10 +38,16 @@ export default function OverviewTab(props: OverviewTabProps) {
   const now = new Date();
   const thisMonth = monthKey(now);
 
+  // Unified financial math (HIGH-09 + CRIT-09):
+  // - Counts partial + full rent collected (excluding refundable deposits)
+  // - Late rent sums remaining unpaid balance (invoiceBalance), never gross invoice total
   const month = useMemo(() => {
     const due = payments.filter((p) => monthKey(new Date(p.dueDate)) === thisMonth);
-    const expected = due.reduce((sum, p) => sum + Number(p.amount || 0), 0);
-    const collected = due.filter((p) => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const expected = due.reduce((sum, p) => sum + nonDepositBilled(p), 0);
+    const collected = due.reduce((sum, p) => {
+      const paidAmount = p.status === 'paid' ? Number(p.amount || 0) : Number(p.amountPaid || 0);
+      return sum + nonDepositCollected({ ...p, amountPaid: paidAmount });
+    }, 0);
     return { expected, collected, count: due.length };
   }, [payments, thisMonth]);
 
@@ -47,24 +55,28 @@ export default function OverviewTab(props: OverviewTabProps) {
     () => payments.filter(isLate).sort((a, b) => daysLate(b.dueDate) - daysLate(a.dueDate)),
     [payments],
   );
-  const lateTotal = late.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const lateTotal = late.reduce((sum, p) => sum + invoiceBalance(p), 0);
 
-  const occupied = properties.filter((p) => p.status !== 'available').length;
-  const vacant = properties.length - occupied;
+  const rentedCount = properties.filter((p) => p.status === 'rented').length;
+  const bookedCount = properties.filter((p) => p.status === 'booked').length;
+  const occupied = rentedCount + bookedCount;
+  const vacant = properties.filter((p) => p.status === 'available').length;
   const openRepairs = requests.filter((r) => r.status !== 'resolved');
 
-  // Rent actually received in each of the last six months (by payment date).
+  // Rent actually received in each of the last six months (partial + full, excluding refundable deposits).
   const history = useMemo(() => {
     const months = Array.from({ length: 6 }, (_, index) => {
       const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
       return { key: monthKey(date), label: date.toLocaleDateString('en-KE', { month: 'short' }), total: 0, count: 0 };
     });
     for (const payment of payments) {
-      if (payment.status !== 'paid') continue;
+      const paidVal = payment.status === 'paid' ? Number(payment.amount || 0) : Number(payment.amountPaid || 0);
+      const netRent = nonDepositCollected({ ...payment, amountPaid: paidVal });
+      if (netRent <= 0) continue;
       const key = monthKey(new Date(payment.paidAt || payment.dueDate));
       const bucket = months.find((m) => m.key === key);
       if (bucket) {
-        bucket.total += Number(payment.amount || 0);
+        bucket.total += netRent;
         bucket.count += 1;
       }
     }
@@ -120,7 +132,12 @@ export default function OverviewTab(props: OverviewTabProps) {
     {
       label: 'Occupied units',
       value: `${occupied} of ${properties.length}`,
-      note: vacant ? `${vacant} vacant` : 'Fully occupied',
+      note:
+        bookedCount > 0
+          ? `${rentedCount} rented · ${bookedCount} booked · ${vacant} vacant`
+          : vacant
+            ? `${vacant} vacant`
+            : 'Fully occupied',
       tab: 'properties',
       icon: Building2,
     },
@@ -190,7 +207,7 @@ export default function OverviewTab(props: OverviewTabProps) {
         })}
       </div>
 
-      {/* At-a-Glance Unit-by-Unit Rent Status Board */}
+      {/* At-a-Glance Unit-by-Unit Rent Status Board (sorted overdue-first) */}
       <UnitRentBoard
         compact
         properties={properties}
@@ -200,90 +217,58 @@ export default function OverviewTab(props: OverviewTabProps) {
         onRemind={props.onRemind}
         onRemindAll={props.onRemindAll}
         onRecordCash={props.onRecordCash}
+        onRejectPayment={props.onRejectCash}
         onAssign={props.onAssignProperty}
         onViewAll={() => props.onOpenTab('finances')}
       />
 
-      <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
-        <Panel
-          title="Who needs to pay"
-          action={late.length > 0 && <button type="button" onClick={() => props.onOpenTab('finances')} className="text-sm font-medium text-zinc-500 hover:text-zinc-950 dark:hover:text-white">See all</button>}
-        >
-          {late.length === 0 ? (
-            <EmptyBlock icon={<Banknote className="h-5 w-5" />} title="No late rent" body="Every invoice that is due has been paid. Reminders go out automatically before the next due date." />
-          ) : (
-            <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {late.slice(0, 5).map((payment) => (
-                <li key={payment.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{props.tenantName(payment.tenantId)}</p>
-                    <p className="truncate text-xs text-zinc-500">
-                      {props.propertyName(payment.propertyId)} · {kes(payment.amount)} ·{' '}
-                      <span className="font-medium text-red-600 dark:text-red-400">
-                        {daysLate(payment.dueDate) === 0 ? 'due today' : `${daysLate(payment.dueDate)} days late`}
-                      </span>
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 gap-2">
-                    <ActionButton size="sm" variant="secondary" loading={props.isBusy(`remind-${payment.id}`)} onClick={() => props.onRemind(payment)}>
-                      Send reminder
-                    </ActionButton>
-                    <ActionButton size="sm" loading={props.isBusy(`cash-${payment.id}`)} onClick={() => props.onRecordCash(payment)}>
-                      Record cash
-                    </ActionButton>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-
+      <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
         <Panel title="Rent received, last 6 months">
           <RentChart months={history} />
         </Panel>
-      </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Panel title="Your plan">
-          <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-lg font-semibold text-zinc-950 dark:text-white">{props.planLabel}</p>
-              <p className="text-sm text-zinc-500">
-                {properties.length} of {props.unitLimit ?? 'unlimited'} {props.unitLimit === 1 ? 'unit' : 'units'} used
-                {props.onFreePlan && ' · no buildings'}
-              </p>
-            </div>
-            {(props.onFreePlan || (props.unitLimit !== null && properties.length >= props.unitLimit)) && (
-              <ActionButton size="sm" onClick={props.onUpgrade}>Upgrade plan</ActionButton>
+        <div className="space-y-6">
+          <Panel
+            title="Repairs"
+            action={props.maintenanceEnabled && openRepairs.length > 0 && <button type="button" onClick={() => props.onOpenTab('maintenance')} className="text-sm font-medium text-zinc-500 hover:text-zinc-950 dark:hover:text-white">See all</button>}
+          >
+            {!props.maintenanceEnabled ? (
+              <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-zinc-500">Let tenants report repairs and track them until they are fixed. Included in Pro plans.</p>
+                <ActionButton size="sm" variant="secondary" onClick={props.onUpgrade}>See plans</ActionButton>
+              </div>
+            ) : openRepairs.length === 0 ? (
+              <p className="p-5 text-sm text-zinc-500">No open repair requests.</p>
+            ) : (
+              <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                {openRepairs.slice(0, 4).map((request) => (
+                  <li key={request.id} className="flex items-center justify-between gap-3 px-5 py-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-zinc-950 dark:text-white">{request.title}</p>
+                      <p className="truncate text-xs text-zinc-500">{props.propertyName(request.propertyId)}</p>
+                    </div>
+                    <StatusPill status={request.status} />
+                  </li>
+                ))}
+              </ul>
             )}
-          </div>
-        </Panel>
+          </Panel>
 
-        <Panel
-          title="Repairs"
-          action={props.maintenanceEnabled && openRepairs.length > 0 && <button type="button" onClick={() => props.onOpenTab('maintenance')} className="text-sm font-medium text-zinc-500 hover:text-zinc-950 dark:hover:text-white">See all</button>}
-        >
-          {!props.maintenanceEnabled ? (
-            <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-zinc-500">Let tenants report repairs and track them until they are fixed. Included in Pro plans.</p>
-              <ActionButton size="sm" variant="secondary" onClick={props.onUpgrade}>See plans</ActionButton>
+          <Panel title="Your plan">
+            <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-lg font-semibold text-zinc-950 dark:text-white">{props.planLabel}</p>
+                <p className="text-sm text-zinc-500">
+                  {properties.length} of {props.unitLimit ?? 'unlimited'} {props.unitLimit === 1 ? 'unit' : 'units'} used
+                  {props.onFreePlan && ' · up to 1 building'}
+                </p>
+              </div>
+              {(props.onFreePlan || (props.unitLimit !== null && properties.length >= props.unitLimit)) && (
+                <ActionButton size="sm" onClick={props.onUpgrade}>Upgrade plan</ActionButton>
+              )}
             </div>
-          ) : openRepairs.length === 0 ? (
-            <p className="p-5 text-sm text-zinc-500">No open repair requests.</p>
-          ) : (
-            <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {openRepairs.slice(0, 4).map((request) => (
-                <li key={request.id} className="flex items-center justify-between gap-3 px-5 py-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-zinc-950 dark:text-white">{request.title}</p>
-                    <p className="truncate text-xs text-zinc-500">{props.propertyName(request.propertyId)}</p>
-                  </div>
-                  <StatusPill status={request.status} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
+          </Panel>
+        </div>
       </div>
     </div>
   );

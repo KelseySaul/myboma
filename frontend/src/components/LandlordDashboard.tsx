@@ -22,6 +22,7 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   markRentPaymentManual,
+  rejectRentPaymentManual,
   type MoveOutSettlementPayload,
   provisionUser,
   removeCaretaker,
@@ -37,7 +38,7 @@ import {
   updateProperty,
 } from '../lib/api';
 import { logAudit } from '../lib/audit';
-import { queryKeys, useLandlordDashboard } from '../lib/queries';
+import { queryKeys, useLandlordDashboard, useSubscriptionPlans } from '../lib/queries';
 import type { UserProfile } from '../App';
 import OverviewTab from './landlord/OverviewTab';
 import PropertiesTab from './landlord/PropertiesTab';
@@ -122,7 +123,8 @@ export default function LandlordDashboard({
   const selectedAccountIds = superAdminAccountIds ?? [];
   const needsAccountSelection = isSuperAdminScoped && selectedAccountIds.length === 0;
   const shouldSyncOwnInvoices = !isSuperAdminScoped || selectedAccountIds.includes(profile.uid);
-  const features = useMemo(() => getSubscriptionFeatures(profile), [profile.subscriptionPlan, profile.role]);
+  const { data: livePlans } = useSubscriptionPlans();
+  const features = useMemo(() => getSubscriptionFeatures(profile, livePlans), [profile.subscriptionPlan, profile.role, livePlans]);
   const isPlatformAdmin = Boolean(profile.isAdmin || profile.isSuperAdmin);
   // Free plan allows up to 2 units and 1 building; paid plans scale up to unlimited.
   const onFreePlan = isFreePlan(profile.subscriptionPlan) && !isPlatformAdmin;
@@ -262,10 +264,6 @@ export default function LandlordDashboard({
     ? (activeTab as LandlordTab)
     : 'dashboard';
 
-  useEffect(() => {
-    if (activeTab === 'maintenance' && !features.maintenanceHub) setActiveTab('dashboard');
-  }, [activeTab, features.maintenanceHub, setActiveTab]);
-
   /* Actions ------------------------------------------------------------------ */
 
   const openAddProperty = () => {
@@ -354,6 +352,26 @@ export default function LandlordDashboard({
           await syncRentInvoices().catch(() => undefined);
           await refresh();
           toast.success(isVerifying ? 'Payment confirmed' : 'Payment recorded');
+        });
+      },
+    });
+  };
+
+  const rejectCash = (payment: RentPayment) => {
+    const submittedReceipt =
+      typeof payment.paymentMetadata?.submittedReceipt === 'string'
+        ? payment.paymentMetadata.submittedReceipt
+        : null;
+    setConfirm({
+      title: 'Reject payment reference',
+      body: `Reject ${tenantName(payment.tenantId)}'s submitted proof${submittedReceipt ? ` (${submittedReceipt})` : ''}? The invoice will reopen so the tenant can submit the correct M-Pesa code or bank reference.`,
+      confirmLabel: 'Reject submission',
+      danger: true,
+      action: async () => {
+        await run(`reject-${payment.id}`, async () => {
+          await rejectRentPaymentManual(payment.id, 'Payment could not be verified in landlord account');
+          await refresh();
+          toast.success('Submission rejected — tenant notified to resubmit');
         });
       },
     });
@@ -618,16 +636,49 @@ export default function LandlordDashboard({
     toast.success(`${email} can now help manage ${managerFor.title}`);
   };
 
-  const setRequestStatus = (request: MaintenanceRequest, status: MaintenanceRequest['status']) =>
+  const setRequestStatus = (request: MaintenanceRequest, status: MaintenanceRequest['status'], resolutionNotes?: string) =>
     run(`req-${request.id}`, async () => {
       try {
-        await updateMaintenanceRequestStatus(request.id, status);
+        await updateMaintenanceRequestStatus(
+          request.id,
+          status,
+          resolutionNotes !== undefined ? resolutionNotes.trim() || null : undefined,
+        );
         await refresh();
-        toast.success(status === 'resolved' ? 'Marked as fixed. The tenant has been told.' : 'Status updated');
+        toast.success(
+          status === 'resolved'
+            ? 'Marked as fixed. The tenant has been told.'
+            : status === request.status
+              ? 'Update note saved for the tenant.'
+              : 'Status updated',
+        );
       } catch (err: any) {
         toast.error(err.message || 'Could not update the request');
       }
     });
+
+  const findOpenInvoiceForTenant = (tenant: Tenant) =>
+    payments
+      .filter((p) => String(p.tenantId).toLowerCase() === tenant.email.toLowerCase() && p.status !== 'paid')
+      .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())[0] ?? null;
+
+  const remindTenant = (tenant: Tenant) => {
+    const invoice = findOpenInvoiceForTenant(tenant);
+    if (!invoice) {
+      toast.info(`${tenant.name || tenant.email} has no unpaid invoices.`);
+      return;
+    }
+    void remind(invoice);
+  };
+
+  const recordTenantPayment = (tenant: Tenant) => {
+    const invoice = findOpenInvoiceForTenant(tenant);
+    if (!invoice) {
+      toast.info(`${tenant.name || tenant.email} has no unpaid invoices.`);
+      return;
+    }
+    recordCash(invoice);
+  };
 
   const invalidateUnread = () => queryClient.invalidateQueries({ queryKey: queryKeys.unreadCountAll() });
 
@@ -712,6 +763,7 @@ export default function LandlordDashboard({
               onRemind={remind}
               onRemindAll={remindAll}
               onRecordCash={recordCash}
+              onRejectCash={rejectCash}
               onAssignProperty={openAssignForProperty}
               onAddProperty={openAddProperty}
               onInviteTenant={() => setInviteOpen(true)}
@@ -753,11 +805,15 @@ export default function LandlordDashboard({
               onRemove={removeTenant}
               onCompleteDepositRefund={setRefundLeaseTarget}
               onEditLeaseTerms={(lease, label) => setLeaseTerms({ lease, label })}
+              onRemindTenant={remindTenant}
+              onRecordTenantPayment={recordTenantPayment}
             />
           )}
 
           {tab === 'caretakers' && (
             <TeamTab
+              enabled={features.caretakerAccess || isPlatformAdmin}
+              onUpgrade={() => setUpgradeOpen(true)}
               caretakers={caretakers}
               pendingCaretakerInvites={pendingCaretakerInvites}
               reports={caretakerReports}
@@ -801,8 +857,10 @@ export default function LandlordDashboard({
               onRemind={remind}
               onRemindAll={remindAll}
               onRecordCash={recordCash}
+              onRejectCash={rejectCash}
               onAssignProperty={openAssignForProperty}
               onRecordExpense={() => setExpenseOpen(true)}
+              onOpenSettings={() => setActiveTab('settings')}
             />
           )}
 
@@ -825,6 +883,7 @@ export default function LandlordDashboard({
               onMarkRead={markRead}
               onMarkAllRead={markAllRead}
               onDelete={removeNotification}
+              onOpenTab={(next) => setActiveTab(next)}
             />
           )}
         </>

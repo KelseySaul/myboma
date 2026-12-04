@@ -1,11 +1,12 @@
 import { useState, type FormEvent, type MouseEvent, type TouchEvent } from 'react';
 import { format, differenceInCalendarDays, parseISO } from 'date-fns';
-import { Bookmark, CheckCircle2, ChevronLeft, ChevronRight, Heart, Home, Loader2, MapPin, X } from 'lucide-react';
+import { BadgeCheck, Bookmark, CheckCircle2, ChevronLeft, ChevronRight, Heart, Home, Loader2, MapPin, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { submitEnquiry } from '../../lib/api';
 import { resolveMediaUrl } from '../../lib/fileUrl';
-import { TYPE_LABELS, formatKes, priceUnit, type Listing } from './types';
+import { formatDisplayMoney, normalizeDisplayText, useDisplayCurrency } from '../../lib/currency';
+import { TYPE_LABELS, priceUnit, type Listing } from './types';
 
 interface Prefill {
   name?: string;
@@ -139,6 +140,9 @@ function ListingDetail({
   onToggleLike?: (event: MouseEvent, id: string) => void;
   onToggleSave?: (event: MouseEvent, id: string) => void;
 }) {
+  const [currency] = useDisplayCurrency();
+  const displayTitle = normalizeDisplayText(listing.title);
+  const displayLocation = normalizeDisplayText(listing.location);
   const isBnb = listing.type === 'bnb';
   const today = format(new Date(), 'yyyy-MM-dd');
   const [name, setName] = useState(prefill?.name ?? '');
@@ -212,15 +216,21 @@ function ListingDetail({
 
       <div className="space-y-6 p-5 sm:p-7">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-500">{TYPE_LABELS[listing.type] ?? listing.type}</p>
-          <DialogTitle className="mt-1.5 text-xl font-bold leading-tight text-zinc-950 dark:text-white sm:text-2xl">{listing.title}</DialogTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-500">{TYPE_LABELS[listing.type] ?? listing.type}</p>
+            <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300">
+              <BadgeCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              Verified Direct
+            </span>
+          </div>
+          <DialogTitle className="mt-1.5 text-xl font-bold leading-tight text-zinc-950 dark:text-white sm:text-2xl">{displayTitle}</DialogTitle>
           <DialogDescription className="mt-1.5 flex items-center gap-1.5 text-sm text-zinc-500">
             <MapPin className="h-4 w-4 shrink-0" />
-            {listing.location}
+            {displayLocation}
           </DialogDescription>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <p className="text-2xl font-bold tabular-nums text-zinc-950 dark:text-white">
-              {formatKes(listing.price)}
+              {formatDisplayMoney(listing.price, currency)}
               <span className="ml-1.5 text-sm font-normal text-zinc-500">per {priceUnit(listing.type)}</span>
             </p>
             {(onToggleSave || onToggleLike) && (
@@ -306,7 +316,7 @@ function ListingDetail({
                   ) : (
                     nights > 0 && (
                       <p className="col-span-2 text-xs text-zinc-500">
-                        {nights} {nights === 1 ? 'night' : 'nights'} · about {formatKes(nights * listing.price)}
+                        {nights} {nights === 1 ? 'night' : 'nights'} · about {formatDisplayMoney(nights * listing.price, currency)}
                       </p>
                     )
                   )}

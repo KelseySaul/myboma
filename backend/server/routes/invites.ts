@@ -22,13 +22,15 @@ const acceptInviteSchema = z
   .object({
     token: z.string().min(20).max(100),
     name: z.string().trim().min(2).max(120),
-    phone: z
-      .string()
-      .trim()
-      .max(20)
-      .regex(/^\+?[\d\s]*$/, 'Phone number can only contain digits')
-      .optional()
-      .or(z.literal('')),
+    phone: z.preprocess(
+      (value) => (typeof value === 'string' ? value.trim().replace(/[\s\-().]/g, '') : value),
+      z
+        .string()
+        .max(20)
+        .regex(/^\+?\d{7,15}$/, 'Phone number must contain 7–15 digits')
+        .optional()
+        .or(z.literal('')),
+    ),
     password: z.string().min(8).max(128),
   })
   .strict();

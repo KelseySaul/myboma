@@ -6,6 +6,8 @@ import {
   agingBucket,
   invoiceBalance,
   invoiceLines,
+  nonDepositBilled,
+  nonDepositCollected,
   roundMoney,
   toCsv,
   type AgingBucket,
@@ -94,7 +96,7 @@ const arrearsRows = (p: Portfolio) =>
     })
     .sort((a, b) => b.daysOverdue - a.daysOverdue);
 
-/** Billed vs collected per month for invoices due in the period. */
+/** Billed vs collected per month for invoices due in the period (excluding refundable deposits). */
 const collectionRows = (p: Portfolio) => {
   const byMonth = new Map<string, {month: string; billed: number; collected: number; invoices: number}>();
   for (const invoice of p.invoices) {
@@ -102,8 +104,8 @@ const collectionRows = (p: Portfolio) => {
     if (due < p.from || due > p.to) continue;
     const month = due.slice(0, 7);
     const row = byMonth.get(month) ?? {month, billed: 0, collected: 0, invoices: 0};
-    row.billed = roundMoney(row.billed + Number(invoice.amount));
-    row.collected = roundMoney(row.collected + Number(invoice.amountPaid));
+    row.billed = roundMoney(row.billed + nonDepositBilled(invoice));
+    row.collected = roundMoney(row.collected + nonDepositCollected(invoice));
     row.invoices += 1;
     byMonth.set(month, row);
   }
@@ -112,7 +114,7 @@ const collectionRows = (p: Portfolio) => {
     .map((row) => ({...row, outstanding: roundMoney(row.billed - row.collected), rate: row.billed > 0 ? Math.round((row.collected / row.billed) * 1000) / 10 : 0}));
 };
 
-/** Owner statement: per unit, what was billed and collected in the period, less expenses. */
+/** Owner statement: per unit, what was billed and collected in the period (excluding refundable deposits), less expenses. */
 const statementRows = (p: Portfolio) => {
   const rows = new Map<string, {propertyId: string; owner: string; unit: string; billed: number; collected: number; expenses: number}>();
   const rowFor = (propertyId: string) => {
@@ -128,8 +130,8 @@ const statementRows = (p: Portfolio) => {
     const due = String(invoice.dueDate);
     if (due < p.from || due > p.to) continue;
     const row = rowFor(invoice.propertyId);
-    row.billed = roundMoney(row.billed + Number(invoice.amount));
-    row.collected = roundMoney(row.collected + Number(invoice.amountPaid));
+    row.billed = roundMoney(row.billed + nonDepositBilled(invoice));
+    row.collected = roundMoney(row.collected + nonDepositCollected(invoice));
   }
   let unallocatedExpenses = 0;
   for (const expense of p.expenses) {
@@ -180,20 +182,22 @@ export function registerReportRoutes(bffRouter: Router) {
       const collected = roundMoney(collections.reduce((s, r) => s + r.collected, 0));
       const expenses = roundMoney(portfolio.expenses.reduce((s, e) => s + Number(e.amount), 0));
       const letUnits = rentRoll.filter((r) => r.status === 'rented').length;
+      // Arrears today strictly counts past-due invoices (daysOverdue > 0), excluding future pre-issued bills.
+      const overdueOnly = arrears.filter((row) => row.daysOverdue > 0);
       res.json({
         period: {from: portfolio.from, to: portfolio.to},
         totals: {
           billed,
           collected,
           collectionRate: billed > 0 ? Math.round((collected / billed) * 1000) / 10 : 0,
-          arrears: roundMoney(arrears.reduce((s, r) => s + r.balance, 0)),
+          arrears: roundMoney(overdueOnly.reduce((s, r) => s + r.balance, 0)),
           expenses,
           net: roundMoney(collected - expenses),
           units: rentRoll.length,
           occupancy: rentRoll.length ? Math.round((letUnits / rentRoll.length) * 1000) / 10 : 0,
         },
         aging,
-        arrears: arrears.slice(0, 200),
+        arrears: overdueOnly.slice(0, 200),
         collections,
         statement,
       });

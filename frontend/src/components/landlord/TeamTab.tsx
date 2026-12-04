@@ -23,6 +23,8 @@ const REPORT_BADGE: Record<string, string> = {
 };
 
 interface TeamTabProps {
+  enabled?: boolean;
+  onUpgrade?: () => void;
   caretakers: CaretakerMember[];
   pendingCaretakerInvites: Invitation[];
   reports: CaretakerReport[];
@@ -38,6 +40,8 @@ interface TeamTabProps {
 }
 
 export default function TeamTab({
+  enabled = true,
+  onUpgrade,
   caretakers,
   pendingCaretakerInvites,
   reports,
@@ -158,6 +162,19 @@ export default function TeamTab({
 
   const openReportsCount = reports.filter((r) => r.status === 'open').length;
 
+  if (!enabled) {
+    return (
+      <Panel>
+        <EmptyBlock
+          icon={<Wrench className="h-5 w-5" />}
+          title="Caretaker access is included on Pro plans"
+          body="Invite on-site caretakers to handle repairs, log water meter readings, and file inspection reports without seeing your payout settings or rent ledger."
+          action={onUpgrade ? <ActionButton onClick={onUpgrade}>See plans</ActionButton> : undefined}
+        />
+      </Panel>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -225,7 +242,7 @@ export default function TeamTab({
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {ct.phone && (
                       <a
                         href={`tel:${ct.phone}`}
@@ -383,6 +400,16 @@ export default function TeamTab({
                               onClick={() => onUpdateReport(rep, 'acknowledged', noteVal)}
                             >
                               Acknowledge
+                            </ActionButton>
+                          )}
+                          {rep.status === 'acknowledged' && noteVal.trim() !== (rep.landlordNotes ?? '').trim() && (
+                            <ActionButton
+                              size="sm"
+                              variant="secondary"
+                              loading={isBusy(`report-${rep.id}`)}
+                              onClick={() => onUpdateReport(rep, 'acknowledged', noteVal)}
+                            >
+                              Save reply
                             </ActionButton>
                           )}
                           {rep.status !== 'resolved' ? (

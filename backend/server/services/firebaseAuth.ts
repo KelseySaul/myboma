@@ -77,12 +77,13 @@ export class FirebaseTokenError extends Error {
 
 /** Normalizes Kenya / international phone numbers to E.164 (+254...) and comparable variants. */
 export const normalizePhoneNumber = (raw: string): string | null => {
-  const cleaned = raw.replace(/[\s\-()]/g, '').trim();
+  const cleaned = raw.replace(/[\s\-().]/g, '').trim();
   if (!cleaned) return null;
   if (/^\+\d{9,15}$/.test(cleaned)) return cleaned;
   if (/^0(7|1)\d{8}$/.test(cleaned)) return `+254${cleaned.slice(1)}`;
+  if (/^(7|1)\d{8}$/.test(cleaned)) return `+254${cleaned}`;
   if (/^254(7|1)\d{8}$/.test(cleaned)) return `+${cleaned}`;
-  if (/^\d{9,15}$/.test(cleaned)) return `+${cleaned}`;
+  if (/^\d{10,15}$/.test(cleaned)) return `+${cleaned}`;
   return null;
 };
 

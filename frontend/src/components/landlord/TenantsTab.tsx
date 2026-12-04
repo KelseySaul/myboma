@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Download, MoreVertical, Send, ShieldCheck, Trash2, UserMinus, UserPlus, Users } from 'lucide-react';
+import { Bell, CheckCircle2, Download, FileEdit, MoreVertical, Send, ShieldCheck, Trash2, UserMinus, UserPlus, Users, Wallet } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import type { Lease, Tenant } from './types';
@@ -20,6 +20,8 @@ interface TenantsTabProps {
   onRemove: (tenant: Tenant) => void;
   onCompleteDepositRefund?: (lease: Lease) => void;
   onEditLeaseTerms?: (lease: Lease, tenantLabel: string) => void;
+  onRemindTenant?: (tenant: Tenant) => void;
+  onRecordTenantPayment?: (tenant: Tenant) => void;
 }
 
 const csvCell = (value: unknown) => {
@@ -41,6 +43,8 @@ export default function TenantsTab({
   onRemove,
   onCompleteDepositRefund,
   onEditLeaseTerms,
+  onRemindTenant,
+  onRecordTenantPayment,
 }: TenantsTabProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -153,11 +157,32 @@ export default function TenantsTab({
                       </div>
                       <p className="truncate text-xs text-zinc-500">{tenant.email}{tenant.phone && ` · ${tenant.phone}`}</p>
                     </div>
-                    <TenantMenu tenant={tenant} onResend={onResend} onAssign={onAssign} onUnassign={onUnassign} onRemove={onRemove} className="md:hidden" />
+                    <TenantMenu
+                      tenant={tenant}
+                      onResend={onResend}
+                      onAssign={onAssign}
+                      onUnassign={onUnassign}
+                      onRemove={onRemove}
+                      onEditLeaseTerms={onEditLeaseTerms}
+                      className="md:hidden"
+                    />
                   </div>
-                  <p className="text-sm text-zinc-700 dark:text-zinc-300">
-                    {tenant.units.length ? tenant.units.map((u) => u.title).join(', ') : <span className="text-zinc-400">No unit assigned</span>}
-                  </p>
+                  <div className="text-sm text-zinc-700 dark:text-zinc-300">
+                    {tenant.units.length ? (
+                      tenant.units.map((u) => u.title).join(', ')
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <span className="text-zinc-400">No unit assigned</span>
+                        <button
+                          type="button"
+                          onClick={() => onAssign(tenant)}
+                          className="rounded-lg border border-zinc-200 px-2 py-0.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                        >
+                          Assign unit
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <p className="text-sm text-zinc-700 dark:text-zinc-300">
                     {tenant.lease ? (
                       <>
@@ -166,15 +191,6 @@ export default function TenantsTab({
                           Due on day {tenant.lease.dueDay}
                           {Number(tenant.lease.escalationPercent || 0) > 0 && tenant.lease.nextEscalationDate && (
                             <> · +{tenant.lease.escalationPercent}% on {shortDate(tenant.lease.nextEscalationDate)}</>
-                          )}
-                          {onEditLeaseTerms && (
-                            <button
-                              type="button"
-                              className="ml-1.5 font-medium text-violet-700 hover:underline dark:text-violet-300"
-                              onClick={() => onEditLeaseTerms(tenant.lease!, `${tenant.name || tenant.email} · ${tenant.units.map((u) => u.title).join(', ')}`)}
-                            >
-                              Edit terms
-                            </button>
                           )}
                         </span>
                         {Number(tenant.lease.depositAmount || 0) > 0 && (
@@ -194,14 +210,46 @@ export default function TenantsTab({
                       <span className="text-zinc-400">—</span>
                     )}
                   </p>
-                  <p className={`text-sm font-semibold tabular-nums md:text-right ${tenant.balance > 0 ? 'text-zinc-950 dark:text-white' : 'text-zinc-400'}`}>
-                    {tenant.balance > 0 ? kes(tenant.balance) : 'Paid up'}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 md:flex-col md:items-end">
+                    <p className={`text-sm font-semibold tabular-nums ${tenant.balance > 0 ? 'text-zinc-950 dark:text-white' : 'text-zinc-400'}`}>
+                      {tenant.balance > 0 ? kes(tenant.balance) : 'Paid up'}
+                    </p>
+                    {tenant.balance > 0 && (onRemindTenant || onRecordTenantPayment) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {onRemindTenant && (
+                          <ActionButton
+                            size="sm"
+                            variant="secondary"
+                            icon={<Bell className="h-3.5 w-3.5" />}
+                            onClick={() => onRemindTenant(tenant)}
+                          >
+                            Remind
+                          </ActionButton>
+                        )}
+                        {onRecordTenantPayment && (
+                          <ActionButton
+                            size="sm"
+                            icon={<Wallet className="h-3.5 w-3.5" />}
+                            onClick={() => onRecordTenantPayment(tenant)}
+                          >
+                            Record
+                          </ActionButton>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <div className="hidden items-center gap-1 md:flex">
                     {!tenant.hasAccount && (
                       <ActionButton size="sm" variant="ghost" loading={isBusy(`resend-${tenant.email}`)} icon={<Send className="h-4 w-4" />} onClick={() => onResend(tenant)} aria-label="Resend invite" />
                     )}
-                    <TenantMenu tenant={tenant} onResend={onResend} onAssign={onAssign} onUnassign={onUnassign} onRemove={onRemove} />
+                    <TenantMenu
+                      tenant={tenant}
+                      onResend={onResend}
+                      onAssign={onAssign}
+                      onUnassign={onUnassign}
+                      onRemove={onRemove}
+                      onEditLeaseTerms={onEditLeaseTerms}
+                    />
                   </div>
                 </li>
               ))}
@@ -266,12 +314,13 @@ export default function TenantsTab({
   );
 }
 
-function TenantMenu({ tenant, onResend, onAssign, onUnassign, onRemove, className = '' }: {
+function TenantMenu({ tenant, onResend, onAssign, onUnassign, onRemove, onEditLeaseTerms, className = '' }: {
   tenant: Tenant;
   onResend: (t: Tenant) => void;
   onAssign: (t: Tenant) => void;
   onUnassign: (t: Tenant) => void;
   onRemove: (t: Tenant) => void;
+  onEditLeaseTerms?: (lease: Lease, tenantLabel: string) => void;
   className?: string;
 }) {
   return (
@@ -280,6 +329,11 @@ function TenantMenu({ tenant, onResend, onAssign, onUnassign, onRemove, classNam
       <DropdownMenuContent align="end">
         {!tenant.hasAccount && <DropdownMenuItem onClick={() => onResend(tenant)}><Send className="h-4 w-4" /> Resend invite</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => onAssign(tenant)}><UserPlus className="h-4 w-4" /> Assign to a unit</DropdownMenuItem>
+        {tenant.lease && onEditLeaseTerms && (
+          <DropdownMenuItem onClick={() => onEditLeaseTerms(tenant.lease!, `${tenant.name || tenant.email} · ${tenant.units.map((u) => u.title).join(', ')}`)}>
+            <FileEdit className="h-4 w-4" /> Edit lease terms
+          </DropdownMenuItem>
+        )}
         {tenant.units.length > 0 && <DropdownMenuItem onClick={() => onUnassign(tenant)}><UserMinus className="h-4 w-4" /> Move out</DropdownMenuItem>}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => onRemove(tenant)} className="text-red-600"><Trash2 className="h-4 w-4" /> Remove tenant</DropdownMenuItem>

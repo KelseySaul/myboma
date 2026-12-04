@@ -26,6 +26,7 @@ export interface MaintenanceRequest {
   description: string;
   status: 'pending' | 'in-progress' | 'resolved';
   priority: 'low' | 'medium' | 'high' | 'urgent';
+  resolutionNotes?: string | null;
   createdAt: string;
 }
 
@@ -167,9 +168,7 @@ export const REPAIR_STATUS_LABELS: Record<MaintenanceRequest['status'], string> 
 };
 
 const receiptReference = (payment: RentPayment) =>
-  payment.providerReference?.toLowerCase().startsWith('manual-')
-    ? `MANUAL-${payment.providerReference.split('-').pop()}`
-    : payment.providerReference || payment.id;
+  `MB-RENT-${payment.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`;
 
 const PROVIDER_LABELS: Record<string, string> = {
   mpesa: 'M-Pesa prompt',
@@ -211,8 +210,14 @@ export function downloadRentReceipt(payment: RentPayment, tenantName: string, te
   const home = propertyTitle || 'Your home';
   const deposit = Math.max(0, Math.min(Number(payment.depositPortion) || 0, payment.amount));
   const month = new Date(payment.dueDate).toLocaleDateString('en-KE', { month: 'long', year: 'numeric' });
-  const items =
-    payment.invoiceType === 'deposit'
+  const storedLines = Array.isArray(payment.lineItems) && payment.lineItems.length > 0 ? payment.lineItems : null;
+  const items = storedLines
+    ? storedLines.map((line) => ({
+        description: line.description || line.kind,
+        detail: home,
+        amount: Number(line.amount || 0),
+      }))
+    : payment.invoiceType === 'deposit'
       ? [{ description: 'Security deposit', detail: home, amount: payment.amount }]
       : deposit > 0
         ? [

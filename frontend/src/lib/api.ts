@@ -46,6 +46,12 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
     throw new Error('You must be signed in to continue.');
   }
 
+  const method = (options.method || 'GET').toUpperCase();
+  const isImpersonationControl = path === '/session' || path.startsWith('/admin/impersonation/');
+  if (impersonatedUserId && !isImpersonationControl && method !== 'GET' && method !== 'HEAD') {
+    throw new Error('Impersonation is read-only. Exit impersonation to make changes.');
+  }
+
   const response = await fetch(`${apiBaseUrl()}${clientPrefix()}${path}`, {
     ...options,
     // Web sends the Better-Auth session cookie automatically; native has no
@@ -54,10 +60,8 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
     headers: {
       'Content-Type': 'application/json',
       ...(token ? {Authorization: `Bearer ${token}`} : {}),
-      // Never on /session: that call must keep returning the admin's own identity.
-      ...(impersonatedUserId && path !== '/session' && (!options.method || options.method === 'GET')
-        ? {'X-Impersonate-User': impersonatedUserId}
-        : {}),
+      // Always attach X-Impersonate-User on non-control calls so the server enforces read-only too.
+      ...(impersonatedUserId && !isImpersonationControl ? {'X-Impersonate-User': impersonatedUserId} : {}),
       ...(options.headers || {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -84,6 +88,9 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
 /** Uploads a file to Cloudflare R2 via the server (replaces supabase.storage). `subpath`
  * mirrors the old bucket's optional `${uid}/platforms/${platformId}/...` nesting. */
 export const uploadFile = async (file: File | Blob, fileName: string, subpath?: string): Promise<{url: string}> => {
+  if (impersonatedUserId) {
+    throw new Error('Impersonation is read-only. Exit impersonation to upload files.');
+  }
   const isNative = Capacitor.isNativePlatform();
   const token = isNative ? getStoredToken() : null;
 
@@ -482,10 +489,24 @@ export const deleteUserAccount = (uid: string) =>
     method: 'DELETE',
   });
 
-export const markRentPaymentManual = (paymentId: string, note?: string) =>
-  bffRequest<{status: string; paymentId: string}>(`/rent-payments/${paymentId}/mark-manual`, {
+export const markRentPaymentManual = (
+  paymentId: string,
+  note?: string,
+  options?: {amount?: number; method?: 'mpesa' | 'bank' | 'cash'},
+) =>
+  bffRequest<{status: string; paymentId: string; submittedAmount?: number}>(`/rent-payments/${paymentId}/mark-manual`, {
     method: 'POST',
-    body: {note},
+    body: {
+      ...(note !== undefined ? {note} : {}),
+      ...(options?.amount !== undefined ? {amount: options.amount} : {}),
+      ...(options?.method !== undefined ? {method: options.method} : {}),
+    },
+  });
+
+export const rejectRentPaymentManual = (paymentId: string, reason?: string) =>
+  bffRequest<{status: string; paymentId: string}>(`/rent-payments/${paymentId}/reject-manual`, {
+    method: 'POST',
+    body: reason ? {reason} : {},
   });
 
 export const sendRentReminder = (rentPaymentId: string) =>

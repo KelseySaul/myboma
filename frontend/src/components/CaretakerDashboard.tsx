@@ -310,7 +310,15 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
                           {propertyLabel(req.propertyId) || 'Unit'} · {req.tenantName || req.tenantEmail || 'Tenant'} · {shortDate(req.createdAt)}
                         </p>
                       </div>
-                      <ActionButton size="sm" variant="secondary" onClick={() => setActiveTab('repairs')}>
+                      <ActionButton
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setRepairFilter('all');
+                          setRepairSearch(req.title || '');
+                          setActiveTab('repairs');
+                        }}
+                      >
                         Respond
                       </ActionButton>
                     </li>
@@ -432,7 +440,17 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
                               {propertyLabel(request.propertyId) || 'Unit'}
                               {' · '}
                               {request.tenantName || request.tenantEmail || 'Tenant'}
-                              {request.tenantPhone ? ` (${request.tenantPhone})` : ''}
+                              {request.tenantPhone && (
+                                <>
+                                  {' · '}
+                                  <a
+                                    href={`tel:${request.tenantPhone.replace(/[^\d+]/g, '')}`}
+                                    className="font-medium text-zinc-800 underline underline-offset-2 hover:text-zinc-950 dark:text-zinc-200"
+                                  >
+                                    {request.tenantPhone}
+                                  </a>
+                                </>
+                              )}
                               {' · '}
                               {shortDate(request.createdAt)}
                             </p>
@@ -456,6 +474,16 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
                                 onClick={() => handleRespond(request, 'in-progress')}
                               >
                                 Start work
+                              </ActionButton>
+                            )}
+                            {request.status === 'in-progress' && (
+                              <ActionButton
+                                size="sm"
+                                variant="secondary"
+                                loading={isBusy(`req-${request.id}`)}
+                                onClick={() => handleRespond(request, 'in-progress')}
+                              >
+                                Save note
                               </ActionButton>
                             )}
                             {request.status !== 'resolved' ? (
@@ -599,7 +627,11 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
             properties={properties as Property[]}
             buildings={buildings as Building[]}
             propertyName={(id) => propertyLabel(id) ?? 'Unit'}
-            tenantName={(ref) => ref}
+            tenantName={(ref) => {
+              const lower = String(ref || '').toLowerCase();
+              const match = requests.find((r: any) => String(r.tenantEmail || '').toLowerCase() === lower);
+              return match?.tenantName || (lower.includes('@') ? lower.split('@')[0] : ref || 'Tenant');
+            }}
             onChanged={refresh}
           />
         </div>

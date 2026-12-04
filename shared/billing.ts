@@ -66,6 +66,37 @@ export const monthlyInvoiceLines = (rent: number, recurring: RecurringCharge[] |
 export const invoiceBalance = (invoice: {amount: number | string; amountPaid?: number | string | null}) =>
   Math.max(0, roundMoney(Number(invoice.amount) - Number(invoice.amountPaid ?? 0)));
 
+/** Refundable security deposit portion carried on an invoice (trust liability, never rental income). */
+export const invoiceDepositPortion = (invoice: {
+  amount?: number | string | null;
+  depositPortion?: number | string | null;
+  invoiceType?: string | null;
+}) => {
+  const total = Math.max(0, Number(invoice.amount ?? 0));
+  if (invoice.invoiceType === 'deposit') return roundMoney(total);
+  return roundMoney(Math.max(0, Math.min(total, Number(invoice.depositPortion ?? 0))));
+};
+
+/** Rental/service income billed on an invoice, excluding refundable security deposits. */
+export const nonDepositBilled = (invoice: {
+  amount?: number | string | null;
+  depositPortion?: number | string | null;
+  invoiceType?: string | null;
+}) => Math.max(0, roundMoney(Number(invoice.amount ?? 0) - invoiceDepositPortion(invoice)));
+
+/** Rental/service cash collected on an invoice, protecting refundable deposits first. */
+export const nonDepositCollected = (invoice: {
+  amount?: number | string | null;
+  amountPaid?: number | string | null;
+  depositPortion?: number | string | null;
+  invoiceType?: string | null;
+}) => {
+  const paid = Math.max(0, Number(invoice.amountPaid ?? 0));
+  if (invoice.invoiceType === 'deposit') return 0;
+  const deposit = Math.max(0, Number(invoice.depositPortion ?? 0));
+  return Math.max(0, roundMoney(paid - Math.min(deposit, paid)));
+};
+
 export interface AllocatableInvoice {
   id: string;
   dueDate: string;
@@ -169,17 +200,29 @@ export interface LateFeePolicy {
  */
 export const lateFeeFor = (
   policy: LateFeePolicy | null | undefined,
-  invoice: {amount: number | string; amountPaid?: number | string | null; status: string; dueDate: string; lineItems?: unknown},
+  invoice: {
+    amount: number | string;
+    amountPaid?: number | string | null;
+    depositPortion?: number | string | null;
+    invoiceType?: string | null;
+    status: string;
+    dueDate: string;
+    lineItems?: unknown;
+  },
   daysOverdue: number,
 ) => {
   if (!policy || policy.type === 'none' || !(policy.value > 0)) return 0;
-  if (invoice.status === 'paid' || daysOverdue <= Math.max(0, policy.graceDays)) return 0;
+  if (invoice.status === 'paid' || invoice.invoiceType === 'deposit' || daysOverdue <= Math.max(0, policy.graceDays)) return 0;
   const lines = invoiceLines(invoice);
   if (lines.some((line) => line.kind === 'penalty')) return 0;
   const balance = invoiceBalance(invoice);
   if (balance <= 0) return 0;
   if (policy.type === 'flat') return roundMoney(policy.value);
-  return roundMoney((balance * Math.min(policy.value, 100)) / 100);
+  // Never penalize refundable security deposits on move-in invoices.
+  const deposit = Math.max(0, Number(invoice.depositPortion ?? 0));
+  const penaltyBase = Math.max(0, roundMoney(balance - deposit));
+  if (penaltyBase <= 0) return 0;
+  return roundMoney((penaltyBase * Math.min(policy.value, 100)) / 100);
 };
 
 /** Units consumed and the amount billed for a meter reading. Meter roll-backs are rejected. */

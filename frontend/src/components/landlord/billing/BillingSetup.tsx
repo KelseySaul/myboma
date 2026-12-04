@@ -35,12 +35,14 @@ export default function BillingSetup({
   buildings,
   propertyName,
   onChanged,
+  onOpenSettings,
 }: {
   profile: UserProfile;
   properties: Property[];
   buildings: Building[];
   propertyName: (id: string) => string;
   onChanged: () => void;
+  onOpenSettings?: () => void;
 }) {
   const queryClient = useQueryClient();
   const { data: mpesa } = useQuery({ queryKey: ['me', 'mpesa-stk'], queryFn: getMyMpesaStk });
@@ -55,6 +57,7 @@ export default function BillingSetup({
   const [rates, setRates] = useState<Record<string, string>>({});
   const [drafts, setDrafts] = useState<Record<string, UnitDraft>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [savingAllUnits, setSavingAllUnits] = useState(false);
 
   const units = useMemo(
     () => properties.filter((p) => p.type !== 'bnb').sort((a, b) => propertyName(a.id).localeCompare(propertyName(b.id), undefined, { numeric: true })),
@@ -128,6 +131,34 @@ export default function BillingSetup({
     }
   };
 
+  const saveAllUnits = async () => {
+    if (duplicateRefs.size > 0) {
+      toast.error('Resolve duplicate account numbers before saving all units.');
+      return;
+    }
+    setSavingAllUnits(true);
+    try {
+      let updatedCount = 0;
+      for (const property of units) {
+        const draft = drafts[property.id];
+        if (!draft) continue;
+        const kept = (property.recurringCharges ?? []).filter((c) => !UNIT_CHARGE_COLUMNS.some((col) => col.kind === c.kind));
+        const recurringCharges: RecurringCharge[] = [
+          ...kept,
+          ...UNIT_CHARGE_COLUMNS.filter(({ kind }) => Number(draft.charges[kind]) > 0).map(({ kind }) => ({ kind, amount: Number(draft.charges[kind]) })),
+        ];
+        await updatePropertyBilling(property.id, { recurringCharges, accountRef: draft.accountRef.trim() || null });
+        updatedCount += 1;
+      }
+      toast.success(`Saved billing rules for ${updatedCount} ${updatedCount === 1 ? 'unit' : 'units'}.`);
+      onChanged();
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setSavingAllUnits(false);
+    }
+  };
+
   const duplicateRefs = useMemo(() => {
     const seen = new Map<string, number>();
     for (const draft of Object.values(drafts)) {
@@ -147,7 +178,15 @@ export default function BillingSetup({
           </p>
           {!mpesa?.configured ? (
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
-              Add your Daraja API keys in Settings → Payouts first. The same keys power M-Pesa prompts.
+              Optional: add your own M-Pesa Daraja API keys in{' '}
+              {onOpenSettings ? (
+                <button type="button" onClick={onOpenSettings} className="font-semibold underline underline-offset-2">
+                  Settings → Rent collection
+                </button>
+              ) : (
+                <strong>Settings → Rent collection</strong>
+              )}{' '}
+              if you want automatic Paybill matching. Standard direct M-Pesa / Bank / Cash payments work without Daraja keys.
             </p>
           ) : mpesa.paybillMatchingSince ? (
             <p className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
@@ -208,11 +247,66 @@ export default function BillingSetup({
         </Panel>
       )}
 
-      <Panel title="Unit account numbers & monthly charges">
+      <Panel
+        title="Unit account numbers & monthly charges"
+        action={
+          units.length > 1 ? (
+            <ActionButton size="sm" icon={<Save className="h-3.5 w-3.5" />} loading={savingAllUnits} disabled={duplicateRefs.size > 0} onClick={saveAllUnits}>
+              Save all
+            </ActionButton>
+          ) : undefined
+        }
+      >
         <p className="border-b border-[#221844]/[0.07] px-5 py-3 text-xs text-[#5D5A73] dark:border-white/[0.07] dark:text-slate-400">
           The account number is what tenants type on your Paybill (defaults to the unit number). Charges are added to every monthly invoice.
         </p>
-        <div className="overflow-x-auto">
+        {/* Mobile stacked cards */}
+        <ul className="divide-y divide-[#221844]/[0.06] dark:divide-white/[0.06] sm:hidden">
+          {units.map((property) => {
+            const draft = drafts[property.id] ?? draftFor(property);
+            const duplicate = duplicateRefs.has(normalizeAccountRef(draft.accountRef));
+            return (
+              <li key={property.id} className="space-y-3 px-4 py-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-[#161426] dark:text-white">{propertyName(property.id)}</p>
+                    <p className="text-xs text-[#5D5A73] dark:text-slate-400">Rent {kes(property.price)}</p>
+                  </div>
+                  <ActionButton size="sm" variant="secondary" loading={savingId === property.id} disabled={duplicate || savingAllUnits} onClick={() => saveUnit(property)}>
+                    Save
+                  </ActionButton>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="space-y-1 text-[11px] font-medium text-[#5D5A73] dark:text-slate-400">
+                    <span>Account no.</span>
+                    <input
+                      className={`${inputClass} h-9 w-full uppercase ${duplicate ? 'border-rose-400' : ''}`}
+                      value={draft.accountRef}
+                      placeholder={property.unitNumber || '—'}
+                      maxLength={20}
+                      onChange={(e) => setDrafts({ ...drafts, [property.id]: { ...draft, accountRef: e.target.value } })}
+                    />
+                  </label>
+                  {UNIT_CHARGE_COLUMNS.map((col) => (
+                    <label key={col.kind} className="space-y-1 text-[11px] font-medium text-[#5D5A73] dark:text-slate-400">
+                      <span>{col.label}</span>
+                      <input
+                        className={`${inputClass} h-9 w-full`}
+                        type="number"
+                        inputMode="decimal"
+                        placeholder="0"
+                        value={draft.charges[col.kind] ?? ''}
+                        onChange={(e) => setDrafts({ ...drafts, [property.id]: { ...draft, charges: { ...draft.charges, [col.kind]: e.target.value } } })}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {/* Desktop table */}
+        <div className="hidden overflow-x-auto sm:block">
           <table className="w-full min-w-[760px] text-sm">
             <thead className="text-left text-xs text-[#5D5A73] dark:text-slate-400">
               <tr>

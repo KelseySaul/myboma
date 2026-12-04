@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, ChevronDown, Download, Plus, Receipt, Send, Wallet } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Download, Plus, Receipt, Send, Wallet, XCircle } from 'lucide-react';
 import { Pagination, usePagination } from '@/components/ui/pagination';
-import { invoiceBalance } from '../../../../shared/billing';
+import { invoiceBalance, nonDepositCollected } from '../../../../shared/billing';
 import { getMyMpesaStk } from '../../lib/api';
 import type { UserProfile } from '../../App';
 import type { Booking, Building, Expense, Property, RentPayment } from './types';
@@ -36,8 +36,10 @@ interface PaymentsTabProps {
   onRemind: (payment: RentPayment) => void;
   onRemindAll: (payments: RentPayment[]) => void;
   onRecordCash: (payment: RentPayment) => void;
+  onRejectCash?: (payment: RentPayment) => void;
   onAssignProperty: (property: Property) => void;
   onRecordExpense: () => void;
+  onOpenSettings?: () => void;
 }
 
 const csvCell = (value: unknown) => {
@@ -47,10 +49,18 @@ const csvCell = (value: unknown) => {
 };
 
 const PROVIDERS: Record<string, string> = { mpesa: 'M-Pesa', pesapal: 'Card', stripe: 'Card', manual: 'Cash' };
+const methodLabelFor = (p: RentPayment) => {
+  const m = String(p.paymentMetadata?.method || p.paymentMetadata?.submittedMethod || '').toLowerCase();
+  if (m === 'bank') return 'Bank transfer';
+  if (m === 'mpesa') return 'M-Pesa';
+  if (m === 'cash') return 'Cash';
+  return p.paymentProvider ? PROVIDERS[p.paymentProvider] ?? p.paymentProvider : '';
+};
 
 export default function PaymentsTab(props: PaymentsTabProps) {
   const { properties, payments, expenses, bookings } = props;
   const [section, setSection] = useState<Section>('invoices');
+  const [invoiceView, setInvoiceView] = useState<'board' | 'ledger'>('board');
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [invoiceAction, setInvoiceAction] = useState<InvoiceAction>(null);
@@ -67,15 +77,22 @@ export default function PaymentsTab(props: PaymentsTabProps) {
   const summary = useMemo(() => {
     const paidThisMonth = payments.filter((p) => p.status === 'paid' && inThisMonth(p.paidAt || p.dueDate));
     const unpaid = payments.filter((p) => p.status !== 'paid');
-    // Money received this month, by the date it arrived: part payments on open invoices, and
-    // for invoices cleared this month whatever was not already received in earlier months.
+    // Money received this month excluding refundable security deposits (CRIT-09):
+    // part payments on open invoices + net rent on invoices settled this month.
     const receipts = (p: RentPayment) =>
       (Array.isArray(p.paymentMetadata?.receipts) ? (p.paymentMetadata!.receipts as Array<{ amount?: number; receivedAt?: string }>) : []);
-    const receivedThisMonth = (p: RentPayment) => receipts(p).filter((r) => inThisMonth(r.receivedAt)).reduce((s, r) => s + Number(r.amount || 0), 0);
+    const receivedThisMonth = (p: RentPayment) => {
+      const monthReceipts = receipts(p).filter((r) => inThisMonth(r.receivedAt)).reduce((s, r) => s + Number(r.amount || 0), 0);
+      const raw = monthReceipts > 0 ? monthReceipts : inThisMonth(p.paidAt || p.dueDate) ? Number(p.amountPaid || 0) : 0;
+      return nonDepositCollected({ ...p, amountPaid: raw });
+    };
     const receivedEarlier = (p: RentPayment) => receipts(p).filter((r) => r.receivedAt && !inThisMonth(r.receivedAt)).reduce((s, r) => s + Number(r.amount || 0), 0);
     return {
       received:
-        paidThisMonth.reduce((s, p) => s + Math.max(0, Number(p.amount || 0) - receivedEarlier(p)), 0) +
+        paidThisMonth.reduce(
+          (s, p) => s + Math.max(0, nonDepositCollected({ ...p, amountPaid: Number(p.amount || 0) }) - receivedEarlier(p)),
+          0,
+        ) +
         unpaid.reduce((s, p) => s + receivedThisMonth(p), 0),
       unpaid: unpaid.reduce((s, p) => s + invoiceBalance(p), 0),
       late: payments.filter(isLate).reduce((s, p) => s + invoiceBalance(p), 0),
@@ -125,12 +142,15 @@ export default function PaymentsTab(props: PaymentsTabProps) {
     ...(bookings.length ? [{ label: 'Short-stay income', value: summary.shortStays }] : []),
   ];
 
+  const isAgencyOrAdmin = Boolean(
+    props.profile.role === 'admin' || props.profile.isAdmin || props.profile.isSuperAdmin || props.accountIds,
+  );
   const sectionTabs: Array<{ id: Section; label: string }> = [
     { id: 'invoices', label: 'Invoices' },
-    { id: 'paybill', label: 'Paybill inbox' },
+    { id: 'paybill', label: 'Payment inbox' },
     { id: 'meters', label: 'Meter readings' },
     { id: 'reports', label: 'Reports' },
-    { id: 'owners', label: 'Owner statements' },
+    ...(isAgencyOrAdmin ? [{ id: 'owners' as const, label: 'Owner statements' }] : []),
     // Billing rules belong to the signed-in landlord, not to accounts a super admin inspects.
     ...(!props.accountIds ? [{ id: 'setup' as const, label: 'Billing setup' }] : []),
   ];
@@ -178,7 +198,7 @@ export default function PaymentsTab(props: PaymentsTabProps) {
       {section === 'reports' && <ReportsPanel accountIds={props.accountIds} />}
       {section === 'owners' && <OwnerStatementsPanel accountIds={props.accountIds} currentUid={props.profile.uid} />}
       {section === 'setup' && (
-        <BillingSetup profile={props.profile} properties={properties} buildings={props.buildings} propertyName={props.propertyName} onChanged={props.onRefresh} />
+        <BillingSetup profile={props.profile} properties={properties} buildings={props.buildings} propertyName={props.propertyName} onChanged={props.onRefresh} onOpenSettings={props.onOpenSettings} />
       )}
 
       <InvoiceActionsDialog
@@ -204,7 +224,39 @@ export default function PaymentsTab(props: PaymentsTabProps) {
         ))}
       </div>
 
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-900" role="tablist" aria-label="Invoice view mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={invoiceView === 'board'}
+            onClick={() => setInvoiceView('board')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              invoiceView === 'board'
+                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+            }`}
+          >
+            Unit board
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={invoiceView === 'ledger'}
+            onClick={() => setInvoiceView('ledger')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              invoiceView === 'ledger'
+                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+            }`}
+          >
+            Invoice ledger ({payments.length})
+          </button>
+        </div>
+      </div>
+
       {/* Full Unit-by-Unit Rent Status Board with Month Picker + Bulk Reminders */}
+      {invoiceView === 'board' && (
       <UnitRentBoard
         properties={properties}
         payments={payments}
@@ -213,11 +265,14 @@ export default function PaymentsTab(props: PaymentsTabProps) {
         onRemind={props.onRemind}
         onRemindAll={props.onRemindAll}
         onRecordCash={props.onRecordCash}
+        onRejectPayment={props.onRejectCash}
         onRecordPayment={(payment) => setInvoiceAction({ mode: 'payment', payment })}
         onAssign={props.onAssignProperty}
       />
+      )}
 
       {/* Full Invoice Ledger */}
+      {invoiceView === 'ledger' && (
       <Panel title="All rent invoices">
         <div className="flex flex-col gap-3 border-b border-[#221844]/[0.07] px-4 py-3.5 lg:flex-row lg:items-center lg:justify-between dark:border-white/[0.07] sm:px-5">
           <FilterChips
@@ -274,7 +329,7 @@ export default function PaymentsTab(props: PaymentsTabProps) {
                       <p className="mt-0.5 truncate text-xs text-[#5D5A73] dark:text-slate-400">
                         {props.propertyName(payment.propertyId)} · due {shortDate(payment.dueDate)}
                         {payment.status === 'paid'
-                          ? ` · paid ${shortDate(payment.paidAt)}${payment.paymentProvider ? ` by ${PROVIDERS[payment.paymentProvider] ?? payment.paymentProvider}` : ''}`
+                          ? ` · paid ${shortDate(payment.paidAt)}${methodLabelFor(payment) ? ` by ${methodLabelFor(payment)}` : ''}`
                           : isVerifying && submittedReceipt
                             ? ` · ${submittedReceipt}`
                             : late
@@ -302,9 +357,16 @@ export default function PaymentsTab(props: PaymentsTabProps) {
                             </ActionButton>
                           )}
                           {isVerifying ? (
-                            <ActionButton size="sm" icon={<CheckCircle2 className="h-3.5 w-3.5" />} loading={props.isBusy(`cash-${payment.id}`)} onClick={() => props.onRecordCash(payment)}>
-                              Confirm paid
-                            </ActionButton>
+                            <>
+                              {props.onRejectCash && (
+                                <ActionButton size="sm" variant="secondary" icon={<XCircle className="h-3.5 w-3.5" />} loading={props.isBusy(`reject-${payment.id}`)} onClick={() => props.onRejectCash!(payment)}>
+                                  Reject
+                                </ActionButton>
+                              )}
+                              <ActionButton size="sm" icon={<CheckCircle2 className="h-3.5 w-3.5" />} loading={props.isBusy(`cash-${payment.id}`)} onClick={() => props.onRecordCash(payment)}>
+                                Confirm paid
+                              </ActionButton>
+                            </>
                           ) : (
                             <ActionButton size="sm" icon={<Wallet className="h-3.5 w-3.5" />} onClick={() => setInvoiceAction({ mode: 'payment', payment })}>
                               Record payment
@@ -328,6 +390,7 @@ export default function PaymentsTab(props: PaymentsTabProps) {
           </>
         )}
       </Panel>
+      )}
 
       <Panel title="Expenses" action={<ActionButton size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={props.onRecordExpense}>Add</ActionButton>}>
         {expenses.length === 0 ? (

@@ -22,6 +22,7 @@ import { markAllNotificationsRead, markNotificationRead } from '../lib/api';
 import { queryKeys, useTenantDashboard } from '../lib/queries';
 import { normalizeRentPayment } from '../../../shared/rentUtils';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import PayRent from './tenant/PayRent';
 import RepairDialog from './tenant/RepairDialog';
@@ -304,7 +305,7 @@ function MoveOutStatementCard({ settlement }: { settlement: TenantLease }) {
         </span>
       </div>
 
-      <dl className="mt-4 grid grid-cols-3 gap-3 rounded-xl bg-zinc-50 p-3.5 text-sm dark:bg-zinc-800/50">
+      <dl className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-zinc-50 p-3.5 text-sm dark:bg-zinc-800/50 sm:grid-cols-3">
         <Detail label="Deposit held" value={formatMoney(held)} />
         <Detail label="Deductions" value={totalDed > 0 ? `- ${formatMoney(totalDed)}` : formatMoney(0)} />
         <Detail
@@ -771,31 +772,30 @@ function PaymentsTab({
         <Pagination {...pagination} onPageChange={pagination.setPage} label="invoices" />
       </Card>
 
-      {paying && (
-        <Card>
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-xs text-zinc-500">Paying invoice due {formatDate(paying.dueDate)}</p>
-              <p className="text-xl font-bold tabular-nums text-zinc-950 dark:text-white">{formatMoney(invoiceBalance(paying))}</p>
-            </div>
-            <button type="button" onClick={() => setPaying(null)} className="text-sm text-zinc-500 hover:text-zinc-950 dark:hover:text-white">
-              Close
-            </button>
-          </div>
-          <div className="mt-4 max-w-md">
-            <PayRent
-              payment={paying}
-              landlord={landlord}
-              property={property}
-              defaultPhone={profile.phone}
-              onSubmitted={() => {
-                setPaying(null);
-                onPaid();
-              }}
-            />
-          </div>
-        </Card>
-      )}
+      <Dialog open={Boolean(paying)} onOpenChange={(open) => { if (!open) setPaying(null); }}>
+        <DialogContent className="sm:max-w-md">
+          {paying && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Pay {formatMoney(invoiceBalance(paying))}</DialogTitle>
+                <DialogDescription>Invoice due {formatDate(paying.dueDate)}</DialogDescription>
+              </DialogHeader>
+              <div className="pt-2">
+                <PayRent
+                  payment={paying}
+                  landlord={landlord}
+                  property={property}
+                  defaultPhone={profile.phone}
+                  onSubmitted={() => {
+                    setPaying(null);
+                    onPaid();
+                  }}
+                />
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -856,6 +856,12 @@ function RepairsTab({
               </span>
             </div>
             <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-300">{request.description}</p>
+            {request.resolutionNotes && (
+              <div className="mt-2.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-800/60 dark:text-zinc-200">
+                <span className="font-semibold text-zinc-950 dark:text-white">Update from management: </span>
+                {request.resolutionNotes}
+              </div>
+            )}
             <p className="mt-2 text-xs text-zinc-500">
               Reported {formatDate(request.createdAt)} · {PRIORITY_LABELS[request.priority]}
             </p>

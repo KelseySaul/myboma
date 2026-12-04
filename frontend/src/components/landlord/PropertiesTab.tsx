@@ -70,7 +70,10 @@ export default function PropertiesTab(props: PropertiesTabProps) {
           <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white">Your properties</h1>
           <p className="text-sm text-zinc-500">
             {props.allowBuildings && buildings.length > 0 ? `${buildings.length} ${buildings.length === 1 ? 'building' : 'buildings'} · ` : ''}
-            {count('rented')} occupied · {count('available')} vacant
+            {count('rented')} occupied
+            {count('booked') > 0 ? ` · ${count('booked')} booked` : ''}
+            {' · '}
+            {count('available')} vacant
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -163,6 +166,8 @@ export default function PropertiesTab(props: PropertiesTabProps) {
                 {buildingCards.map(({ building: b, units, matching }) => {
                   const cover = units.find((u) => u.images?.[0])?.images[0];
                   const occupied = units.filter((u) => u.status === 'rented').length;
+                  const booked = units.filter((u) => u.status === 'booked').length;
+                  const vacant = units.filter((u) => u.status === 'available').length;
                   return (
                     <article key={b.id} className="group overflow-hidden rounded-xl border border-zinc-200 bg-white transition hover:shadow-md hover:shadow-zinc-900/5 dark:border-zinc-800 dark:bg-zinc-900">
                       <button type="button" onClick={() => setBuilding(b.id)} className="block w-full text-left" aria-label={`Open ${b.name}`}>
@@ -187,7 +192,7 @@ export default function PropertiesTab(props: PropertiesTabProps) {
                             </span>
                           )}
                           <span className="mt-1.5 block text-[11px] text-zinc-500 sm:text-xs">
-                            {occupied} occupied · {units.length - occupied} vacant
+                            {occupied} occupied{booked > 0 ? ` · ${booked} booked` : ''} · {vacant} vacant
                           </span>
                         </span>
                       </button>
@@ -250,7 +255,7 @@ function UnitCard({ property, buildings, ...props }: { property: Property; build
             <DropdownMenuTrigger render={<button type="button" aria-label={`Options for ${property.title}`} className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"><MoreVertical className="h-4 w-4" /></button>} />
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => props.onEdit(property)}><Pencil className="h-4 w-4" /> Edit</DropdownMenuItem>
-              {property.status !== 'rented' && <DropdownMenuItem onClick={() => props.onAssign(property)}><UserPlus className="h-4 w-4" /> Assign tenant</DropdownMenuItem>}
+              {property.status !== 'rented' && property.type !== 'bnb' && <DropdownMenuItem onClick={() => props.onAssign(property)}><UserPlus className="h-4 w-4" /> Assign tenant</DropdownMenuItem>}
               <DropdownMenuItem onClick={() => props.onShareAccess(property)}><Users className="h-4 w-4" /> Add a manager</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => props.onDelete(property)} className="text-red-600"><Trash2 className="h-4 w-4" /> Delete</DropdownMenuItem>

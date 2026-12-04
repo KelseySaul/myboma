@@ -106,6 +106,19 @@ export function SuperAdminAccountFilterBar({
             {contextLabel && <span className="hidden text-[#8A86A1] md:inline">· {contextLabel}</span>}
           </span>
 
+          {/* Quick toggle for "All accounts" (platform-wide aggregate) */}
+          <button
+            type="button"
+            onClick={() => onChange([])}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
+              selectedIds.length === 0
+                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+                : 'border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 dark:border-white/12 dark:bg-[#181922] dark:text-slate-200 dark:hover:bg-white/5'
+            }`}
+          >
+            All accounts
+          </button>
+
           {/* Quick toggle for "My own account" */}
           <button
             type="button"
@@ -131,7 +144,7 @@ export function SuperAdminAccountFilterBar({
               <Users className="h-3.5 w-3.5 text-[#5F6C7B]" />
               <span>
                 {selectedIds.length === 0
-                  ? 'Select accounts…'
+                  ? 'Filter accounts…'
                   : selectedIds.length === 1
                     ? labelFor(selectedIds[0])
                     : `${selectedIds.length} accounts selected`}

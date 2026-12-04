@@ -69,7 +69,7 @@ export function registerCaretakerRoutes(bffRouter: Router) {
     requireAuth,
     asyncHandler(async (req, res) => {
       const profile = req.profile!;
-      if (profile.role !== 'caretaker' && !profile.isSuperAdmin) {
+      if (profile.role !== 'caretaker' && !profile.isSuperAdmin && !profile.isAdmin) {
         res.status(403).json({error: 'Caretaker access required'});
         return;
       }

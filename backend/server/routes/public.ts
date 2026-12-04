@@ -30,7 +30,13 @@ import {
   publicContactSchema,
   type PublicContactInput,
 } from '../contactPolicy.ts';
-import {handleMpesaB2cResult, handleMpesaCallback, handlePesapalCallback, handlePesapalIpn} from '../services/payments.ts';
+import {
+  handleMpesaB2cResult,
+  handleMpesaCallback,
+  handleMpesaRentCallback,
+  handlePesapalCallback,
+  handlePesapalIpn,
+} from '../services/payments.ts';
 import {handleC2bConfirmation, handleC2bValidation} from '../services/paybill.ts';
 import {listSubscriptionPlans} from '../services/subscriptionPlans.ts';
 
@@ -293,19 +299,21 @@ export function registerPublicRoutes(app: Express) {
    * Private documents (receipts, IDs, expense evidence) live under `<uid>/private/` and are
    * NEVER served here — see the authenticated /files/private route on the BFF. */
   app.get('/api/files/*', publicLimiter, asyncHandler(async (req, res) => {
-    const key = (req.params as unknown as string[])[0];
-    if (!key || key.includes('..')) {
-      res.status(400).json({error: 'Missing file key'});
+    const rawKey = (req.params as unknown as string[])[0] || '';
+    const normalized = rawKey.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+/, '');
+    const segments = normalized.split('/');
+    if (!normalized || segments.some((s) => !s || s === '.' || s === '..')) {
+      res.status(400).json({error: 'Invalid file key'});
       return;
     }
-    if (key.split('/')[1] === 'private') {
+    if (segments.some((s) => s.toLowerCase() === 'private')) {
       res.status(404).json({error: 'Not found'});
       return;
     }
     // Files on this endpoint are intentionally public listing/marketing assets.
     // Permit a listing photo to render if a native client or a preview uses another origin.
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    await streamStoredObject(key, res, 'public, max-age=31536000, immutable');
+    await streamStoredObject(normalized, res, 'public, max-age=31536000, immutable');
   }));
 
   app.post(
@@ -397,9 +405,16 @@ export function registerPublicRoutes(app: Express) {
     verifyMpesaCallback(isProduction),
     handleMpesaCallback,
   );
+  app.post(
+    '/api/webhooks/mpesa/subscription-stk',
+    webhookLimiter,
+    verifyMpesaCallback(isProduction, 'MPESA_SUBSCRIPTION_CALLBACK_SECRET'),
+    handleMpesaCallback,
+  );
+  app.post('/api/webhooks/mpesa/rent-stk/:token', webhookLimiter, handleMpesaRentCallback);
   // Paybill/Till C2B (no "mpesa" in the path: Daraja rejects such URLs). The per-landlord
   // secret in the path authenticates Safaricom; unknown secrets get a 404.
-  app.post('/api/hooks/c2b/:token/validation', paybillLimiter, handleC2bValidation);
+  app.post('/api/hooks/c2b/:token/validation', paybillLimiter, asyncHandler(handleC2bValidation));
   app.post('/api/hooks/c2b/:token/confirmation', paybillLimiter, asyncHandler(handleC2bConfirmation));
   app.post('/api/webhooks/mpesa/b2c-result', webhookLimiter, verifyMpesaCallback(), handleMpesaB2cResult('result'));
   app.post('/api/webhooks/mpesa/b2c-timeout', webhookLimiter, verifyMpesaCallback(), handleMpesaB2cResult('timeout'));

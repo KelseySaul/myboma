@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import * as Sentry from '@sentry/node';
 import {and, eq, isNull, ne, or, sql} from 'drizzle-orm';
 import {type Request} from 'express';
@@ -24,7 +25,13 @@ import {asyncHandler, getValidatedBody, recordAudit, sanitizeString} from '../ht
 import {absoluteUrlSchema, phoneSchema, uuidSchema} from '../http/schemas.ts';
 import {insertNotification, notifyRentPaymentSuccess, sendEmail} from './notify.ts';
 import {markLeaseDepositHeld} from '../leases.ts';
-import {getDarajaAccessToken, getLandlordMpesaCredentials, resolveRentRecipient} from './landlordMpesa.ts';
+import {
+  ensureLandlordStkToken,
+  findLandlordByStkTokenHash,
+  getDarajaAccessToken,
+  getLandlordMpesaCredentials,
+  resolveRentRecipient,
+} from './landlordMpesa.ts';
 import {invoiceBalance} from '../../../shared/billing.ts';
 import {recordMpesaReceipt, reconcilePaybillTransaction} from './paybill.ts';
 
@@ -75,7 +82,18 @@ export const mpesaCallbackSchema = z
   })
   .passthrough();
 
-export const amountInMinorUnits = (amount: number | string) => Math.round(Number(amount) * 100);
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  'bif', 'clp', 'djf', 'gnf', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'ugx', 'vnd', 'vuv', 'xaf', 'xof', 'xpf',
+]);
+const THREE_DECIMAL_CURRENCIES = new Set(['bhd', 'jod', 'kwd', 'omr', 'tnd']);
+
+export const amountInMinorUnits = (amount: number | string, currency = 'kes') => {
+  const code = String(currency || 'kes').toLowerCase();
+  const value = Number(amount);
+  if (ZERO_DECIMAL_CURRENCIES.has(code)) return Math.round(value);
+  if (THREE_DECIMAL_CURRENCIES.has(code)) return Math.round(value * 1000);
+  return Math.round(value * 100);
+};
 export const amountInKes = (amount: number | string) => Math.ceil(Number(amount));
 
 export const assertTenantCanPay = (profile: UserProfileRecord, payment: RentPaymentRecord) => {
@@ -111,7 +129,16 @@ export const fetchPaymentContext = async (rentPaymentId: string, profile?: UserP
 
   const landlord = await db.query.users.findFirst({
     where: eq(schema.users.uid, payment.landlordId),
-    columns: {uid: true, email: true, displayName: true, phone: true, stripeAccountId: true, mpesaSettlementPhone: true, mpesaSettlementShortCode: true},
+    columns: {
+      uid: true,
+      email: true,
+      displayName: true,
+      phone: true,
+      stripeAccountId: true,
+      mpesaSettlementPhone: true,
+      mpesaSettlementShortCode: true,
+      smsNotificationsEnabled: true,
+    },
   });
 
   if (!landlord) {
@@ -217,6 +244,8 @@ export const markRentPaid = async ({
   provider,
   providerReference,
   metadata,
+  receivedAt,
+  executor,
 }: {
   payment: RentPaymentRecord;
   landlord: UserProfileRecord;
@@ -225,17 +254,23 @@ export const markRentPaid = async ({
   provider: 'stripe' | 'mpesa' | 'manual' | 'pesapal';
   providerReference?: string | null;
   metadata?: Record<string, unknown>;
+  receivedAt?: Date | string | null;
+  executor?: Pick<typeof db, 'update'>;
 }) => {
   if (payment.status === 'paid') return false;
+
+  const parsedPaidAt = receivedAt ? new Date(receivedAt) : null;
+  const paidAt = parsedPaidAt && Number.isFinite(parsedPaidAt.getTime()) ? parsedPaidAt : new Date();
+  const runner = executor ?? db;
 
   // Conditional update: only the first caller to flip the row wins. Provider retries
   // and concurrent IPN/callback deliveries get zero rows back and stop here, so
   // notifications and settlements can never run twice for one invoice.
-  const transitioned = await db
+  const transitioned = await runner
     .update(schema.rentPayments)
     .set({
       status: 'paid',
-      paidAt: new Date(),
+      paidAt,
       amountPaid: sql`${schema.rentPayments.amount}`,
       paymentProvider: provider,
       providerReference,
@@ -311,7 +346,7 @@ export const createStripeCheckout = asyncHandler(async (req, res) => {
         quantity: 1,
         price_data: {
           currency: (process.env.STRIPE_CURRENCY || 'kes').toLowerCase(),
-          unit_amount: amountInMinorUnits(invoiceBalance(payment)),
+          unit_amount: amountInMinorUnits(invoiceBalance(payment), process.env.STRIPE_CURRENCY || 'kes'),
           product_data: {
             name: `Rent payment${property?.title ? ` - ${property.title}` : ''}`,
             description: `MyBoma rent payment ${payment.id}`,
@@ -366,6 +401,8 @@ export const fulfillStripeCheckout = async (sessionId: string) => {
     return;
   }
 
+  const expectedCurrency = (process.env.STRIPE_CURRENCY || 'kes').toLowerCase();
+  const sessionCurrency = String(session.currency || '').toLowerCase();
   const subscriptionPaymentId = session.metadata?.subscriptionPaymentId;
   if (subscriptionPaymentId) {
     const subRow = await db.query.landlordSubscriptionPayments.findFirst({
@@ -374,6 +411,16 @@ export const fulfillStripeCheckout = async (sessionId: string) => {
     });
 
     if (!subRow || subRow.status === 'confirmed') return;
+
+    const expectedMinor = amountInMinorUnits(subRow.amount, expectedCurrency);
+    if (
+      (sessionCurrency && sessionCurrency !== expectedCurrency) ||
+      typeof session.amount_total !== 'number' ||
+      session.amount_total < expectedMinor
+    ) {
+      Sentry.captureMessage(`Stripe subscription amount/currency mismatch for ${subRow.id}: got ${session.amount_total} ${sessionCurrency}, expected >= ${expectedMinor} ${expectedCurrency}`);
+      return;
+    }
 
     const parsed = parseSubscriptionPlan(subRow.plan);
     if (!parsed) throw new Error(`Invalid subscription plan key: ${subRow.plan}`);
@@ -415,8 +462,19 @@ export const fulfillStripeCheckout = async (sessionId: string) => {
   if (!current || current.status === 'paid') return;
 
   const {payment, landlord, property} = await fetchPaymentContext(rentPaymentId);
+  const expectedRentMinor = amountInMinorUnits(invoiceBalance(payment), expectedCurrency);
+  if (
+    (sessionCurrency && sessionCurrency !== expectedCurrency) ||
+    typeof session.amount_total !== 'number' ||
+    session.amount_total < expectedRentMinor
+  ) {
+    Sentry.captureMessage(`Stripe rent amount/currency mismatch for ${payment.id}: got ${session.amount_total} ${sessionCurrency}, expected >= ${expectedRentMinor} ${expectedCurrency}`);
+    await markPaymentAttempt(session.id, 'failed');
+    return;
+  }
 
   const tenant = await getTenantProfileForPayment(payment);
+  await markPaymentAttempt(session.id, 'succeeded');
   await markRentPaid({
     payment,
     tenant,
@@ -677,7 +735,15 @@ export const findSubscriptionPaymentByPesapalReference = async (
   orderTrackingId: string,
   merchantReference?: string,
 ) => {
-  const columns = {id: true, landlordId: true, plan: true, amount: true, status: true, paymentReference: true} as const;
+  const columns = {
+    id: true,
+    landlordId: true,
+    plan: true,
+    amount: true,
+    status: true,
+    paymentReference: true,
+    providerCheckoutRequestId: true,
+  } as const;
   const byCheckoutId = await db.query.landlordSubscriptionPayments.findFirst({
     where: eq(schema.landlordSubscriptionPayments.providerCheckoutRequestId, orderTrackingId),
     columns,
@@ -704,19 +770,41 @@ export const pesapalStatusFlags = (status: PesapalTransactionStatus) => {
   };
 };
 
-export const processPesapalTransaction = async (orderTrackingId: string, merchantReference?: string) => {
+export const processPesapalTransaction = async (orderTrackingId: string, _untrustedMerchantReference?: string) => {
   const status = await getPesapalTransactionStatus(orderTrackingId);
-  const resolvedMerchantReference = merchantReference || status.merchant_reference;
+  // Security (CRIT-01): NEVER trust caller-supplied OrderMerchantReference ahead of Pesapal's
+  // server-verified status.merchant_reference.
+  const verifiedMerchantReference = status.merchant_reference?.trim() || undefined;
   const {completed, rejected, statusDescription} = pesapalStatusFlags(status);
   const providerReference = status.confirmation_code || orderTrackingId;
+  const expectedCurrency = (process.env.PESAPAL_CURRENCY || 'KES').toUpperCase();
+  const statusCurrency = String(status.currency || '').trim().toUpperCase();
+  const currencyMatches = !statusCurrency || statusCurrency === expectedCurrency;
 
   const subPayment = await findSubscriptionPaymentByPesapalReference(
     orderTrackingId,
-    resolvedMerchantReference,
+    verifiedMerchantReference,
   );
 
   if (subPayment) {
+    const refMatches =
+      subPayment.providerCheckoutRequestId === orderTrackingId ||
+      (Boolean(verifiedMerchantReference) && verifiedMerchantReference === subPayment.paymentReference);
+    if (!refMatches) {
+      Sentry.captureMessage(`Pesapal subscription reference mismatch for ${subPayment.id}: tracking=${orderTrackingId}`);
+      return {kind: 'subscription' as const, completed: false, rejected: false, status};
+    }
+
     if (completed && subPayment.status !== 'confirmed') {
+      const paidAmount = Number(status.amount);
+      const expectedAmount = Number(subPayment.amount);
+      if (!Number.isFinite(paidAmount) || paidAmount + 0.5 < expectedAmount || !currencyMatches) {
+        Sentry.captureMessage(
+          `Pesapal subscription amount/currency mismatch for ${subPayment.id}: paid=${status.amount} ${statusCurrency}, expected=${expectedAmount} ${expectedCurrency}`,
+        );
+        return {kind: 'subscription' as const, completed: false, rejected: false, status};
+      }
+
       const parsed = parseSubscriptionPlan(subPayment.plan);
       if (!parsed) throw new Error(`Invalid subscription plan key: ${subPayment.plan}`);
 
@@ -748,29 +836,30 @@ export const processPesapalTransaction = async (orderTrackingId: string, merchan
           paymentProvider: 'pesapal',
           paymentReference: status.description || statusDescription || 'failed',
         })
-        .where(eq(schema.landlordSubscriptionPayments.id, subPayment.id));
+        .where(and(eq(schema.landlordSubscriptionPayments.id, subPayment.id), ne(schema.landlordSubscriptionPayments.status, 'confirmed')));
     }
 
     return {kind: 'subscription' as const, completed, rejected, status};
   }
 
-  const payment = await findRentPaymentByPesapalReference(orderTrackingId, resolvedMerchantReference);
+  const payment = await findRentPaymentByPesapalReference(orderTrackingId, verifiedMerchantReference);
   if (!payment) return {kind: 'unknown' as const, completed, rejected, status};
 
   const rentPayment = payment as RentPaymentRecord;
   const paidAmount = Number(status.amount);
-  // Fails closed: a status response without an amount is treated as a mismatch.
-  const amountCovered = Number.isFinite(paidAmount) && paidAmount + 0.5 >= invoiceBalance(rentPayment);
+  // Fails closed: a status response without a matching currency or amount is treated as a mismatch.
+  const amountCovered = Number.isFinite(paidAmount) && paidAmount + 0.5 >= invoiceBalance(rentPayment) && currencyMatches;
   if (completed && rentPayment.status !== 'paid' && !amountCovered) {
-    Sentry.captureMessage(`Pesapal amount ${status.amount} below invoice ${rentPayment.amount} for ${rentPayment.id}`);
+    Sentry.captureMessage(`Pesapal amount/currency mismatch ${status.amount} ${statusCurrency} below invoice ${rentPayment.amount} for ${rentPayment.id}`);
     await updateRentPayment(rentPayment.id, {
-      paymentMetadata: {orderTrackingId, flagged: 'amount_mismatch', paidAmount: status.amount},
+      paymentMetadata: {orderTrackingId, flagged: 'amount_mismatch', paidAmount: status.amount, currency: statusCurrency},
     });
     return {kind: 'rent' as const, completed: false, rejected: false, status};
   }
   if (completed && rentPayment.status !== 'paid') {
     const {landlord, property} = await fetchPaymentContext(rentPayment.id);
     const tenant = await getTenantProfileForPayment(rentPayment);
+    await markPaymentAttempt(orderTrackingId, 'succeeded');
     await markRentPaid({
       payment: rentPayment,
       tenant,
@@ -780,14 +869,15 @@ export const processPesapalTransaction = async (orderTrackingId: string, merchan
       providerReference,
       metadata: {
         orderTrackingId,
-        merchantReference: resolvedMerchantReference,
+        merchantReference: verifiedMerchantReference,
         paymentMethod: status.payment_method,
         paymentAccount: status.payment_account,
         statusCode: status.status_code,
         statusDescription: status.payment_status_description,
       },
     });
-  } else if (rejected) {
+  } else if (rejected && rentPayment.status !== 'paid') {
+    await markPaymentAttempt(orderTrackingId, 'failed');
     await updateRentPayment(
       rentPayment.id,
       {
@@ -795,7 +885,7 @@ export const processPesapalTransaction = async (orderTrackingId: string, merchan
         providerReference,
         paymentMetadata: {
           orderTrackingId,
-          merchantReference: resolvedMerchantReference,
+          merchantReference: verifiedMerchantReference,
           statusCode: status.status_code,
           statusDescription: status.payment_status_description,
           description: status.description,
@@ -928,10 +1018,10 @@ export const createPesapalRentCheckout = asyncHandler(async (req, res) => {
 
 export const normalizeSafaricomPhone = (phone: string) => {
   const digits = phone.replace(/\D/g, '');
-  if (digits.startsWith('254')) return digits;
-  if (digits.startsWith('0')) return `254${digits.slice(1)}`;
-  if (digits.length === 9) return `254${digits}`;
-  return digits;
+  let normalized = digits;
+  if (digits.startsWith('0') && digits.length === 10) normalized = `254${digits.slice(1)}`;
+  else if (digits.length === 9 && (digits.startsWith('7') || digits.startsWith('1'))) normalized = `254${digits}`;
+  return /^254[17]\d{8}$/.test(normalized) ? normalized : '';
 };
 
 export const mpesaBaseUrl = () =>
@@ -940,8 +1030,8 @@ export const mpesaBaseUrl = () =>
 let mpesaTokenCache: {token: string; expiresAt: number} | null = null;
 
 /** Daraja requires the callback secret in the URL itself (Safaricom cannot send custom headers). */
-export const mpesaCallbackUrlWithSecret = (callbackUrl: string) => {
-  const secret = process.env.MPESA_CALLBACK_SECRET;
+export const mpesaCallbackUrlWithSecret = (callbackUrl: string, dedicatedSecret?: string) => {
+  const secret = dedicatedSecret || process.env.MPESA_CALLBACK_SECRET;
   if (!secret) return callbackUrl;
   const url = new URL(callbackUrl);
   if (!url.searchParams.has('secret')) url.searchParams.set('secret', secret);
@@ -973,28 +1063,38 @@ export const getMpesaAccessToken = async () => {
   return data.access_token;
 };
 
-export const mpesaTimestamp = () => {
-  const date = new Date();
+/** Safaricom Daraja expects East Africa Time (UTC+3, Africa/Nairobi) regardless of server host TZ. */
+export const mpesaTimestamp = (now = new Date()) => {
+  const nairobi = new Date(now.getTime() + 3 * 60 * 60 * 1000);
   const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}${pad(date.getHours())}${pad(
-    date.getMinutes(),
-  )}${pad(date.getSeconds())}`;
+  return `${nairobi.getUTCFullYear()}${pad(nairobi.getUTCMonth() + 1)}${pad(nairobi.getUTCDate())}${pad(
+    nairobi.getUTCHours(),
+  )}${pad(nairobi.getUTCMinutes())}${pad(nairobi.getUTCSeconds())}`;
+};
+
+const stkCallbackBase = () => {
+  if (process.env.MPESA_CALLBACK_URL) {
+    try {
+      return new URL(canonicalCallbackUrl(process.env.MPESA_CALLBACK_URL, '/api/webhooks/mpesa/stk')).origin;
+    } catch {
+      // fall through
+    }
+  }
+  return (process.env.PUBLIC_API_BASE_URL || appBaseUrl).replace(/\/+$/, '');
 };
 
 export const initiateMpesaRent = asyncHandler(async (req, res) => {
-  const callbackUrl = process.env.MPESA_CALLBACK_URL
-    ? canonicalCallbackUrl(process.env.MPESA_CALLBACK_URL, '/api/webhooks/mpesa/stk')
-    : '';
-  if (!callbackUrl) {
+  const callbackOrigin = stkCallbackBase();
+  if (!callbackOrigin) {
     res.status(503).json({error: 'M-Pesa STK Push is not configured'});
     return;
   }
 
   const {rentPaymentId, phone} = getValidatedBody<z.infer<typeof mpesaRentSchema>>(req);
-  const {payment, property} = await fetchPaymentContext(rentPaymentId, req.profile);
+  const {payment} = await fetchPaymentContext(rentPaymentId, req.profile);
 
   // Rent always goes straight to the landlord: the prompt is sent with the landlord's own
-  // Daraja keys to their own Till / Paybill. MyBoma's shortcode is never used for rent.
+  // Daraja keys to their own Till / Paybill. MyBoma's shortcode and global secret are never used.
   const recipient = await resolveRentRecipient(payment.landlordId);
   const credentials = recipient ? await getLandlordMpesaCredentials(recipient.uid) : null;
   const tillNumber = recipient?.mpesaAccountType === 'till' ? recipient.mpesaTillNumber?.trim() : '';
@@ -1006,19 +1106,38 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
     return;
   }
 
-  // One live STK prompt per invoice: a second tap within 2 minutes would push a second
-  // PIN prompt to the tenant's phone and risk paying twice.
-  const lastStk = Date.parse(String((payment.paymentMetadata as Record<string, unknown> | undefined)?.stkInitiatedAt ?? ''));
-  if (Number.isFinite(lastStk) && Date.now() - lastStk < 120_000) {
+  const payerPhone = normalizeSafaricomPhone(phone || req.profile?.phone || '');
+  if (!payerPhone) {
+    res.status(400).json({error: 'Enter a valid Kenyan Safaricom number (e.g. 0712 345 678) for M-Pesa prompts.'});
+    return;
+  }
+
+  // Atomically claim a 2-minute lockout BEFORE calling Daraja so simultaneous taps cannot push
+  // duplicate PIN prompts to the tenant's phone.
+  const lockCutoffIso = new Date(Date.now() - 120_000).toISOString();
+  const lockNowIso = new Date().toISOString();
+  const claimedLock = await db
+    .update(schema.rentPayments)
+    .set({
+      paymentMetadata: sql`coalesce(${schema.rentPayments.paymentMetadata}, '{}'::jsonb) || ${JSON.stringify({stkInitiatedAt: lockNowIso})}::jsonb`,
+    })
+    .where(
+      and(
+        eq(schema.rentPayments.id, payment.id),
+        ne(schema.rentPayments.status, 'paid'),
+        sql`coalesce(${schema.rentPayments.paymentMetadata} ->> 'stkInitiatedAt', '') < ${lockCutoffIso}`,
+      ),
+    )
+    .returning({id: schema.rentPayments.id});
+  if (claimedLock.length === 0) {
     res.status(409).json({error: 'An M-Pesa prompt was already sent for this invoice. Check your phone or try again in 2 minutes.'});
     return;
   }
-  const payerPhone = normalizeSafaricomPhone(phone || req.profile?.phone || '');
 
-  if (!payerPhone) {
-    res.status(400).json({error: 'A valid tenant phone number is required for M-Pesa'});
-    return;
-  }
+  // Security (CRIT-02): Per-landlord callback token ensures landlord Daraja logs never see
+  // MyBoma's global MPESA_CALLBACK_SECRET.
+  const landlordStkToken = await ensureLandlordStkToken(recipient!.uid);
+  const landlordCallbackUrl = `${callbackOrigin}/api/webhooks/mpesa/rent-stk/${landlordStkToken}`;
 
   // Safaricom's sandbox shortcode only accepts Paybill requests ("Invalid TransactionType" for
   // Buy Goods), so sandbox testing of a Till sends a Paybill prompt to the test shortcode.
@@ -1026,35 +1145,8 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
   const useBuyGoods = Boolean(tillNumber) && !sandbox;
   const partyB = sandbox ? credentials.shortcode : tillNumber || paybillNumber;
 
-  const accessToken = await getDarajaAccessToken(credentials.consumerKey, credentials.consumerSecret);
-  const timestamp = mpesaTimestamp();
-  const password = Buffer.from(`${credentials.shortcode}${credentials.passkey}${timestamp}`).toString('base64');
-
-  const response = await fetch(`${mpesaBaseUrl()}/mpesa/stkpush/v1/processrequest`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      // For a Till, BusinessShortCode is the store (head office) number the passkey belongs to
-      // and PartyB is the Till that receives the money. For a Paybill both are the Paybill.
-      BusinessShortCode: credentials.shortcode,
-      Password: password,
-      Timestamp: timestamp,
-      TransactionType: useBuyGoods ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline',
-      // Only what is still owed: part payments and earlier receipts reduce the prompt.
-      Amount: amountInKes(invoiceBalance(payment)),
-      PartyA: payerPhone,
-      PartyB: partyB,
-      PhoneNumber: payerPhone,
-      CallBackURL: mpesaCallbackUrlWithSecret(callbackUrl),
-      AccountReference: (tillNumber ? `RENT-${payment.id.slice(0, 8)}` : recipient?.mpesaPaybillAccount || `RENT-${payment.id.slice(0, 8)}`).slice(0, 12),
-      TransactionDesc: 'Rent payment',
-    }),
-  });
-
-  const body = (await response.json()) as {
+  let response: globalThis.Response;
+  let body: {
     ResponseCode?: string;
     ResponseDescription?: string;
     CustomerMessage?: string;
@@ -1062,8 +1154,43 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
     CheckoutRequestID?: string;
     errorMessage?: string;
   };
+  try {
+    const accessToken = await getDarajaAccessToken(credentials.consumerKey, credentials.consumerSecret);
+    const timestamp = mpesaTimestamp();
+    const password = Buffer.from(`${credentials.shortcode}${credentials.passkey}${timestamp}`).toString('base64');
+
+    response = await fetch(`${mpesaBaseUrl()}/mpesa/stkpush/v1/processrequest`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        // For a Till, BusinessShortCode is the store (head office) number the passkey belongs to
+        // and PartyB is the Till that receives the money. For a Paybill both are the Paybill.
+        BusinessShortCode: credentials.shortcode,
+        Password: password,
+        Timestamp: timestamp,
+        TransactionType: useBuyGoods ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline',
+        // Only what is still owed: part payments and earlier receipts reduce the prompt.
+        Amount: amountInKes(invoiceBalance(payment)),
+        PartyA: payerPhone,
+        PartyB: partyB,
+        PhoneNumber: payerPhone,
+        CallBackURL: landlordCallbackUrl,
+        AccountReference: (tillNumber ? `RENT-${payment.id.slice(0, 8)}` : recipient?.mpesaPaybillAccount || `RENT-${payment.id.slice(0, 8)}`).slice(0, 12),
+        TransactionDesc: 'Rent payment',
+      }),
+    });
+    body = (await response.json()) as typeof body;
+  } catch (err) {
+    // Release lockout on network failure so tenant can retry immediately.
+    await updateRentPayment(payment.id, {paymentMetadata: {stkInitiatedAt: null}}).catch(() => {});
+    throw err;
+  }
 
   if (!response.ok || body.ResponseCode !== '0') {
+    await updateRentPayment(payment.id, {paymentMetadata: {stkInitiatedAt: null}}).catch(() => {});
     // Safaricom's reason (never secrets) so failures are diagnosable from the host logs.
     console.warn('[M-Pesa] Rent STK rejected', {
       status: response.status,
@@ -1097,7 +1224,7 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
         payerPhone,
         clientKind: req.clientKind,
         customerMessage: body.CustomerMessage,
-        stkInitiatedAt: new Date().toISOString(),
+        stkInitiatedAt: lockNowIso,
         paidTo: sandbox ? `sandbox:${partyB}` : tillNumber ? `till:${tillNumber}` : `paybill:${paybillNumber}`,
       },
     },
@@ -1116,6 +1243,120 @@ export const initiateMpesaRent = asyncHandler(async (req, res) => {
 export const callbackMetadataValue = (items: Array<{Name: string; Value?: string | number}> | undefined, name: string) =>
   items?.find((item) => item.Name === name)?.Value;
 
+const hashStkToken = (token: string) => createHash('sha256').update(token).digest('hex');
+
+const processRentStkCallback = async (
+  callback: z.infer<typeof mpesaCallbackSchema>['Body']['stkCallback'],
+  expectedRecipientUid?: string,
+) => {
+  const checkoutRequestId = callback.CheckoutRequestID;
+  const metadataItems = callback.CallbackMetadata?.Item;
+  const receiptNumber = callbackMetadataValue(metadataItems, 'MpesaReceiptNumber');
+
+  const payment = await findRentPaymentByProviderReference(checkoutRequestId);
+  if (!payment) return;
+
+  // Enforce per-landlord scope when called via /api/webhooks/mpesa/rent-stk/:token
+  if (expectedRecipientUid) {
+    const recipient = await resolveRentRecipient(payment.landlordId);
+    const allowedOwner = payment.landlordId === expectedRecipientUid || recipient?.uid === expectedRecipientUid;
+    if (!allowedOwner) {
+      Sentry.captureMessage(`M-Pesa rent STK token mismatch: tokenOwner=${expectedRecipientUid}, paymentLandlord=${payment.landlordId}`);
+      return;
+    }
+  }
+
+  await markPaymentAttempt(checkoutRequestId, callback.ResultCode === 0 ? 'succeeded' : 'failed');
+  const rentPayment = payment as unknown as RentPaymentRecord;
+  if (rentPayment.status === 'paid') {
+    const settledByThisAttempt = (rentPayment.paymentMetadata as Record<string, unknown> | null)?.checkoutRequestId === checkoutRequestId;
+    const callbackAmount = Number(callbackMetadataValue(metadataItems, 'Amount'));
+    if (callback.ResultCode === 0 && !settledByThisAttempt && Number.isFinite(callbackAmount) && callbackAmount > 0) {
+      const recorded = await recordMpesaReceipt({
+        landlordId: rentPayment.landlordId,
+        platformId: rentPayment.platformId ?? null,
+        transId: String(receiptNumber || checkoutRequestId).toUpperCase(),
+        amount: callbackAmount,
+        billRefNumber: `RENT-${rentPayment.id.slice(0, 8)}`,
+      });
+      if (recorded) {
+        await recordAudit(null, 'DUPLICATE_PAYMENT_CARRIED_FORWARD', 'rentPayment', rentPayment.id, {
+          checkoutRequestId,
+          mpesaReceiptNumber: receiptNumber ?? null,
+        });
+        await reconcilePaybillTransaction(recorded, {propertyId: rentPayment.propertyId, metadata: {source: 'stk', checkoutRequestId}});
+      }
+    }
+    return;
+  }
+
+  const callbackAmount = Number(callbackMetadataValue(metadataItems, 'Amount'));
+  if (callback.ResultCode === 0 && !(Number.isFinite(callbackAmount) && callbackAmount > 0)) {
+    Sentry.captureMessage(`M-Pesa callback without a usable amount for ${rentPayment.id}`);
+    await updateRentPayment(rentPayment.id, {
+      paymentMetadata: {checkoutRequestId, flagged: 'amount_missing', mpesaReceiptNumber: receiptNumber, stkInitiatedAt: null},
+    });
+  } else if (callback.ResultCode === 0) {
+    const transId = String(receiptNumber || checkoutRequestId).toUpperCase();
+    const recorded = await recordMpesaReceipt({
+      landlordId: rentPayment.landlordId,
+      platformId: rentPayment.platformId ?? null,
+      transId,
+      amount: callbackAmount,
+      msisdn: callbackMetadataValue(metadataItems, 'PhoneNumber') ? String(callbackMetadataValue(metadataItems, 'PhoneNumber')) : null,
+      billRefNumber: `RENT-${rentPayment.id.slice(0, 8)}`,
+    });
+    if (recorded) {
+      await reconcilePaybillTransaction(recorded, {
+        propertyId: rentPayment.propertyId,
+        preferredInvoiceId: rentPayment.id,
+        metadata: {
+          source: 'stk',
+          checkoutRequestId,
+          merchantRequestId: callback.MerchantRequestID,
+          transactionDate: callbackMetadataValue(metadataItems, 'TransactionDate'),
+          phoneNumber: callbackMetadataValue(metadataItems, 'PhoneNumber'),
+        },
+      });
+    }
+  } else {
+    // Clear stkInitiatedAt on cancellation (1032), timeout (1037), or failure so tenant can retry immediately.
+    await updateRentPayment(
+      rentPayment.id,
+      {
+        paymentProvider: 'mpesa',
+        paymentMetadata: {
+          checkoutRequestId,
+          merchantRequestId: callback.MerchantRequestID,
+          resultCode: callback.ResultCode,
+          resultDesc: callback.ResultDesc,
+          stkInitiatedAt: null,
+        },
+      },
+      {},
+    ).catch((updateError) => {
+      Sentry.captureException(updateError);
+    });
+  }
+};
+
+/** Per-landlord rent STK callback (`/api/webhooks/mpesa/rent-stk/:token`). Never activates subscriptions. */
+export const handleMpesaRentCallback = asyncHandler(async (req, res) => {
+  const owner = await findLandlordByStkTokenHash(hashStkToken(String(req.params.token ?? '')));
+  if (!owner) {
+    res.status(404).json({ResultCode: 1, ResultDesc: 'Unknown endpoint'});
+    return;
+  }
+  const parsed = mpesaCallbackSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ResultCode: 1, ResultDesc: 'Invalid callback'});
+    return;
+  }
+  await processRentStkCallback(parsed.data.Body.stkCallback, owner.landlordId);
+  res.json({ResultCode: 0, ResultDesc: 'Accepted'});
+});
+
+/** Platform subscription STK callback (protected by MPESA_SUBSCRIPTION_CALLBACK_SECRET / MPESA_CALLBACK_SECRET). */
 export const handleMpesaCallback = asyncHandler(async (req, res) => {
   const parsed = mpesaCallbackSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1139,8 +1380,8 @@ export const handleMpesaCallback = asyncHandler(async (req, res) => {
     if (callback.ResultCode === 0 && subPayment.status !== 'confirmed' && !subscriptionCovered) {
       Sentry.captureMessage(`M-Pesa subscription amount ${paidAmount} below ${subPayment.amount} for ${subPayment.id}`);
     } else if (callback.ResultCode === 0 && subPayment.status !== 'confirmed') {
-      const parsed = parseSubscriptionPlan(subPayment.plan);
-      if (parsed) {
+      const parsedPlan = parseSubscriptionPlan(subPayment.plan);
+      if (parsedPlan) {
         const landlord = await db.query.users.findFirst({
           where: eq(schema.users.uid, subPayment.landlordId),
           columns: {uid: true, email: true, displayName: true},
@@ -1154,8 +1395,8 @@ export const handleMpesaCallback = asyncHandler(async (req, res) => {
               landlordId: subPayment.landlordId,
               landlordEmail: landlord.email,
               landlordName: landlord.displayName || landlord.email,
-              tier: parsed.tier,
-              billing: parsed.billing,
+              tier: parsedPlan.tier,
+              billing: parsedPlan.billing,
               amount: Number(subPayment.amount),
               paymentChannel: 'M-Pesa',
               paymentReference: receiptNumber ? String(receiptNumber) : checkoutRequestId,
@@ -1163,108 +1404,19 @@ export const handleMpesaCallback = asyncHandler(async (req, res) => {
           );
         }
       }
-    } else if (callback.ResultCode !== 0) {
+    } else if (callback.ResultCode !== 0 && subPayment.status !== 'confirmed') {
       await db
         .update(schema.landlordSubscriptionPayments)
         .set({status: 'rejected', paymentReference: callback.ResultDesc || 'failed'})
-        .where(eq(schema.landlordSubscriptionPayments.id, subPayment.id));
+        .where(and(eq(schema.landlordSubscriptionPayments.id, subPayment.id), ne(schema.landlordSubscriptionPayments.status, 'confirmed')));
     }
 
     res.json({ResultCode: 0, ResultDesc: 'Accepted'});
     return;
   }
 
-  const payment = await findRentPaymentByProviderReference(checkoutRequestId);
-  await markPaymentAttempt(checkoutRequestId, callback.ResultCode === 0 ? 'succeeded' : 'failed');
-
-  if (!payment) {
-    res.json({ResultCode: 0, ResultDesc: 'Accepted'});
-    return;
-  }
-
-  const rentPayment = payment as unknown as RentPaymentRecord;
-  // Safaricom retries callbacks; an invoice that is already paid is simply acknowledged.
-  if (rentPayment.status === 'paid') {
-    // A successful payment on a different attempt than the one that settled the invoice is
-    // real money taken twice — flag it for refund instead of silently dropping it.
-    const settledByThisAttempt = (rentPayment.paymentMetadata as Record<string, unknown> | null)?.checkoutRequestId === checkoutRequestId;
-    const callbackAmount = Number(callbackMetadataValue(metadataItems, 'Amount'));
-    if (callback.ResultCode === 0 && !settledByThisAttempt && Number.isFinite(callbackAmount) && callbackAmount > 0) {
-      // The receipt ledger is keyed by M-Pesa receipt: if the Paybill confirmation already
-      // recorded this exact payment, recordMpesaReceipt returns null and nothing happens.
-      // Otherwise it is genuinely extra money and is carried forward as prepaid rent.
-      const recorded = await recordMpesaReceipt({
-        landlordId: rentPayment.landlordId,
-        platformId: rentPayment.platformId ?? null,
-        transId: String(receiptNumber || checkoutRequestId).toUpperCase(),
-        amount: callbackAmount,
-        billRefNumber: `RENT-${rentPayment.id.slice(0, 8)}`,
-      });
-      if (recorded) {
-        await recordAudit(null, 'DUPLICATE_PAYMENT_CARRIED_FORWARD', 'rentPayment', rentPayment.id, {
-          checkoutRequestId,
-          mpesaReceiptNumber: receiptNumber ?? null,
-        });
-        await reconcilePaybillTransaction(recorded, {propertyId: rentPayment.propertyId, metadata: {source: 'stk', checkoutRequestId}});
-      }
-    }
-    res.json({ResultCode: 0, ResultDesc: 'Accepted'});
-    return;
-  }
-
-  const callbackAmount = Number(callbackMetadataValue(metadataItems, 'Amount'));
-
-  if (callback.ResultCode === 0 && !(Number.isFinite(callbackAmount) && callbackAmount > 0)) {
-    Sentry.captureMessage(`M-Pesa callback without a usable amount for ${rentPayment.id}`);
-    await updateRentPayment(rentPayment.id, {
-      paymentMetadata: {checkoutRequestId, flagged: 'amount_missing', mpesaReceiptNumber: receiptNumber},
-    });
-  } else if (callback.ResultCode === 0) {
-    // Every M-Pesa receipt goes through one idempotent ledger shared with Paybill (C2B)
-    // confirmations, so a payment Safaricom reports both ways is applied once. Short
-    // payments stay open with a lower balance; overpayments prepay the next invoice.
-    const transId = String(receiptNumber || checkoutRequestId).toUpperCase();
-    const recorded = await recordMpesaReceipt({
-      landlordId: rentPayment.landlordId,
-      platformId: rentPayment.platformId ?? null,
-      transId,
-      amount: callbackAmount,
-      msisdn: callbackMetadataValue(metadataItems, 'PhoneNumber') ? String(callbackMetadataValue(metadataItems, 'PhoneNumber')) : null,
-      billRefNumber: `RENT-${rentPayment.id.slice(0, 8)}`,
-    });
-    if (recorded) {
-      await reconcilePaybillTransaction(recorded, {
-        propertyId: rentPayment.propertyId,
-        preferredInvoiceId: rentPayment.id,
-        metadata: {
-          source: 'stk',
-          checkoutRequestId,
-          merchantRequestId: callback.MerchantRequestID,
-          transactionDate: callbackMetadataValue(metadataItems, 'TransactionDate'),
-          phoneNumber: callbackMetadataValue(metadataItems, 'PhoneNumber'),
-        },
-      });
-    }
-
-    // No B2C settlement: the STK prompt paid the landlord's own Till / Paybill directly.
-  } else {
-    await updateRentPayment(
-      rentPayment.id,
-      {
-        paymentProvider: 'mpesa',
-        paymentMetadata: {
-          checkoutRequestId,
-          merchantRequestId: callback.MerchantRequestID,
-          resultCode: callback.ResultCode,
-          resultDesc: callback.ResultDesc,
-        },
-      },
-      {},
-    ).catch((updateError) => {
-      Sentry.captureException(updateError);
-    });
-  }
-
+  // Legacy in-flight rent STK callbacks (if any were issued before per-landlord tokens)
+  await processRentStkCallback(callback);
   res.json({ResultCode: 0, ResultDesc: 'Accepted'});
 });
 
@@ -1393,6 +1545,32 @@ export const stripeWebhookHandler = asyncHandler(async (req, res) => {
   if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
     const session = event.data.object as Stripe.Checkout.Session;
     await fulfillStripeCheckout(session.id);
+  } else if (event.type === 'checkout.session.async_payment_failed') {
+    const session = event.data.object as Stripe.Checkout.Session;
+    await markPaymentAttempt(session.id, 'failed');
+    if (session.metadata?.subscriptionPaymentId) {
+      await db
+        .update(schema.landlordSubscriptionPayments)
+        .set({status: 'rejected', paymentReference: 'async_payment_failed'})
+        .where(
+          and(
+            eq(schema.landlordSubscriptionPayments.id, session.metadata.subscriptionPaymentId),
+            ne(schema.landlordSubscriptionPayments.status, 'confirmed'),
+          ),
+        );
+    }
+    await recordAudit(null, 'STRIPE_ASYNC_PAYMENT_FAILED', 'payment', session.id, {
+      rentPaymentId: session.metadata?.rentPaymentId ?? null,
+      subscriptionPaymentId: session.metadata?.subscriptionPaymentId ?? null,
+    });
+  } else if (event.type === 'charge.refunded' || event.type === 'charge.dispute.created') {
+    const obj = event.data.object as {id?: string; payment_intent?: string | null; amount?: number; amount_refunded?: number};
+    Sentry.captureMessage(`Stripe ${event.type}: ${obj.id ?? 'unknown'} (pi=${obj.payment_intent ?? 'none'})`);
+    await recordAudit(null, event.type === 'charge.refunded' ? 'STRIPE_CHARGE_REFUNDED' : 'STRIPE_DISPUTE_CREATED', 'payment', obj.id ?? null, {
+      paymentIntent: obj.payment_intent ?? null,
+      amount: obj.amount ?? null,
+      amountRefunded: obj.amount_refunded ?? null,
+    });
   }
 
   res.json({received: true});
@@ -1444,7 +1622,7 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
           quantity: 1,
           price_data: {
             currency: (process.env.STRIPE_CURRENCY || 'kes').toLowerCase(),
-            unit_amount: amountInMinorUnits(amount),
+            unit_amount: amountInMinorUnits(amount, process.env.STRIPE_CURRENCY || 'kes'),
             product_data: {
               name: `MyBoma ${label}`,
               description: `Landlord subscription (${body.billing})`,
@@ -1514,8 +1692,9 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
   const shortcode = process.env.MPESA_BUSINESS_SHORTCODE;
   const passkey = process.env.MPESA_PASSKEY;
   const callbackUrl = process.env.MPESA_CALLBACK_URL
-    ? canonicalCallbackUrl(process.env.MPESA_CALLBACK_URL, '/api/webhooks/mpesa/stk')
+    ? canonicalCallbackUrl(process.env.MPESA_CALLBACK_URL, '/api/webhooks/mpesa/subscription-stk')
     : '';
+  const subscriptionSecret = process.env.MPESA_SUBSCRIPTION_CALLBACK_SECRET || process.env.MPESA_CALLBACK_SECRET;
 
   if (!shortcode || !passkey || !callbackUrl) {
     res.status(503).json({error: 'M-Pesa STK Push is not configured'});
@@ -1524,7 +1703,7 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
 
   const payerPhone = normalizeSafaricomPhone(body.phone || actor.phone || '');
   if (!payerPhone) {
-    res.status(400).json({error: 'A valid phone number is required for M-Pesa STK Push'});
+    res.status(400).json({error: 'Enter a valid Kenyan Safaricom number (e.g. 0712 345 678) for M-Pesa STK Push'});
     return;
   }
 
@@ -1547,7 +1726,7 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
       PartyA: payerPhone,
       PartyB: shortcode,
       PhoneNumber: payerPhone,
-      CallBackURL: mpesaCallbackUrlWithSecret(callbackUrl),
+      CallBackURL: mpesaCallbackUrlWithSecret(callbackUrl, subscriptionSecret),
       AccountReference: `SUB-${pending.id.slice(0, 8)}`,
       TransactionDesc: `MyBoma ${body.tier} subscription`,
     }),

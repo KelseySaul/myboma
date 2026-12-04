@@ -128,29 +128,36 @@ export default function MeterReadingsPanel({
         {units.length === 0 ? (
           <EmptyBlock icon={<Droplets className="h-5 w-5" />} title="No let units" body="Readings are billed to tenants, so only occupied units are listed." />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-sm">
-              <thead className="text-left text-xs text-[#5D5A73] dark:text-slate-400">
-                <tr>
-                  <th className="px-5 py-2.5 font-medium">Unit</th>
-                  <th className="px-3 py-2.5 font-medium">Previous</th>
-                  <th className="px-3 py-2.5 font-medium">Current</th>
-                  <th className="px-5 py-2.5 text-right font-medium">Bill</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#221844]/[0.06] dark:divide-white/[0.06]">
-                {units.map((property) => {
-                  const last = lastReading(property.id);
-                  const result = preview(property);
-                  return (
-                    <tr key={property.id}>
-                      <td className="px-5 py-2.5">
-                        <p className="font-medium text-[#161426] dark:text-white">{propertyName(property.id)}</p>
-                        <p className="text-xs text-[#5D5A73] dark:text-slate-400">{tenantName(property.tenantId!)}{last ? ` · last read ${shortDate(last.readingDate)}` : ''}</p>
-                      </td>
-                      <td className="px-3 py-2.5">
+          <>
+            {/* Mobile stacked cards — eliminates 640px horizontal overflow on phones */}
+            <ul className="divide-y divide-[#221844]/[0.06] dark:divide-white/[0.06] sm:hidden">
+              {units.map((property) => {
+                const last = lastReading(property.id);
+                const result = preview(property);
+                return (
+                  <li key={property.id} className="space-y-2.5 px-4 py-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-[#161426] dark:text-white">{propertyName(property.id)}</p>
+                        <p className="truncate text-xs text-[#5D5A73] dark:text-slate-400">
+                          {tenantName(property.tenantId!)}{last ? ` · last ${shortDate(last.readingDate)}` : ''}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right text-xs font-semibold tabular-nums">
+                        {result === 'error' ? (
+                          <span className="text-rose-600">Below prev</span>
+                        ) : result ? (
+                          <span>{kes(result.amount)} <span className="font-normal text-[#5D5A73]">({result.units}u)</span></span>
+                        ) : (
+                          <span className="text-[#8A86A1]">—</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <label className="space-y-1 text-[11px] font-medium text-[#5D5A73] dark:text-slate-400">
+                        <span>Previous</span>
                         <input
-                          className={`${inputClass} h-9 w-28`}
+                          className={`${inputClass} h-9 w-full`}
                           type="number"
                           inputMode="decimal"
                           value={entries[property.id]?.previous ?? ''}
@@ -158,32 +165,82 @@ export default function MeterReadingsPanel({
                           onChange={(e) => setEntry(property.id, 'previous', e.target.value)}
                           aria-label={`Previous reading for ${propertyName(property.id)}`}
                         />
-                      </td>
-                      <td className="px-3 py-2.5">
+                      </label>
+                      <label className="space-y-1 text-[11px] font-medium text-[#5D5A73] dark:text-slate-400">
+                        <span>Current</span>
                         <input
-                          className={`${inputClass} h-9 w-28`}
+                          className={`${inputClass} h-9 w-full`}
                           type="number"
                           inputMode="decimal"
                           value={entries[property.id]?.current ?? ''}
                           onChange={(e) => setEntry(property.id, 'current', e.target.value)}
                           aria-label={`Current reading for ${propertyName(property.id)}`}
                         />
-                      </td>
-                      <td className="px-5 py-2.5 text-right tabular-nums">
-                        {result === 'error' ? (
-                          <span className="text-xs text-rose-600">Below previous</span>
-                        ) : result ? (
-                          <span>{kes(result.amount)} <span className="text-xs text-[#5D5A73]">({result.units} u)</span></span>
-                        ) : (
-                          <span className="text-[#8A86A1]">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </label>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead className="text-left text-xs text-[#5D5A73] dark:text-slate-400">
+                  <tr>
+                    <th className="px-5 py-2.5 font-medium">Unit</th>
+                    <th className="px-3 py-2.5 font-medium">Previous</th>
+                    <th className="px-3 py-2.5 font-medium">Current</th>
+                    <th className="px-5 py-2.5 text-right font-medium">Bill</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#221844]/[0.06] dark:divide-white/[0.06]">
+                  {units.map((property) => {
+                    const last = lastReading(property.id);
+                    const result = preview(property);
+                    return (
+                      <tr key={property.id}>
+                        <td className="px-5 py-2.5">
+                          <p className="font-medium text-[#161426] dark:text-white">{propertyName(property.id)}</p>
+                          <p className="text-xs text-[#5D5A73] dark:text-slate-400">{tenantName(property.tenantId!)}{last ? ` · last read ${shortDate(last.readingDate)}` : ''}</p>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <input
+                            className={`${inputClass} h-9 w-28`}
+                            type="number"
+                            inputMode="decimal"
+                            value={entries[property.id]?.previous ?? ''}
+                            placeholder={last ? String(last.currentReading) : 'Required'}
+                            onChange={(e) => setEntry(property.id, 'previous', e.target.value)}
+                            aria-label={`Previous reading for ${propertyName(property.id)}`}
+                          />
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <input
+                            className={`${inputClass} h-9 w-28`}
+                            type="number"
+                            inputMode="decimal"
+                            value={entries[property.id]?.current ?? ''}
+                            onChange={(e) => setEntry(property.id, 'current', e.target.value)}
+                            aria-label={`Current reading for ${propertyName(property.id)}`}
+                          />
+                        </td>
+                        <td className="px-5 py-2.5 text-right tabular-nums">
+                          {result === 'error' ? (
+                            <span className="text-xs text-rose-600">Below previous</span>
+                          ) : result ? (
+                            <span>{kes(result.amount)} <span className="text-xs text-[#5D5A73]">({result.units} u)</span></span>
+                          ) : (
+                            <span className="text-[#8A86A1]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </Panel>
 

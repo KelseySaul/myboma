@@ -115,6 +115,7 @@ export default function SuperAdminPlansView() {
   const [form, setForm] = useState<PlanFormState>(() => emptyForm(50));
   const [saving, setSaving] = useState(false);
   const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
+  const [deleteConfirmPlan, setDeleteConfirmPlan] = useState<DynamicSubscriptionPlan | null>(null);
 
   const { data: plans = [], isPending, isError, refetch } = useQuery({
     queryKey: ['admin', 'plans'],
@@ -245,13 +246,19 @@ export default function SuperAdminPlansView() {
     }
   };
 
-  const handleDelete = async (plan: DynamicSubscriptionPlan) => {
+  const handleDelete = (plan: DynamicSubscriptionPlan) => {
     if (plan.isSystem || plan.id === 'free') return;
-    if (!window.confirm(`Permanently delete the "${plan.label}" plan?`)) return;
+    setDeleteConfirmPlan(plan);
+  };
+
+  const confirmDeletePlan = async () => {
+    const plan = deleteConfirmPlan;
+    if (!plan) return;
     setBusyPlanId(plan.id);
     try {
       await deleteAdminSubscriptionPlan(plan.id);
       toast.success(`Deleted "${plan.label}".`);
+      setDeleteConfirmPlan(null);
       await invalidateAllPlanQueries();
     } catch (err: any) {
       toast.error(err?.message || 'Could not delete plan.');
@@ -757,6 +764,32 @@ export default function SuperAdminPlansView() {
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(deleteConfirmPlan)} onOpenChange={(next) => !busyPlanId && !next && setDeleteConfirmPlan(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete plan</DialogTitle>
+            <DialogDescription>
+              Permanently delete the &ldquo;{deleteConfirmPlan?.label}&rdquo; plan? Existing subscribers keep their access until their prepaid period ends, and new signups won&apos;t see this tier.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button type="button" variant="ghost" onClick={() => setDeleteConfirmPlan(null)} disabled={Boolean(busyPlanId)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={confirmDeletePlan}
+              disabled={Boolean(busyPlanId)}
+              className="gap-2"
+            >
+              {busyPlanId && <Loader2 className="h-4 w-4 animate-spin" />}
+              Delete plan
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

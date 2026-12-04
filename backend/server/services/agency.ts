@@ -39,7 +39,14 @@ export const loadOwnerStatements = async (landlordIds: string[], from: string, t
   const buildingIds = [...new Set(properties.map((p) => p.buildingId).filter((id): id is string => Boolean(id)))];
   const [invoices, expenses, buildings] = await Promise.all([
     db
-      .select({propertyId: schema.rentPayments.propertyId, dueDate: schema.rentPayments.dueDate, amount: schema.rentPayments.amount, amountPaid: schema.rentPayments.amountPaid})
+      .select({
+        propertyId: schema.rentPayments.propertyId,
+        dueDate: schema.rentPayments.dueDate,
+        amount: schema.rentPayments.amount,
+        amountPaid: schema.rentPayments.amountPaid,
+        depositPortion: schema.rentPayments.depositPortion,
+        invoiceType: schema.rentPayments.invoiceType,
+      })
       .from(schema.rentPayments)
       .where(and(inArray(schema.rentPayments.propertyId, propertyIds), lte(schema.rentPayments.dueDate, to))),
     db
