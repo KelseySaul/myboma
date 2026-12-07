@@ -2,6 +2,8 @@ import {isEmailConfigured} from '../services/email.ts';
 
 // Render (and most hosts) inject PORT; SERVER_PORT is the local-dev override.
 export const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3002);
+/** Interface to listen on. Behind a local reverse proxy set HOST=127.0.0.1 so the app is never reachable directly. */
+export const HOST = process.env.HOST?.trim() || '0.0.0.0';
 export const isProduction = process.env.NODE_ENV === 'production';
 export const defaultCorsOrigins = 'http://localhost:5173,http://localhost:4173';
 export const officialAppUrl = 'https://myboma.org';
