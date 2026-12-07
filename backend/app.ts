@@ -10,7 +10,7 @@ import path from 'path';
 import {toNodeHandler} from 'better-auth/node';
 import cron from 'node-cron';
 import {auth} from './server/auth.ts';
-import {PORT, deploymentOrigins, isProduction, nonSecretConfigStatus} from './server/http/config.ts';
+import {HOST, PORT, deploymentOrigins, isProduction, nonSecretConfigStatus} from './server/http/config.ts';
 import {
   apiLimiter,
   authLimiter,
@@ -300,10 +300,10 @@ if (process.env.VERCEL !== '1') {
   void ensureAccountLifecycleColumns().catch((err) => {
     console.warn('[Startup] Could not verify account lifecycle columns yet:', err?.message || err);
   });
-  app.listen(PORT, () => {
+  app.listen(PORT, HOST, () => {
     console.log(`
     MyBoma API Gateway active
-    Port: ${PORT}
+    Port: ${PORT} (${HOST})
     Web BFF: /api/web
     Mobile BFF: /api/mobile
     Public endpoints and webhooks are rate limited
