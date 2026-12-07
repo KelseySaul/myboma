@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Building2, Check, KeyRound, Search, ShieldCheck, Smartphone, Users } from 'lucide-react';
+import { ArrowRight, Building2, Check, KeyRound, Search, Users } from 'lucide-react';
 import {
   DEFAULT_SUBSCRIPTION_PLANS,
   formatPlanLimitSummary,
@@ -9,6 +9,9 @@ import {
 import { useSubscriptionPlans } from '../lib/queries';
 import { tenantConfig } from '../config/tenant';
 import Reveal from './landing/Reveal';
+import { HeroBackdrop } from './landing/LandingSections';
+
+const ABOUT_HERO_IMAGES = ['/hero/hero-2.webp', '/hero/hero-4.webp', '/hero/hero-1.webp'] as const;
 
 type GuideId = 'landlords' | 'tenants' | 'hunters';
 
@@ -118,68 +121,57 @@ export default function AboutPage({ onSignUp }: { onSignUp: () => void }) {
 
   return (
     <div className="bg-white selection:bg-violet-200 selection:text-zinc-950">
-      {/* Editorial Split Architectural Photographic Hero */}
-      <section className="relative isolate overflow-hidden bg-zinc-950 px-4 pb-8 pt-24 text-white sm:px-6 sm:pb-24 sm:pt-40">
-        <img
-          src="/hero/hero-2.webp"
-          alt=""
-          aria-hidden
-          fetchPriority="high"
-          decoding="async"
-          className="pointer-events-none absolute inset-0 -z-20 h-full w-full scale-105 object-cover"
-        />
-        <div
-          aria-hidden
-          className="absolute inset-0 -z-10 bg-gradient-to-br from-zinc-950/90 via-zinc-950/70 to-zinc-950/88"
-        />
+      {/* Editorial hero: full-bleed photo carousel, copy anchored bottom-left */}
+      <section className="relative isolate flex min-h-[100svh] flex-col justify-end overflow-hidden bg-zinc-950 text-white sm:min-h-[88svh]">
+        <HeroBackdrop images={ABOUT_HERO_IMAGES} />
+        <div aria-hidden className="absolute inset-0 -z-10 bg-gradient-to-b from-zinc-950/55 via-zinc-950/30 to-zinc-950/95" />
+        <div aria-hidden className="absolute inset-0 -z-10 hidden bg-gradient-to-r from-zinc-950/70 via-zinc-950/25 to-transparent sm:block" />
 
-        <div className="mx-auto grid max-w-6xl items-end gap-10 lg:grid-cols-12 lg:gap-12 animate-in fade-in slide-in-from-bottom-4 duration-700">
-          <div className="lg:col-span-7">
-            <h1 className="text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] sm:text-5xl lg:text-[3.5rem]">
-              Renting in Kenya, designed to be{' '}
-              <span className="text-zinc-300">clear, fast, and reliable.</span>
-            </h1>
-            <p className="mt-6 max-w-2xl text-sm leading-7 text-zinc-300 sm:text-lg sm:leading-8">
-              MyBoma brings landlords, property managers, caretakers, tenants, and house hunters onto one connected workspace — from finding a home to M-Pesa rent collection, repairs, and official digital receipts.
-            </p>
+        <div className="mx-auto w-full max-w-6xl px-5 pb-10 pt-28 sm:px-8 sm:pb-14">
+          <div className="grid items-end gap-8 lg:grid-cols-12 lg:gap-12">
+            <div className="lg:col-span-7 animate-in fade-in slide-in-from-bottom-4 duration-700">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-zinc-300">About MyBoma</p>
+              <h1 className="mt-4 text-[2.4rem] font-extrabold leading-[1.04] tracking-[-0.035em] sm:text-6xl lg:text-[4.25rem]">
+                Renting in Kenya,
+                <span className="block text-zinc-300">made simple.</span>
+              </h1>
+            </div>
 
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-              <button
-                type="button"
-                onClick={onSignUp}
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-white px-6 text-sm font-semibold text-zinc-950 shadow-lg shadow-black/25 transition hover:bg-zinc-100 active:scale-[0.98]"
-              >
-                List your property free
-                <ArrowRight className="h-4 w-4" />
-              </button>
-              <a
-                href="/contact"
-                className="inline-flex h-12 items-center justify-center rounded-xl border border-white/25 bg-white/[0.08] px-6 text-sm font-semibold text-white backdrop-blur-sm transition hover:border-white/45 hover:bg-white/15"
-              >
-                Talk to our team
-              </a>
+            <div className="lg:col-span-5 animate-in fade-in slide-in-from-bottom-4 duration-700 [animation-delay:120ms] [animation-fill-mode:both]">
+              <p className="max-w-md text-sm leading-6 text-zinc-200 sm:text-base sm:leading-7">
+                One workspace for landlords, managers, caretakers, tenants and house hunters, from finding a home to collecting rent and issuing receipts.
+              </p>
+              <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={onSignUp}
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-white px-6 text-sm font-semibold text-zinc-950 shadow-lg shadow-black/25 transition hover:bg-zinc-100 active:scale-[0.98]"
+                >
+                  List your property free
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+                <a
+                  href="/contact"
+                  className="inline-flex h-12 items-center justify-center rounded-xl border border-white/25 bg-white/[0.08] px-6 text-sm font-semibold text-white backdrop-blur-sm transition hover:border-white/45 hover:bg-white/15"
+                >
+                  Talk to our team
+                </a>
+              </div>
             </div>
           </div>
 
-          <div className="hidden sm:block lg:col-span-5">
-            <div className="divide-y divide-white/12 rounded-3xl border border-white/15 bg-zinc-950/60 px-5 py-2 shadow-2xl shadow-black/40 backdrop-blur-md">
-              {[
-                { icon: Smartphone, stat: 'M-Pesa & card native', label: 'Automatic invoice matching and printable receipts sent to every party.' },
-                { icon: ShieldCheck, stat: 'Connected workspaces', label: 'Purpose-built views for landlords, agencies, caretakers, tenants, and hunters.' },
-                { icon: Building2, stat: 'Free to get started', label: 'Run up to 2 units (1 building) at KSh 0 forever, upgrade only as you grow.' },
-              ].map(({ icon: Icon, stat, label }) => (
-                <div key={stat} className="flex items-start gap-4 py-4">
-                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-white/[0.08] text-white">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <p className="text-sm font-bold text-white">{stat}</p>
-                    <p className="mt-1 text-xs leading-5 text-zinc-300">{label}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          <dl className="mt-10 hidden grid-cols-3 gap-6 border-t border-white/15 pt-6 sm:grid">
+            {[
+              { value: 'KSh 0', label: 'Free for up to 2 units' },
+              { value: 'M-Pesa', label: 'Rent paid directly to you' },
+              { value: '5 roles', label: 'One shared workspace' },
+            ].map(({ value, label }) => (
+              <div key={value}>
+                <dt className="text-xs text-zinc-400">{label}</dt>
+                <dd className="mt-1 text-xl font-bold tracking-tight text-white">{value}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       </section>
 

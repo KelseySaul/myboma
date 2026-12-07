@@ -1118,6 +1118,36 @@ aside[class*="sticky"] {
   background: var(--meta-surface-subtle);
 }
 
+/* Hero photo carousel: incoming photo fades in over the outgoing one, which stays opaque underneath
+   so the hero never dips to black; each photo slowly zooms out while it is on screen. */
+.hero-shot {
+  opacity: 0;
+  transition: opacity 1.6s cubic-bezier(0.45, 0, 0.2, 1);
+  will-change: transform, opacity;
+}
+.hero-shot[data-state='on'] {
+  opacity: 1;
+  z-index: 1;
+}
+.hero-shot[data-state='prev'] {
+  opacity: 1;
+  z-index: 0;
+}
+.hero-shot[data-state='off'] {
+  transition: none;
+}
+.hero-shot:is([data-state='on'], [data-state='prev']) {
+  animation: hero-zoom 10s cubic-bezier(0.2, 0.6, 0.35, 1) forwards;
+}
+@keyframes hero-zoom {
+  from {
+    transform: scale(1.12);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
 @keyframes myboma-marquee-rtl {
   0% {
     transform: translate3d(0, 0, 0);
@@ -1140,7 +1170,8 @@ aside[class*="sticky"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .myboma-marquee-track {
+  .myboma-marquee-track,
+  .hero-shot:is([data-state='on'], [data-state='prev']) {
     animation: none;
   }
   .app-shell .stat-card,

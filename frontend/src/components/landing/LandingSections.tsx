@@ -3,10 +3,6 @@ import {
   ArrowRight,
   Building2,
   Check,
-  ChevronLeft,
-  ChevronRight,
-  Pause,
-  Play,
   FileText,
   Receipt,
   Search,
@@ -27,45 +23,52 @@ import Reveal from './Reveal';
 
 /** Hero backgrounds, pre-blurred and compressed by scripts/build-hero-images.mjs. */
 const HERO_IMAGES = ['/hero/hero-1.webp', '/hero/hero-2.webp', '/hero/hero-3.webp', '/hero/hero-4.webp', '/hero/hero-5.webp'];
+/** Advances on its own every `delay` ms; skips ticks while the tab is hidden. No manual controls. */
 function useSlideshow(length: number, delay: number) {
   const [index, setIndex] = useState(0);
-  const [playing, setPlaying] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [previous, setPrevious] = useState<number | null>(null);
   useEffect(() => {
-    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setPlaying(!preference.matches);
-    preference.addEventListener('change', update);
-    return () => preference.removeEventListener('change', update);
-  }, []);
-
-  useEffect(() => {
-    if (!playing) return;
+    if (length < 2) return;
     const timer = window.setInterval(() => {
-      if (!document.hidden) setIndex(current => (current + 1) % length);
+      if (document.hidden) return;
+      setIndex(current => {
+        setPrevious(current);
+        return (current + 1) % length;
+      });
     }, delay);
     return () => window.clearInterval(timer);
-  }, [playing, length, delay]);
-
-  function move(offset: number) {
-    setPlaying(false);
-    setIndex(current => (current + offset + length) % length);
-  }
-
-  return { index, playing, move, toggle: () => setPlaying(current => !current) };
+  }, [length, delay]);
+  return { index, previous };
 }
 
-function SlideControls({ show, label }: { show: ReturnType<typeof useSlideshow>; label: string }) {
-  const style = 'inline-flex size-11 items-center justify-center rounded-full hover:bg-current/10 focus-visible:outline-2';
+/**
+ * Full-bleed photo backdrop: the incoming photo fades in over the outgoing one (so it never dips to
+ * black) while each photo slowly zooms out. Only the current and next photos are mounted.
+ */
+export function HeroBackdrop({ images, delay = 7000 }: { images: readonly string[]; delay?: number }) {
+  const { index, previous } = useSlideshow(images.length, delay);
+  const [mounted, setMounted] = useState(1);
+  useEffect(() => {
+    const t = window.setTimeout(() => setMounted(n => Math.min(images.length, Math.max(n, index + 2))), 1500);
+    return () => window.clearTimeout(t);
+  }, [index, images.length]);
+
   return (
-    <div role="group" aria-label={label} className="inline-flex rounded-full border border-current/25">
-      <button type="button" className={style} aria-label={`Previous ${label}`} onClick={() => show.move(-1)}>
-        <ChevronLeft size={17} />
-      </button>
-      <button type="button" className={style} aria-label={`${show.playing ? 'Pause' : 'Play'} ${label}`} onClick={show.toggle}>
-        {show.playing ? <Pause size={15} /> : <Play size={15} />}
-      </button>
-      <button type="button" className={style} aria-label={`Next ${label}`} onClick={() => show.move(1)}>
-        <ChevronRight size={17} />
-      </button>
+    <div aria-hidden className="pointer-events-none absolute inset-0 -z-20 overflow-hidden">
+      {images.slice(0, mounted).map((src, i) => {
+        const state = i === index ? 'on' : i === previous ? 'prev' : 'off';
+        return (
+          <img
+            key={src}
+            src={src}
+            alt=""
+            fetchPriority={i === 0 ? 'high' : 'low'}
+            decoding="async"
+            data-state={state}
+            className="hero-shot absolute inset-0 size-full object-cover"
+          />
+        );
+      })}
     </div>
   );
 }
@@ -86,11 +89,6 @@ const QUICK_SEARCH_AREAS = ['Kilimani', 'Westlands', 'Kileleshwa', 'Lavington', 
 export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch }: HeroProps) {
   const [audience, setAudience] = useState<'landlords' | 'renters'>('landlords');
   const [heroQuery, setHeroQuery] = useState('');
-  const photos = useSlideshow(HERO_IMAGES.length, 6500);
-  useEffect(() => {
-    const next = new Image();
-    next.src = HERO_IMAGES[(photos.index + 1) % HERO_IMAGES.length];
-  }, [photos.index]);
 
   const triggerAreaFilter = (area: string) => {
     if (onSearch && area.trim()) {
@@ -110,14 +108,13 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
   };
 
   return (
-    <section className="relative isolate flex flex-col justify-center overflow-hidden bg-zinc-950 pb-3 pt-20 sm:min-h-[82svh] sm:pt-28">
-      <img key={photos.index} src={HERO_IMAGES[photos.index]} alt="" fetchPriority="high"
-        className="pointer-events-none absolute inset-0 -z-20 size-full object-cover motion-safe:animate-in motion-safe:fade-in motion-safe:duration-1000" />
+    <section className="relative isolate flex min-h-[100svh] flex-col overflow-hidden bg-zinc-950 pt-20 sm:min-h-[82svh] sm:pt-28">
+      <HeroBackdrop images={HERO_IMAGES} />
 
-      {/* Layered architectural dark scrim for crisp black-and-white legibility */}
+      {/* Dark scrim: heavier at the bottom on phones, where the text sits */}
       <div
         aria-hidden
-        className="absolute inset-0 -z-10 bg-gradient-to-b from-zinc-950/82 via-zinc-950/55 to-zinc-950/90"
+        className="absolute inset-0 -z-10 bg-gradient-to-b from-zinc-950/60 via-zinc-950/35 to-zinc-950/95 sm:from-zinc-950/82 sm:via-zinc-950/55 sm:to-zinc-950/90"
       />
       <div
         aria-hidden
@@ -125,7 +122,7 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
       />
 
       {/* Focused Centered Hero Composition */}
-      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center px-5 py-8 text-center sm:px-8 sm:py-16">
+      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-start justify-end px-5 pb-10 pt-8 text-left sm:items-center sm:justify-center sm:px-8 sm:py-16 sm:text-center">
         {/* Interactive Audience Toggle Pill */}
         <div
           role="tablist"
@@ -161,18 +158,18 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
         </div>
 
         {audience === 'landlords' ? (
-          <div className="mx-auto max-w-3xl animate-in fade-in duration-300">
+          <div className="max-w-3xl animate-in fade-in duration-300 sm:mx-auto">
             <h1 className="text-[2.3rem] font-extrabold leading-[1.08] tracking-[-0.03em] text-white sm:text-6xl lg:text-[4.25rem]">
               Manage your rentals.
               <span className="mt-2.5 hidden font-semibold text-zinc-300 sm:block">
                 Track every unit calmly.
               </span>
             </h1>
-            <p className="mx-auto mt-5 max-w-xl text-sm leading-6 text-zinc-300 sm:text-base sm:leading-7">
+            <p className="mt-4 max-w-xl text-sm leading-6 text-zinc-300 sm:mx-auto sm:mt-5 sm:text-base sm:leading-7">
               Invoice tenants, track repairs, and receive rent directly by M-Pesa or bank transfer.
             </p>
 
-            <div className="mt-8 flex flex-col justify-center gap-3 sm:mt-10 sm:flex-row sm:gap-4">
+            <div className="mt-7 flex flex-col gap-3 sm:mt-10 sm:flex-row sm:justify-center sm:gap-4">
               <button
                 type="button"
                 onClick={onStartLandlord}
@@ -191,7 +188,7 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
             </div>
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-3xl animate-in fade-in duration-300">
+          <div className="w-full max-w-3xl animate-in fade-in duration-300 sm:mx-auto">
             <h1 className="text-[2.3rem] font-extrabold leading-[1.08] tracking-[-0.03em] text-white sm:text-6xl lg:text-[4.25rem]">
               Find verified rentals.
               <span className="mt-2.5 hidden font-semibold text-zinc-300 sm:block">
@@ -201,7 +198,7 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
 
             <form
               onSubmit={handleHeroSearchSubmit}
-              className="mx-auto mt-6 flex w-full max-w-2xl gap-2 rounded-2xl border border-white/20 bg-white/10 p-2 backdrop-blur-xl sm:flex-row"
+              className="mt-6 flex w-full max-w-2xl gap-2 sm:mx-auto rounded-2xl border border-white/20 bg-white/10 p-2 backdrop-blur-xl sm:flex-row"
             >
               <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl bg-white px-3.5 py-2.5 text-zinc-950">
                 <Search className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden />
@@ -238,9 +235,6 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
             </div>
           </div>
         )}
-      </div>
-      <div className="flex justify-center pb-2 text-white">
-        <SlideControls show={photos} label="background photo" />
       </div>
     </section>
   );
@@ -304,7 +298,7 @@ export function LandlordFeatures(_props?: { onStartLandlord?: () => void }) {
         </div>
         <div className={`mx-auto overflow-hidden border-[5px] border-zinc-800 bg-white shadow-lg ${device === 'phone'
           ? 'w-[min(66vw,25svh,252px)] rounded-[1.5rem]' : 'w-full rounded-xl'}`}>
-          <div className="flex motion-safe:transition-transform motion-safe:duration-500 motion-safe:ease-out"
+          <div className="flex transition-transform duration-700 ease-[cubic-bezier(0.45,0,0.2,1)]"
             style={{ transform: `translateX(-${show.index * 100}%)` }}>
             {PREVIEW_SLIDES.map((item, i) => (
               <img key={item.label} src={`/screenshots/myboma%20(${item[device]}).png`}
@@ -314,10 +308,12 @@ export function LandlordFeatures(_props?: { onStartLandlord?: () => void }) {
           </div>
         </div>
         <div className="mx-auto mt-4 flex max-w-md items-center justify-between gap-3 text-zinc-800">
-          <p aria-live={show.playing ? 'off' : 'polite'} className="text-sm font-medium">
-            {PREVIEW_SLIDES[show.index].label}
-          </p>
-          <SlideControls show={show} label="workspace screenshot" />
+          <p className="text-sm font-medium">{PREVIEW_SLIDES[show.index].label}</p>
+          <div aria-hidden className="flex gap-1.5">
+            {PREVIEW_SLIDES.map((item, i) => (
+              <span key={item.label} className={`h-1.5 rounded-full transition-all duration-500 ${i === show.index ? 'w-6 bg-zinc-900' : 'w-1.5 bg-zinc-300'}`} />
+            ))}
+          </div>
         </div>
       </div>
     </section>
