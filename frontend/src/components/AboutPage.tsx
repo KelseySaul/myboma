@@ -32,7 +32,7 @@ const GUIDES: Record<GuideId, Guide> = {
     steps: [
       {
         title: 'Create your account',
-        body: 'Sign up with email, Google, or Phone SMS OTP as a Landlord or Property Manager / Agency. The Free plan covers up to 2 units (1 building) at KSh 0, with prepaid paid tiers as you grow.',
+        body: 'Sign up with email or Google as a Landlord or Property Manager / Agency. The Free plan covers up to 2 units (1 building) at KSh 0, with prepaid paid tiers as you grow.',
       },
       {
         title: 'Choose how you receive rent',

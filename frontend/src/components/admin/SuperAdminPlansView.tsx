@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building2,
@@ -110,6 +110,66 @@ const toFormState = (plan: DynamicSubscriptionPlan): PlanFormState => ({
 
 const audienceLabel = (audience: PlanAudienceType) =>
   audience === 'property_manager' ? 'Property managers' : audience === 'both' ? 'Landlords & PMs' : 'Landlords';
+
+/** Inline editor for what landlords pay per unit bought on top of a plan's limit. */
+function ExtraUnitPriceEditor({ plan, onSaved }: { plan: DynamicSubscriptionPlan; onSaved: () => Promise<void> }) {
+  const derived = getExtraUnitMonthlyPrice({ monthlyPriceKes: plan.monthlyPriceKes, maxListings: plan.maxListings });
+  const current = getExtraUnitMonthlyPrice(plan);
+  const [value, setValue] = useState(plan.extraUnitPriceKes ? String(plan.extraUnitPriceKes) : '');
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setValue(plan.extraUnitPriceKes ? String(plan.extraUnitPriceKes) : ''), [plan.extraUnitPriceKes]);
+
+  // Free and unlimited plans can't take extra units.
+  if (current === null) return null;
+
+  const dirty = value.trim() !== (plan.extraUnitPriceKes ? String(plan.extraUnitPriceKes) : '');
+  const save = async () => {
+    const next = value.trim() === '' ? null : Math.max(1, Math.round(Number(value)) || 1);
+    setSaving(true);
+    try {
+      await updateAdminSubscriptionPlan(plan.id, { extraUnitPriceKes: next });
+      await onSaved();
+      toast.success(
+        next === null
+          ? `${plan.label}: extra units back to the default ${formatPlanPrice(derived ?? 0)} / month.`
+          : `${plan.label}: extra units now ${formatPlanPrice(next)} / month each.`,
+      );
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not save the extra unit price.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-zinc-200/70 px-3 py-2.5 dark:border-zinc-800">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-[10px] uppercase tracking-wider text-zinc-400">Extra unit price</p>
+        <p className="text-xs font-bold tabular-nums text-zinc-950 dark:text-white">
+          {formatPlanPrice(current)} <span className="font-normal text-zinc-500">/ unit / month</span>
+        </p>
+      </div>
+      <div className="mt-2 flex gap-2">
+        <Input
+          type="number"
+          min={1}
+          inputMode="numeric"
+          aria-label={`Extra unit price for ${plan.label}`}
+          placeholder={`Default ${derived ?? ''}`}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          className="h-8 text-xs"
+        />
+        <Button size="sm" className="h-8 shrink-0" disabled={saving || !dirty} onClick={() => void save()}>
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
+        </Button>
+      </div>
+      <p className="mt-1 text-[10px] text-zinc-500">
+        {plan.extraUnitPriceKes ? 'Custom price. Clear and save to use the default.' : 'Default: plan price ÷ units.'} Quarterly and yearly get the plan's discount.
+      </p>
+    </div>
+  );
+}
 
 export default function SuperAdminPlansView() {
   const queryClient = useQueryClient();
@@ -444,6 +504,8 @@ export default function SuperAdminPlansView() {
                       </div>
                     </div>
                   </div>
+
+                  <ExtraUnitPriceEditor plan={plan} onSaved={invalidateAllPlanQueries} />
 
                   {/* Capability chips */}
                   <div className="flex flex-wrap gap-1.5">

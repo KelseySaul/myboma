@@ -173,7 +173,7 @@ const DETAIL_OPTIONS_BY_TOPIC: Record<string, { label: string; description: stri
     { label: 'Arrears, advance rent, or invoice dates', description: 'Adjusting tenant balances or due dates' },
   ],
   support: [
-    { label: 'Sign in, Google login, or SMS OTP', description: 'Trouble signing into my account' },
+    { label: 'Sign in or Google login', description: 'Trouble signing into my account' },
     { label: 'Invitation link or email issue', description: 'Accepting or resending a setup link' },
     { label: 'Caretaker or tenant permissions', description: 'Managing access on buildings and units' },
     { label: 'Bug report or feature feedback', description: 'Something did not work as expected' },
