@@ -22,7 +22,13 @@ export async function ensureAccountLifecycleColumns(): Promise<void> {
         ADD COLUMN IF NOT EXISTS "mpesaPaybillNumber" text,
         ADD COLUMN IF NOT EXISTS "mpesaPaybillAccount" text,
         ADD COLUMN IF NOT EXISTS "mpesaTillNumber" text,
-        ADD COLUMN IF NOT EXISTS "rentOnlineCheckoutEnabled" boolean NOT NULL DEFAULT false
+        ADD COLUMN IF NOT EXISTS "rentOnlineCheckoutEnabled" boolean NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS "extraUnits" integer NOT NULL DEFAULT 0
+    `);
+    // Extra units (backend/migrations/19-extra-units.sql).
+    await rootDb.execute(sql`
+      ALTER TABLE IF EXISTS public.subscription_plans
+        ADD COLUMN IF NOT EXISTS "extraUnitPriceKes" integer
     `);
     await rootDb.execute(sql`
       ALTER TABLE public.platforms

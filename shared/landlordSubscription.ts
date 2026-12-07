@@ -21,6 +21,8 @@ export interface DynamicSubscriptionPlan {
   yearlyPriceKes: number | null;
   maxListings: number | null;
   maxBuildings: number | null;
+  /** Monthly price of one extra unit on top of maxListings; null = derived from the plan price. */
+  extraUnitPriceKes?: number | null;
   maintenanceHub: boolean;
   caretakerAccess: boolean;
   agencyAccess: boolean;
@@ -73,6 +75,75 @@ export const getDynamicPlanAmount = (
       : Math.round(plan.monthlyPriceKes * 2.7);
   }
   return Math.round(plan.monthlyPriceKes);
+};
+
+/* Extra units ---------------------------------------------------------------
+ * A landlord on a paid plan with a unit limit can buy units on top of it. Mid-period
+ * purchases pay only for the days left in the current period; every renewal then bills the
+ * plan plus all extra units for the chosen cycle (same quarterly/yearly discount as plans).
+ */
+
+export const MAX_EXTRA_UNITS = 1000;
+
+/** Monthly KSh for one extra unit, or null when the plan can't take extra units (free/unlimited). */
+export const getExtraUnitMonthlyPrice = (plan: {
+  monthlyPriceKes: number;
+  maxListings: number | null;
+  extraUnitPriceKes?: number | null;
+}): number | null => {
+  if (plan.monthlyPriceKes <= 0 || plan.maxListings === null || plan.maxListings <= 0) return null;
+  if (typeof plan.extraUnitPriceKes === 'number' && plan.extraUnitPriceKes > 0) return Math.round(plan.extraUnitPriceKes);
+  // Default: the plan's own per-unit price, rounded up to the nearest KSh 10.
+  return Math.ceil(plan.monthlyPriceKes / plan.maxListings / 10) * 10;
+};
+
+/** Full-cycle KSh for `units` extra units (0 when the plan can't take extra units). */
+export const getExtraUnitsAmount = (
+  plan: {monthlyPriceKes: number; maxListings: number | null; extraUnitPriceKes?: number | null},
+  billing: BillingPeriod,
+  units: number,
+): number => {
+  const unitMonthly = getExtraUnitMonthlyPrice(plan);
+  if (unitMonthly === null || units <= 0) return 0;
+  return getDynamicPlanAmount({monthlyPriceKes: unitMonthly}, billing) * units;
+};
+
+/** Share of a full-cycle amount still owed for the time left before `periodEnd` (rounded up, min KSh 1). */
+export const prorateForRemainingPeriod = (
+  fullCycleAmount: number,
+  billing: BillingPeriod,
+  periodEnd: Date,
+  now: Date = new Date(),
+): number => {
+  if (fullCycleAmount <= 0) return 0;
+  const periodStart = new Date(periodEnd);
+  periodStart.setMonth(periodStart.getMonth() - getBillingMonths(billing));
+  const total = periodEnd.getTime() - periodStart.getTime();
+  // Not capped at one cycle: after an early renewal the units also cover the stacked period.
+  const remaining = Math.max(periodEnd.getTime() - now.getTime(), 0);
+  if (total <= 0 || remaining <= 0) return 0;
+  return Math.max(1, Math.ceil((fullCycleAmount * remaining) / total));
+};
+
+/** Payment key for a mid-period extra-units purchase. Never parses as a plan. */
+export const encodeExtraUnitsPurchase = (units: number) => `extra-units:${units}`;
+
+export const parseExtraUnitsPurchase = (key?: string | null): number | null => {
+  const match = /^extra-units:(\d+)$/.exec(key ?? '');
+  return match ? Number(match[1]) : null;
+};
+
+/**
+ * Payment key for a plan purchase that also covers extra units: `tier:billing:+N`.
+ * parseSubscriptionPlan reads the first two segments, so the key stays a valid plan key.
+ */
+export const encodePlanPurchase = (tier: SubscriptionTier, billing: BillingPeriod, extraUnits: number) =>
+  extraUnits > 0 ? `${tier}:${billing}:+${extraUnits}` : `${tier}:${billing}`;
+
+/** Extra units a plan purchase key paid for (0 when none). */
+export const parsePlanPurchaseExtraUnits = (key?: string | null): number => {
+  const match = /:\+(\d+)$/.exec(key ?? '');
+  return match ? Number(match[1]) : 0;
 };
 
 export type SubscriptionFeatures = {
@@ -275,6 +346,21 @@ export const getBillingMonths = (billing: BillingPeriod) =>
 export const formatPlanPrice = (amount: number) => `KSh ${amount.toLocaleString('en-KE')}`;
 
 export const getSubscriptionFeatures = (
+  profile: {
+    subscriptionPlan?: string | null;
+    role?: string;
+    isAdmin?: boolean;
+    isSuperAdmin?: boolean;
+    extraUnits?: number | null;
+  },
+  plans?: DynamicSubscriptionPlan[],
+): SubscriptionFeatures => {
+  const base = getPlanFeatures(profile, plans);
+  const extra = Math.max(0, Number(profile.extraUnits) || 0);
+  return base.maxListings === null || extra === 0 ? base : {...base, maxListings: base.maxListings + extra};
+};
+
+const getPlanFeatures = (
   profile: {
     subscriptionPlan?: string | null;
     role?: string;

@@ -767,7 +767,7 @@ export function registerLandlordRoutes(bffRouter: Router) {
           .from(schema.properties)
           .where(eq(schema.properties.landlordId, landlordId));
         if (count + body.properties.length > limit) {
-          res.status(402).json({error: `Your plan allows up to ${limit} units. Upgrade to add more.`});
+          res.status(402).json({error: `Your plan allows up to ${limit} units. Add extra units or upgrade your plan in Settings → Plan & billing.`});
           return;
         }
       }

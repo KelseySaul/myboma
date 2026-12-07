@@ -40,6 +40,8 @@ export interface UserProfileRecord {
   subscriptionPlan?: string | null;
   subscriptionStatus?: string | null;
   subscriptionExpiresAt?: string | null;
+  /** Units bought on top of the plan limit (shared/landlordSubscription.ts). */
+  extraUnits?: number | null;
 }
 
 /** Adapts a requireAuth-loaded profile (uid-keyed) to db/authz.ts's Actor shape (id-keyed). */

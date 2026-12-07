@@ -23,6 +23,8 @@ import {
   Sparkles,
   User,
   Wallet,
+  Minus,
+  Plus,
 } from 'lucide-react';
 import { authClient } from '../lib/auth-client';
 import {
@@ -47,6 +49,8 @@ import {
   formatPlanLimitSummary,
   formatPlanPrice,
   getDynamicPlanAmount,
+  getExtraUnitMonthlyPrice,
+  getExtraUnitsAmount,
   parseSubscriptionPlan,
   type BillingPeriod,
   type PaidSubscriptionTier,
@@ -61,6 +65,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import LandlordSubscriptionPay from './LandlordSubscriptionPay';
+import AddUnitsDialog from './AddUnitsDialog';
 import PhotoCaptureControl from './PhotoCaptureControl';
 
 /** Profile columns the API returns beyond the minimal base UserProfile. */
@@ -1154,6 +1159,11 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
   const active = profile.subscriptionStatus === 'active';
   const expires = profile.subscriptionExpiresAt ? new Date(profile.subscriptionExpiresAt) : null;
   const [open, setOpen] = useState(false);
+  const [addUnitsOpen, setAddUnitsOpen] = useState(false);
+  const currentExtra = Math.max(0, Number(profile.extraUnits) || 0);
+  const canAddUnits = Boolean(tier && getExtraUnitMonthlyPrice(tier) !== null);
+  // Extra units to keep at renewal; defaults to what the account has now.
+  const [renewExtra, setRenewExtra] = useState(currentExtra);
 
   const nextBetterPlan =
     paidPlans.find((p) => p.monthlyPriceKes > currentMonthlyPrice) ??
@@ -1168,6 +1178,7 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
 
   useEffect(() => {
     if (!open) return;
+    setRenewExtra(currentExtra);
     setChoice({
       tier: defaultPaidTier,
       billing: (plan?.billing as BillingPeriod) || 'monthly',
@@ -1177,6 +1188,10 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
   const selectedPaidPlan = paidPlans.find((p) => p.id === choice.tier) ?? paidPlans[0];
   const isUpgradingPlan = Boolean(selectedPaidPlan && selectedPaidPlan.monthlyPriceKes > currentMonthlyPrice);
   const isSamePlanRenewal = Boolean(selectedPaidPlan && plan?.tier === selectedPaidPlan.id);
+  const renewalTakesUnits = Boolean(selectedPaidPlan && getExtraUnitMonthlyPrice(selectedPaidPlan) !== null);
+  const renewalExtraUnits = renewalTakesUnits ? renewExtra : 0;
+  const renewalPlanAmount = selectedPaidPlan ? getDynamicPlanAmount(selectedPaidPlan, choice.billing) : 0;
+  const renewalUnitsAmount = selectedPaidPlan ? getExtraUnitsAmount(selectedPaidPlan, choice.billing, renewalExtraUnits) : 0;
   const [receipts, setReceipts] = useState<MySubscriptionReceipt[]>([]);
 
   useEffect(() => {
@@ -1267,8 +1282,20 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
                 )}
               </div>
               <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{statusText}</p>
+              {tier && tier.maxListings !== null && currentExtra > 0 && (
+                <p className="mt-1 text-sm font-medium text-zinc-700 dark:text-zinc-200">
+                  {tier.maxListings + currentExtra} units: {tier.maxListings} in plan + {currentExtra} extra
+                </p>
+              )}
             </div>
 
+            <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+            {canAddUnits && active && (
+              <Button variant="outline" onClick={() => setAddUnitsOpen(true)} className="h-10 shrink-0 gap-1.5">
+                <Plus className="h-4 w-4" />
+                Add units
+              </Button>
+            )}
             <Button onClick={() => setOpen(true)} className="h-10 shrink-0 gap-1.5">
               <Sparkles className="h-4 w-4" />
               {plan?.tier === 'free' || !tier
@@ -1279,6 +1306,7 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
                     ? 'Renew or change plan'
                     : 'Renew plan'}
             </Button>
+            </div>
           </div>
 
           {tier && tier.highlights.length > 0 && (
@@ -1419,16 +1447,42 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
               </button>
             ))}
           </div>
-          <p className="text-sm text-zinc-700 dark:text-zinc-200">
-            Total:{' '}
-            <strong className="tabular-nums">
-              {formatPlanPrice(selectedPaidPlan ? getDynamicPlanAmount(selectedPaidPlan, choice.billing) : 0)}
-            </strong>
-          </p>
+          {renewalTakesUnits && (currentExtra > 0 || renewExtra > 0) && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200 px-3 py-2.5 dark:border-zinc-700">
+              <div>
+                <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">Extra units</p>
+                <p className="text-xs text-zinc-500">On top of the plan's {selectedPaidPlan?.maxListings} units</p>
+              </div>
+              <div className="flex items-center gap-1">
+                <Button type="button" variant="outline" size="icon" aria-label="Fewer extra units" disabled={renewExtra <= 0}
+                  onClick={() => setRenewExtra((n) => Math.max(0, n - 1))}>
+                  <Minus className="h-4 w-4" />
+                </Button>
+                <span className="w-10 text-center text-sm font-semibold tabular-nums">{renewExtra}</span>
+                <Button type="button" variant="outline" size="icon" aria-label="More extra units"
+                  onClick={() => setRenewExtra((n) => n + 1)}>
+                  <Plus className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
+          <div className="space-y-1 text-sm text-zinc-700 dark:text-zinc-200">
+            {renewalExtraUnits > 0 && (
+              <p className="flex justify-between text-xs text-zinc-500">
+                <span>{selectedPaidPlan?.label} plan {formatPlanPrice(renewalPlanAmount)} + {renewalExtraUnits} extra {renewalExtraUnits === 1 ? 'unit' : 'units'}</span>
+                <span className="tabular-nums">{formatPlanPrice(renewalUnitsAmount)}</span>
+              </p>
+            )}
+            <p>
+              Total:{' '}
+              <strong className="tabular-nums">{formatPlanPrice(renewalPlanAmount + renewalUnitsAmount)}</strong>
+            </p>
+          </div>
           <LandlordSubscriptionPay
             payload={{
               tier: selectedPaidPlan?.id ?? choice.tier,
               billing: choice.billing,
+              extraUnits: renewalExtraUnits,
               preserveExistingDetails: true,
             }}
             phone={profile.phone}
@@ -1444,6 +1498,7 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
           />
         </DialogContent>
       </Dialog>
+      <AddUnitsDialog open={addUnitsOpen} onOpenChange={setAddUnitsOpen} profile={profile} onUpgrade={() => setOpen(true)} />
     </div>
   );
 }

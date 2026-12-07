@@ -13,6 +13,7 @@ import {
   activateFreeLandlordPlan,
   formatSubscriptionPlanLabel,
   landlordFreePlanSchema,
+  extraUnitsCheckoutSchema,
   landlordSubscriptionCheckoutSchema,
 } from '../landlordSubscriptionHandlers.ts';
 import {insertNotification} from '../services/notify.ts';
@@ -24,6 +25,7 @@ import {
   createStripeCheckout,
   fetchPaymentContext,
   getTenantProfileForPayment,
+  initiateExtraUnitsCheckout,
   initiateLandlordSubscriptionCheckout,
   initiateMpesaRent,
   markRentPaid,
@@ -64,6 +66,23 @@ export function registerPaymentRoutes(bffRouter: Router) {
     }),
     validateBody(landlordSubscriptionCheckoutSchema),
     initiateLandlordSubscriptionCheckout,
+  );
+
+  /** Landlord or property manager pays for extra units on top of their current plan. */
+  bffRouter.post(
+    '/landlord/subscription/extra-units/checkout',
+    requireAuth,
+    paymentLimiter,
+    asyncHandler(async (req, res, next) => {
+      const role = req.profile?.role;
+      if (role === 'tenant' || role === 'caretaker') {
+        res.status(403).json({error: 'Only landlord or property manager accounts can buy extra units.'});
+        return;
+      }
+      next();
+    }),
+    validateBody(extraUnitsCheckoutSchema),
+    initiateExtraUnitsCheckout,
   );
 
   /** Signed-in landlord or property manager views their own confirmed subscription receipts. */

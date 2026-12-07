@@ -17,6 +17,9 @@ import {
   getBillingMonths,
   getSubscriptionAmount,
   isFreePlan,
+  parseExtraUnitsPurchase,
+  parsePlanPurchaseExtraUnits,
+  parseSubscriptionPlan,
   FREE_PLAN,
   type BillingPeriod,
   type BuiltInSubscriptionTier,
@@ -41,12 +44,13 @@ export {
 };
 
 import {
+  extraUnitsCheckoutSchema,
   landlordFreePlanSchema,
   landlordSubscriptionCheckoutSchema,
   type RentPayoutInput,
 } from './landlordSubscriptionSchemas.ts';
 
-export {landlordFreePlanSchema, landlordSubscriptionCheckoutSchema};
+export {extraUnitsCheckoutSchema, landlordFreePlanSchema, landlordSubscriptionCheckoutSchema};
 
 const buildReceiptNumber = () => {
   const stamp = Date.now().toString(36).toUpperCase();
@@ -77,6 +81,8 @@ export const activateLandlordSubscription = async (
     amount: number;
     paymentChannel: string;
     paymentReference: string;
+    /** Extra units this payment covers; replaces the account's extra units for the new period. */
+    extraUnits?: number;
   },
 ) => {
   const current = await db.query.users.findFirst({
@@ -93,7 +99,10 @@ export const activateLandlordSubscription = async (
 
   const receiptNumber = buildReceiptNumber();
   const dbPlan = await getSubscriptionPlanById(input.tier);
-  const label = planLabel(input.tier, input.billing, dbPlan?.label);
+  const extraUnits = Math.max(0, input.extraUnits ?? 0);
+  const label = `${planLabel(input.tier, input.billing, dbPlan?.label)}${
+    extraUnits > 0 ? ` + ${extraUnits} extra ${extraUnits === 1 ? 'unit' : 'units'}` : ''
+  }`;
   const landlordReceipt = buildSubscriptionReceiptText({
     receiptNumber,
     landlordName: input.landlordName,
@@ -165,6 +174,8 @@ export const activateLandlordSubscription = async (
         subscriptionPlan: encodeSubscriptionPlan(input.tier, input.billing),
         subscriptionStatus: 'active',
         subscriptionExpiresAt: periodEnd,
+        // Plans without a unit limit have nothing to add units to.
+        extraUnits: dbPlan && dbPlan.maxListings === null ? 0 : extraUnits,
       })
       .where(eq(schema.users.uid, input.landlordId));
 
@@ -368,12 +379,12 @@ export const activateFreeLandlordPlan = async (landlordId: string, payout: RentP
 
 export const createPendingSubscriptionPayment = async (input: {
   landlordId: string;
-  tier: SubscriptionTier;
-  billing: BillingPeriod;
+  /** Payment key: encodePlanPurchase(...) for a plan, encodeExtraUnitsPurchase(...) for units. */
+  planKey: string;
   amount: number;
   paymentChannel: 'stripe' | 'mpesa' | 'pesapal';
 }) => {
-  const planKey = encodeSubscriptionPlan(input.tier, input.billing);
+  const planKey = input.planKey;
   const now = new Date();
   const [row] = await db
     .insert(schema.landlordSubscriptionPayments)
@@ -391,6 +402,162 @@ export const createPendingSubscriptionPayment = async (input: {
     .returning({id: schema.landlordSubscriptionPayments.id, plan: schema.landlordSubscriptionPayments.plan, amount: schema.landlordSubscriptionPayments.amount});
 
   return {id: row.id, plan: row.plan, amount: Number(row.amount)};
+};
+
+/**
+ * Confirms a mid-period extra-units purchase: adds the units to the account straight away.
+ * The plan's expiry is unchanged; the next renewal bills the plan plus every extra unit.
+ */
+export const activateExtraUnitsPurchase = async (
+  deps: SubscriptionActivationDeps,
+  input: {
+    subscriptionPaymentId: string;
+    landlordId: string;
+    landlordEmail: string;
+    landlordName: string;
+    units: number;
+    amount: number;
+    paymentChannel: string;
+    paymentReference: string;
+  },
+) => {
+  const receiptNumber = buildReceiptNumber();
+  const now = new Date();
+  const units = Math.max(1, Math.floor(input.units));
+  const unitsLabel = `${units} extra ${units === 1 ? 'unit' : 'units'}`;
+
+  const result = await db.transaction(async (tx) => {
+    const [user] = await tx
+      .select({extraUnits: schema.users.extraUnits, subscriptionExpiresAt: schema.users.subscriptionExpiresAt})
+      .from(schema.users)
+      .where(eq(schema.users.uid, input.landlordId))
+      .for('update');
+    if (!user) throw new Error('Landlord profile not found for extra units purchase');
+    const periodEnd = user.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt) : now;
+    const receiptText = buildSubscriptionReceiptText({
+      receiptNumber,
+      landlordName: input.landlordName,
+      landlordEmail: input.landlordEmail,
+      planLabel: unitsLabel,
+      amount: input.amount,
+      paymentChannel: input.paymentChannel,
+      paymentReference: input.paymentReference,
+      periodStart: now.toISOString(),
+      periodEnd: periodEnd.toISOString(),
+      audience: 'landlord',
+    });
+    // Conditional update so concurrent callback + IPN deliveries add the units exactly once.
+    const claimed = await tx
+      .update(schema.landlordSubscriptionPayments)
+      .set({
+        status: 'confirmed',
+        receiptNumber,
+        receiptText,
+        paymentReference: input.paymentReference,
+        periodStart: now,
+        periodEnd,
+      })
+      .where(
+        and(
+          eq(schema.landlordSubscriptionPayments.id, input.subscriptionPaymentId),
+          ne(schema.landlordSubscriptionPayments.status, 'confirmed'),
+        ),
+      )
+      .returning({id: schema.landlordSubscriptionPayments.id});
+    if (claimed.length === 0) return null;
+    const totalExtra = user.extraUnits + units;
+    await tx.update(schema.users).set({extraUnits: totalExtra}).where(eq(schema.users.uid, input.landlordId));
+    return {periodEnd, receiptText, totalExtra};
+  });
+  if (!result) return {alreadyActive: true, receiptNumber};
+
+  const formattedAmount = `KES ${Number(input.amount).toLocaleString('en-KE')}`;
+  const untilFormatted = result.periodEnd.toLocaleDateString('en-KE', {day: 'numeric', month: 'long', year: 'numeric'});
+  const totalLabel = `${result.totalExtra} extra ${result.totalExtra === 1 ? 'unit' : 'units'}`;
+  await deps.insertNotification({
+    recipientEmail: input.landlordEmail.toLowerCase(),
+    type: 'receipt',
+    title: 'Extra units added',
+    message: `${unitsLabel} added to your plan (${totalLabel} in total). Receipt ${receiptNumber}.`,
+    read: false,
+  });
+  await deps.sendEmail({
+    to: input.landlordEmail,
+    subject: `MyBoma payment receipt — ${receiptNumber}`,
+    text: result.receiptText,
+    attachments: [
+      buildOfficialReceiptAttachment({
+        receiptNumber,
+        title: `${unitsLabel} added to your plan`,
+        recipientName: input.landlordName,
+        recipientEmail: input.landlordEmail,
+        accountType: 'Landlord',
+        amountFormatted: formattedAmount,
+        paidAt: now,
+        rows: [
+          ['Purchase', unitsLabel],
+          ['Extra units on your plan', String(result.totalExtra)],
+          ['Covers', `Today to ${untilFormatted} (rest of your current billing period)`],
+          ['Payment method', input.paymentChannel],
+          ['Transaction reference', input.paymentReference],
+          ['Amount paid', formattedAmount],
+        ],
+        footer: 'From your next renewal, extra units are billed together with your plan for the cycle you choose.',
+      }),
+    ],
+    template: {
+      preheader: `${unitsLabel} added (${formattedAmount}). Receipt ${receiptNumber} attached.`,
+      heading: 'Extra units added',
+      paragraphs: [
+        `Thank you, ${input.landlordName}. You now have ${totalLabel} on top of your plan.`,
+        `This payment covers them until ${untilFormatted}. From your next renewal they are billed together with your plan.`,
+      ],
+      callout: {label: 'Amount paid', value: formattedAmount, sublabel: `Receipt ${receiptNumber} · Status: PAID`},
+      button: {label: 'Open your MyBoma account', url: buildAccountPortalUrl(input.landlordEmail, {tab: 'settings'})},
+      footerNote: 'Sent because you bought extra units on MyBoma.',
+    },
+  });
+  for (const adminEmail of SUPER_ADMIN_EMAILS) {
+    if (adminEmail.toLowerCase() === input.landlordEmail.toLowerCase()) continue;
+    await deps.insertNotification({
+      recipientEmail: adminEmail,
+      type: 'receipt',
+      title: 'Extra units purchased',
+      message: `${input.landlordName} bought ${unitsLabel} for ${formattedAmount} (${input.paymentReference}).`,
+      read: false,
+    });
+  }
+  return {alreadyActive: false, receiptNumber, extraUnits: result.totalExtra};
+};
+
+/**
+ * Activates whatever a confirmed subscription payment bought, from its stored payment key:
+ * an extra-units purchase or a plan (with any extra units it covers). Used by every provider.
+ */
+export const activateSubscriptionPayment = async (
+  deps: SubscriptionActivationDeps,
+  input: {
+    subscriptionPaymentId: string;
+    planKey: string;
+    landlordId: string;
+    landlordEmail: string;
+    landlordName: string;
+    amount: number;
+    paymentChannel: string;
+    paymentReference: string;
+  },
+) => {
+  const {planKey, ...rest} = input;
+  const units = parseExtraUnitsPurchase(planKey);
+  if (units !== null) return activateExtraUnitsPurchase(deps, {...rest, units});
+  const parsed = parseSubscriptionPlan(planKey);
+  if (!parsed) throw new Error(`Invalid subscription plan key: ${planKey}`);
+  return activateLandlordSubscription(deps, {
+    ...rest,
+    tier: parsed.tier,
+    billing: parsed.billing,
+    extraUnits: parsePlanPurchaseExtraUnits(planKey),
+  });
 };
 
 /**
@@ -428,6 +595,7 @@ export const sendSubscriptionRenewalReminder = async (
       subscriptionPlan: true,
       subscriptionStatus: true,
       subscriptionExpiresAt: true,
+      extraUnits: true,
     },
   });
   if (!user) return {ok: false, status: 404, error: 'Account not found.'};
@@ -450,6 +618,7 @@ export const sendSubscriptionRenewalReminder = async (
     expiryDate,
     daysLeft,
     portalUrl: buildAccountPortalUrl(user.email, {tab: 'settings'}),
+    extraUnits: user.extraUnits,
   });
 
   await Promise.allSettled([
@@ -491,6 +660,7 @@ export const processAutomatedSubscriptionReminders = async (deps: SubscriptionAc
       subscriptionPlan: schema.users.subscriptionPlan,
       subscriptionStatus: schema.users.subscriptionStatus,
       subscriptionExpiresAt: schema.users.subscriptionExpiresAt,
+      extraUnits: schema.users.extraUnits,
     })
     .from(schema.users)
     .where(
@@ -521,6 +691,7 @@ export const processAutomatedSubscriptionReminders = async (deps: SubscriptionAc
       expiryDate,
       daysLeft,
       portalUrl: buildAccountPortalUrl(user.email, {tab: 'settings'}),
+      extraUnits: user.extraUnits,
     });
 
     const recent = await db

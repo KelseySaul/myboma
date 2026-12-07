@@ -115,6 +115,8 @@ export const users = pgTable('users', {
   smsNotificationsEnabled: boolean('smsNotificationsEnabled').notNull().default(true),
   // Share of collections an agency keeps when it manages this landlord (set by the agency).
   managementFeePercent: numeric('managementFeePercent', { precision: 5, scale: 2 }).notNull().default('0'),
+  // Units bought on top of the plan's limit; billed with every renewal (shared/landlordSubscription.ts).
+  extraUnits: integer('extraUnits').notNull().default(0),
 }, (t) => [
   index('users_platform_idx').on(t.platformId),
   index('users_managed_by_idx').on(t.managedByAdminId),
@@ -506,6 +508,8 @@ export const subscriptionPlans = pgTable('subscription_plans', {
   yearlyPriceKes: integer('yearlyPriceKes'),
   maxListings: integer('maxListings'),
   maxBuildings: integer('maxBuildings'),
+  // Monthly price of one extra unit; null = derived from the plan price.
+  extraUnitPriceKes: integer('extraUnitPriceKes'),
   maintenanceHub: boolean('maintenanceHub').notNull().default(true),
   caretakerAccess: boolean('caretakerAccess').notNull().default(false),
   agencyAccess: boolean('agencyAccess').notNull().default(false),

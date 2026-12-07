@@ -35,6 +35,7 @@ import {
   formatPlanLimitSummary,
   formatPlanPrice,
   getDynamicPlanAmount,
+  getExtraUnitMonthlyPrice,
   type DynamicSubscriptionPlan,
   type PlanAudienceType,
 } from '../../../../shared/landlordSubscription';
@@ -54,6 +55,7 @@ interface PlanFormState {
   maxListings: string;
   unlimitedBuildings: boolean;
   maxBuildings: string;
+  extraUnitPriceKes: string;
   maintenanceHub: boolean;
   caretakerAccess: boolean;
   agencyAccess: boolean;
@@ -75,6 +77,7 @@ const emptyForm = (nextOrder: number): PlanFormState => ({
   maxListings: '15',
   unlimitedBuildings: false,
   maxBuildings: '3',
+  extraUnitPriceKes: '',
   maintenanceHub: true,
   caretakerAccess: false,
   agencyAccess: false,
@@ -96,6 +99,7 @@ const toFormState = (plan: DynamicSubscriptionPlan): PlanFormState => ({
   maxListings: plan.maxListings === null ? '' : String(plan.maxListings),
   unlimitedBuildings: plan.maxBuildings === null,
   maxBuildings: plan.maxBuildings === null ? '' : String(plan.maxBuildings),
+  extraUnitPriceKes: plan.extraUnitPriceKes ? String(plan.extraUnitPriceKes) : '',
   maintenanceHub: plan.maintenanceHub,
   caretakerAccess: plan.caretakerAccess,
   agencyAccess: plan.agencyAccess,
@@ -184,6 +188,8 @@ export default function SuperAdminPlansView() {
       return;
     }
 
+    const extraUnitPrice =
+      form.extraUnitPriceKes.trim() === '' ? null : Math.max(1, Math.round(Number(form.extraUnitPriceKes)) || 1);
     const quarterly =
       form.quarterlyPriceKes.trim() === '' ? null : Math.max(0, Math.round(Number(form.quarterlyPriceKes)));
     const yearly =
@@ -205,6 +211,7 @@ export default function SuperAdminPlansView() {
       yearlyPriceKes: editingPlan?.id === 'free' ? 0 : yearly,
       maxListings: parsedUnits,
       maxBuildings: parsedBuildings,
+      extraUnitPriceKes: extraUnitPrice,
       maintenanceHub: form.maintenanceHub,
       caretakerAccess: form.caretakerAccess,
       agencyAccess: form.agencyAccess,
@@ -688,6 +695,27 @@ export default function SuperAdminPlansView() {
                   />
                 </div>
               </div>
+              {!form.unlimitedUnits && editingPlan?.id !== 'free' && (
+                <div className="mt-3">
+                  <label className="text-xs font-medium text-zinc-600 dark:text-zinc-300">Extra unit price (KSh / month)</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    placeholder={`Default: ${
+                      getExtraUnitMonthlyPrice({
+                        monthlyPriceKes: Number(form.monthlyPriceKes) || 0,
+                        maxListings: Number(form.maxListings) || null,
+                      }) ?? '—'
+                    } (plan price ÷ units)`}
+                    value={form.extraUnitPriceKes}
+                    onChange={(e) => setForm((f) => ({ ...f, extraUnitPriceKes: e.target.value }))}
+                    className="mt-1"
+                  />
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    What landlords pay per unit on top of this plan's limit. Quarterly and yearly use the plan's discount.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Features */}

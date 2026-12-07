@@ -1,8 +1,11 @@
 import {
   BILLING_PERIODS,
   SUBSCRIPTION_TIERS,
+  getExtraUnitsAmount,
   getSubscriptionAmount,
   isFreePlan,
+  parseExtraUnitsPurchase,
+  parsePlanPurchaseExtraUnits,
   parseSubscriptionPlan,
   type BillingPeriod,
   type BuiltInSubscriptionTier,
@@ -40,13 +43,17 @@ export const formatSubscriptionPlanLabel = (
   plans?: DynamicSubscriptionPlan[],
 ): string => {
   if (!planKey) return 'No plan';
+  const extraUnitsPurchase = parseExtraUnitsPurchase(planKey);
+  if (extraUnitsPurchase !== null) return `${extraUnitsPurchase} extra ${extraUnitsPurchase === 1 ? 'unit' : 'units'}`;
   if (isFreePlan(planKey)) return 'Free';
   const parsed = parseSubscriptionPlan(planKey);
   if (!parsed) return planKey;
+  const extra = parsePlanPurchaseExtraUnits(planKey);
+  const extraLabel = extra > 0 ? ` + ${extra} extra ${extra === 1 ? 'unit' : 'units'}` : '';
   const customLabel = plans?.find((p) => p.id === parsed.tier)?.label;
   const tierLabel = customLabel || SUBSCRIPTION_TIERS[parsed.tier as BuiltInSubscriptionTier]?.label || parsed.tier;
   const billingLabel = BILLING_PERIODS.find((b) => b.id === (parsed.billing as BillingPeriod))?.label ?? parsed.billing;
-  return `${tierLabel} (${billingLabel})`;
+  return `${tierLabel} (${billingLabel})${extraLabel}`;
 };
 
 export const buildSubscriptionReminderContent = (input: {
@@ -56,10 +63,24 @@ export const buildSubscriptionReminderContent = (input: {
   expiryDate: Date;
   daysLeft: number;
   portalUrl?: string;
+  /** Extra units bought on top of the plan; renewal bills them too. */
+  extraUnits?: number | null;
 }): {title: string; subject: string; message: string; template: EmailContent} => {
   const parsed = parseSubscriptionPlan(input.planKey);
-  const label = formatSubscriptionPlanLabel(input.planKey);
-  const renewalAmount = parsed ? getSubscriptionAmount(parsed.tier, parsed.billing) : null;
+  const extraUnits = Math.max(0, Number(input.extraUnits) || 0);
+  const label = `${formatSubscriptionPlanLabel(input.planKey)}${
+    extraUnits > 0 ? ` + ${extraUnits} extra ${extraUnits === 1 ? 'unit' : 'units'}` : ''
+  }`;
+  const builtIn = parsed ? SUBSCRIPTION_TIERS[parsed.tier as BuiltInSubscriptionTier] : undefined;
+  const extraAmount =
+    parsed && builtIn
+      ? getExtraUnitsAmount(
+          {monthlyPriceKes: builtIn.monthlyBaseKes, maxListings: builtIn.features.maxListings},
+          parsed.billing,
+          extraUnits,
+        )
+      : 0;
+  const renewalAmount = parsed ? getSubscriptionAmount(parsed.tier, parsed.billing) + extraAmount : null;
   const formattedAmount = renewalAmount ? `KSh ${renewalAmount.toLocaleString('en-KE')}` : null;
   const expiryStr = input.expiryDate.toLocaleDateString('en-KE', {
     weekday: 'short',

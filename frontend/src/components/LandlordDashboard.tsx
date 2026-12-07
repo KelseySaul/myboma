@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { getSubscriptionFeatures, isFreePlan, type PendingLandlordSubscription } from '../../../shared/landlordSubscription';
+import { getExtraUnitMonthlyPrice, getSubscriptionFeatures, isFreePlan, parseSubscriptionPlan, type PendingLandlordSubscription } from '../../../shared/landlordSubscription';
 import { normalizeRentPayment } from '../../../shared/rentUtils';
 import LandlordSignupFields, { defaultLandlordSignupState } from './LandlordSignupFields';
 import LandlordSubscriptionPay from './LandlordSubscriptionPay';
+import AddUnitsDialog from './AddUnitsDialog';
 import {
   addPropertyManager,
   assignTenant,
@@ -124,7 +125,17 @@ export default function LandlordDashboard({
   const needsAccountSelection = isSuperAdminScoped && selectedAccountIds.length === 0;
   const shouldSyncOwnInvoices = !isSuperAdminScoped || selectedAccountIds.includes(profile.uid);
   const { data: livePlans } = useSubscriptionPlans();
-  const features = useMemo(() => getSubscriptionFeatures(profile, livePlans), [profile.subscriptionPlan, profile.role, livePlans]);
+  const features = useMemo(
+    () => getSubscriptionFeatures(profile, livePlans),
+    [profile.subscriptionPlan, profile.role, profile.extraUnits, livePlans],
+  );
+  // Paid plans with a unit limit can buy extra units instead of upgrading the whole plan.
+  const canAddUnits = useMemo(() => {
+    const parsed = parseSubscriptionPlan(profile.subscriptionPlan ?? null);
+    const current = parsed ? livePlans?.find((p) => p.id === parsed.tier) : undefined;
+    const expires = profile.subscriptionExpiresAt ? new Date(profile.subscriptionExpiresAt).getTime() : 0;
+    return Boolean(current && getExtraUnitMonthlyPrice(current) !== null && profile.subscriptionStatus === 'active' && expires > Date.now());
+  }, [profile.subscriptionPlan, profile.subscriptionStatus, profile.subscriptionExpiresAt, livePlans]);
   const isPlatformAdmin = Boolean(profile.isAdmin || profile.isSuperAdmin);
   // Free plan allows up to 2 units and 1 building; paid plans scale up to unlimited.
   const onFreePlan = isFreePlan(profile.subscriptionPlan) && !isPlatformAdmin;
@@ -250,6 +261,7 @@ export default function LandlordDashboard({
   const [moveOutTarget, setMoveOutTarget] = useState<Tenant | null>(null);
   const [refundLeaseTarget, setRefundLeaseTarget] = useState<Lease | null>(null);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [addUnitsOpen, setAddUnitsOpen] = useState(false);
   const [upgradeForm, setUpgradeForm] = useState<PendingLandlordSubscription>(() => ({
     ...defaultLandlordSignupState(),
     tier: 'starter',
@@ -268,8 +280,13 @@ export default function LandlordDashboard({
 
   const openAddProperty = () => {
     if (remainingUnits === 0) {
-      toast.info(`Your ${features.label} plan allows ${features.maxListings} ${features.maxListings === 1 ? 'unit' : 'units'}. Upgrade to add more.`);
-      setUpgradeOpen(true);
+      if (canAddUnits) {
+        toast.info(`You're using all ${features.maxListings} units. Add more units to keep going.`);
+        setAddUnitsOpen(true);
+      } else {
+        toast.info(`Your ${features.label} plan allows ${features.maxListings} ${features.maxListings === 1 ? 'unit' : 'units'}. Upgrade to add more.`);
+        setUpgradeOpen(true);
+      }
       return;
     }
     setPropertyDialog({ open: true, property: null });
@@ -768,6 +785,7 @@ export default function LandlordDashboard({
               onAddProperty={openAddProperty}
               onInviteTenant={() => setInviteOpen(true)}
               onUpgrade={() => setUpgradeOpen(true)}
+              onAddUnits={canAddUnits ? () => setAddUnitsOpen(true) : undefined}
             />
           )}
 
@@ -936,6 +954,8 @@ export default function LandlordDashboard({
           refresh();
         }}
       />
+
+      <AddUnitsDialog open={addUnitsOpen} onOpenChange={setAddUnitsOpen} profile={profile} onUpgrade={() => setUpgradeOpen(true)} />
 
       <Dialog open={upgradeOpen} onOpenChange={setUpgradeOpen}>
         <DialogContent size="md">

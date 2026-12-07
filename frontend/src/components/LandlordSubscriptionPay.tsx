@@ -10,10 +10,36 @@ import type { PendingLandlordSubscription } from '../../../shared/landlordSubscr
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 
+/** Where Pesapal sends the payer back to; the app's web origin on native, since it has no URL. */
+export const subscriptionReturnUrls = () => {
+  const origin = Capacitor.isNativePlatform() ? 'https://myboma.org' : window.location.origin;
+  return {
+    successUrl: `${origin}/?subscription_payment=success`,
+    cancelUrl: `${origin}/?subscription_payment=cancelled`,
+  };
+};
+
+/** Opens a provider checkout page: in-app browser on native, same tab on the web. */
+export async function openCheckoutUrl(url: string) {
+  if (!Capacitor.isNativePlatform()) {
+    window.location.href = url;
+    return;
+  }
+  try {
+    await Browser.open({ url, presentationStyle: 'popover' });
+  } catch (err) {
+    console.error('Browser.open failed, falling back', err);
+    // Fallback 1: system browser; fallback 2: webview navigation
+    if (!window.open(url, '_system')) window.location.href = url;
+  }
+}
+
 interface LandlordSubscriptionPayProps {
   payload: Omit<PendingLandlordSubscription, 'rentPayoutMethod'> & {
     rentPayoutMethod?: PendingLandlordSubscription['rentPayoutMethod'];
     preserveExistingDetails?: boolean;
+    /** Extra units to keep for the new period. */
+    extraUnits?: number;
   };
   phone?: string;
   ctaLabel?: string;
@@ -33,26 +59,11 @@ export default function LandlordSubscriptionPay({ payload, ctaLabel, onSuccess }
         ...payload,
         tier,
         paymentMethod: 'pesapal',
-        successUrl: Capacitor.isNativePlatform() ? `https://myboma.org/?subscription_payment=success` : `${window.location.origin}/?subscription_payment=success`,
-        cancelUrl: Capacitor.isNativePlatform() ? `https://myboma.org/?subscription_payment=cancelled` : `${window.location.origin}/?subscription_payment=cancelled`,
+        ...subscriptionReturnUrls(),
       });
 
       if (result.checkoutUrl) {
-        if (Capacitor.isNativePlatform()) {
-          try {
-            await Browser.open({ url: result.checkoutUrl, presentationStyle: 'popover' });
-          } catch (err) {
-            console.error('Browser.open failed, falling back', err);
-            // Fallback 1: system browser
-            const newWindow = window.open(result.checkoutUrl, '_system');
-            if (!newWindow) {
-              // Fallback 2: webview navigation
-              window.location.href = result.checkoutUrl;
-            }
-          }
-        } else {
-          window.location.href = result.checkoutUrl;
-        }
+        await openCheckoutUrl(result.checkoutUrl);
         return;
       }
       onSuccess?.();
