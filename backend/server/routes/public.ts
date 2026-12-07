@@ -1,5 +1,6 @@
 import {randomUUID, timingSafeEqual} from 'node:crypto';
 import {and, desc, eq, inArray, sql} from 'drizzle-orm';
+import {handlePaystackCallback, paystackConfigured} from '../services/paystack.ts';
 import {type Express, type Request, type Response} from 'express';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
@@ -422,6 +423,11 @@ export function registerPublicRoutes(app: Express) {
   app.post('/api/webhooks/mpesa/b2c-result', webhookLimiter, verifyMpesaCallback(), handleMpesaB2cResult('result'));
   app.post('/api/webhooks/mpesa/b2c-timeout', webhookLimiter, verifyMpesaCallback(), handleMpesaB2cResult('timeout'));
   app.get('/api/payments/pesapal/callback', webhookLimiter, handlePesapalCallback);
+  app.get('/api/payments/paystack/callback', webhookLimiter, handlePaystackCallback);
+  /** Which online checkouts the app should offer (no secrets). */
+  app.get('/api/public/payment-options', publicLimiter, (_req, res) => {
+    res.json({pesapal: true, paystack: paystackConfigured()});
+  });
   app.get('/api/webhooks/pesapal/ipn', webhookLimiter, handlePesapalIpn);
   app.post('/api/webhooks/pesapal/ipn', webhookLimiter, handlePesapalIpn);
 }

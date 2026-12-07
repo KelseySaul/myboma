@@ -30,6 +30,7 @@ const PROBES: Array<[string, string]> = [
   ['18-agency-commission-payouts', table('owner_payouts')],
   ['19-extra-units', column('users', 'extraUnits')],
   ['20-complimentary-comanagers-demo', table('co_managers')],
+  ['21-paystack', `select exists(select 1 from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = 'landlord_sub_payment_channel' and e.enumlabel = 'paystack') ok`],
   ['waitlist-signups', table('waitlistSignups')],
   ['landlord-subscription', table('landlordSubscriptionPayments')],
 ];

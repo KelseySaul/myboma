@@ -49,6 +49,8 @@ export async function ensureAccountLifecycleColumns(): Promise<void> {
     await rootDb.execute(sql`
       CREATE INDEX IF NOT EXISTS co_managers_member_idx ON public.co_managers ("memberId")
     `);
+    // Paystack as a subscription payment channel (backend/migrations/21-paystack.sql).
+    await rootDb.execute(sql`ALTER TYPE public.landlord_sub_payment_channel ADD VALUE IF NOT EXISTS 'paystack'`);
     // Extra units (backend/migrations/19-extra-units.sql).
     await rootDb.execute(sql`
       ALTER TABLE IF EXISTS public.subscription_plans
