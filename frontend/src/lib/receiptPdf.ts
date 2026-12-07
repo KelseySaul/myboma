@@ -24,7 +24,7 @@ const INK: [number, number, number] = [24, 24, 27];
 const MUTED: [number, number, number] = [113, 113, 122];
 const LINE: [number, number, number] = [228, 228, 231];
 
-const kes = (amount: number) => `KES ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
+const kes = (amount: number) => `KSh ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
 const longDate = (value?: string | null) =>
   value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 

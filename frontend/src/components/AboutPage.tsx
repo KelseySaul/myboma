@@ -29,7 +29,7 @@ const GUIDES: Record<GuideId, Guide> = {
     steps: [
       {
         title: 'Create your account',
-        body: 'Sign up with email, Google, or Phone SMS OTP as a Landlord or Property Manager / Agency. The Free plan covers up to 2 units (1 building) at KES 0, with prepaid paid tiers as you grow.',
+        body: 'Sign up with email, Google, or Phone SMS OTP as a Landlord or Property Manager / Agency. The Free plan covers up to 2 units (1 building) at KSh 0, with prepaid paid tiers as you grow.',
       },
       {
         title: 'Choose how you receive rent',
@@ -119,7 +119,7 @@ export default function AboutPage({ onSignUp }: { onSignUp: () => void }) {
   return (
     <div className="bg-white selection:bg-violet-200 selection:text-zinc-950">
       {/* Editorial Split Architectural Photographic Hero */}
-      <section className="relative isolate overflow-hidden bg-zinc-950 px-4 pb-16 pt-32 text-white sm:px-6 sm:pb-24 sm:pt-40">
+      <section className="relative isolate overflow-hidden bg-zinc-950 px-4 pb-8 pt-24 text-white sm:px-6 sm:pb-24 sm:pt-40">
         <img
           src="/hero/hero-2.webp"
           alt=""
@@ -161,12 +161,12 @@ export default function AboutPage({ onSignUp }: { onSignUp: () => void }) {
             </div>
           </div>
 
-          <div className="lg:col-span-5">
+          <div className="hidden sm:block lg:col-span-5">
             <div className="divide-y divide-white/12 rounded-3xl border border-white/15 bg-zinc-950/60 px-5 py-2 shadow-2xl shadow-black/40 backdrop-blur-md">
               {[
                 { icon: Smartphone, stat: 'M-Pesa & card native', label: 'Automatic invoice matching and printable receipts sent to every party.' },
                 { icon: ShieldCheck, stat: 'Connected workspaces', label: 'Purpose-built views for landlords, agencies, caretakers, tenants, and hunters.' },
-                { icon: Building2, stat: 'Free to get started', label: 'Run up to 2 units (1 building) at KES 0 forever, upgrade only as you grow.' },
+                { icon: Building2, stat: 'Free to get started', label: 'Run up to 2 units (1 building) at KSh 0 forever, upgrade only as you grow.' },
               ].map(({ icon: Icon, stat, label }) => (
                 <div key={stat} className="flex items-start gap-4 py-4">
                   <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-white/[0.08] text-white">
@@ -217,7 +217,14 @@ export default function AboutPage({ onSignUp }: { onSignUp: () => void }) {
             <p className="mt-2.5 text-sm text-zinc-600 sm:text-base">Choose your role to see the complete end-to-end flow.</p>
           </Reveal>
 
-          <div role="tablist" aria-label="Guides" className="no-scrollbar mt-7 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap">
+          <label className="mt-5 block text-sm font-medium sm:hidden">
+            Your role
+            <select value={guide} onChange={event => setGuide(event.target.value as GuideId)}
+              className="mt-1.5 block h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-base">
+              {(Object.keys(GUIDES) as GuideId[]).map(id => <option key={id} value={id}>{GUIDES[id].label}</option>)}
+            </select>
+          </label>
+          <div role="tablist" aria-label="Guides" className="no-scrollbar mt-7 hidden gap-2 overflow-x-auto pb-1 sm:flex sm:flex-wrap">
             {(Object.keys(GUIDES) as GuideId[]).map((id) => {
               const { label, icon: Icon } = GUIDES[id];
               const selected = id === guide;
@@ -313,7 +320,7 @@ export default function AboutPage({ onSignUp }: { onSignUp: () => void }) {
                       )}
                     </div>
                     <p className="mt-3 text-2xl font-extrabold tabular-nums">
-                      {plan.monthlyPriceKes === 0 ? 'KES 0' : formatPlanPrice(plan.monthlyPriceKes)}
+                      {plan.monthlyPriceKes === 0 ? 'KSh 0' : formatPlanPrice(plan.monthlyPriceKes)}
                       {plan.monthlyPriceKes > 0 && (
                         <span className={`text-xs font-medium ${featured ? 'text-zinc-400' : 'text-zinc-500'}`}> / mo</span>
                       )}

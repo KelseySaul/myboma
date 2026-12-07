@@ -86,30 +86,55 @@
     --app-header-offset: var(--topbar-height);
     --app-header-offset-impersonating: calc(var(--impersonation-height) + var(--topbar-inner));
 
+    --background: #ffffff;
     --background: oklch(1 0 0);
+    --foreground: #111111;
     --foreground: oklch(0.145 0 0);
+    --card: #ffffff;
     --card: oklch(1 0 0);
+    --card-foreground: #111111;
     --card-foreground: oklch(0.145 0 0);
+    --popover: #ffffff;
     --popover: oklch(1 0 0);
+    --popover-foreground: #111111;
     --popover-foreground: oklch(0.145 0 0);
+    --primary: #18181b;
     --primary: oklch(0.205 0 0);
+    --primary-foreground: #fafafa;
     --primary-foreground: oklch(0.985 0 0);
+    --secondary: #f4f4f5;
     --secondary: oklch(0.97 0 0);
+    --secondary-foreground: #18181b;
     --secondary-foreground: oklch(0.205 0 0);
+    --muted: #f4f4f5;
     --muted: oklch(0.97 0 0);
+    --muted-foreground: #71717a;
     --muted-foreground: oklch(0.556 0 0);
+    --accent: #f4f4f5;
     --accent: oklch(0.97 0 0);
+    --accent-foreground: #18181b;
     --accent-foreground: oklch(0.205 0 0);
+    --destructive: #dc2626;
     --destructive: oklch(0.6 0.15 20); /* Adjusted to a deeper red */
+    --destructive-foreground: #fafafa;
     --destructive-foreground: oklch(0.985 0 0);
+    --success: #7c3aed;
     --success: oklch(0.54 0.22 293); /* Violet */
+    --success-foreground: #fafafa;
     --success-foreground: oklch(0.985 0 0);
+    --warning: #d97706;
     --warning: oklch(0.75 0.15 80); /* Amber/Yellow */
+    --warning-foreground: #111111;
     --warning-foreground: oklch(0.145 0 0);
+    --info: #2563eb;
     --info: oklch(0.6 0.15 250); /* Blue */
+    --info-foreground: #fafafa;
     --info-foreground: oklch(0.985 0 0);
+    --border: #e4e4e7;
     --border: oklch(0.922 0 0);
+    --input: #e4e4e7;
     --input: oklch(0.922 0 0);
+    --ring: #a1a1aa;
     --ring: oklch(0.708 0 0);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
@@ -1093,7 +1118,31 @@ aside[class*="sticky"] {
   background: var(--meta-surface-subtle);
 }
 
+@keyframes myboma-marquee-rtl {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.myboma-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: myboma-marquee-rtl 40s linear infinite;
+}
+
+.myboma-marquee-shell:hover .myboma-marquee-track,
+.myboma-marquee-track.is-paused {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .myboma-marquee-track {
+    animation: none;
+  }
   .app-shell .stat-card,
   .app-shell main button.group {
     transition: none;

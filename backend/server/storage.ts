@@ -32,12 +32,13 @@ const r2Client =
 export const isStorageConfigured = () => Boolean(r2Client || !isProduction);
 
 const resolveLocalPath = (key: string) => {
-  const normalized = key.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!normalized || normalized.includes('..')) {
+  const normalized = key.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+/, '');
+  const segments = normalized.split('/');
+  if (!normalized || segments.some((s) => !s || s === '.' || s === '..')) {
     throw new Error('Invalid object key');
   }
   const target = path.resolve(LOCAL_UPLOAD_ROOT, normalized);
-  if (!target.startsWith(LOCAL_UPLOAD_ROOT)) {
+  if (target !== LOCAL_UPLOAD_ROOT && !target.startsWith(LOCAL_UPLOAD_ROOT + path.sep)) {
     throw new Error('Invalid object key path');
   }
   return target;

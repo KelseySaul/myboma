@@ -127,26 +127,53 @@ describe('rate limiters (anti-abuse for sign-in and resend codes)', () => {
   });
 
   it('locks out repeated failed sign-in attempts while leaving separate IPs unaffected', async () => {
-    const failedLimiter = makeLimiter('testFailedSignIn', {
-      windowMs: 60_000,
-      limit: 2,
-      skipSuccessfulRequests: true,
-      error: 'Too many failed sign-in attempts.',
-    });
+    const prevTrustCf = process.env.TRUST_CLOUDFLARE_PROXY;
+    process.env.TRUST_CLOUDFLARE_PROXY = 'true';
+    try {
+      const failedLimiter = makeLimiter('testFailedSignIn', {
+        windowMs: 60_000,
+        limit: 2,
+        skipSuccessfulRequests: true,
+        error: 'Too many failed sign-in attempts.',
+      });
 
-    // Successful sign-ins do not consume the failed-attempt budget
-    const okRes = await invokeLimiter(failedLimiter, {cfIp: '203.0.113.10', statusCode: 200});
-    assert.equal(okRes.passedThrough, true);
+      // Successful sign-ins do not consume the failed-attempt budget
+      const okRes = await invokeLimiter(failedLimiter, {cfIp: '203.0.113.10', statusCode: 200});
+      assert.equal(okRes.passedThrough, true);
 
-    // Two failed attempts exhaust the budget; the third is blocked with 429
-    assert.equal((await invokeLimiter(failedLimiter, {cfIp: '203.0.113.10', statusCode: 401})).passedThrough, true);
-    assert.equal((await invokeLimiter(failedLimiter, {cfIp: '203.0.113.10', statusCode: 401})).passedThrough, true);
-    const blocked = await invokeLimiter(failedLimiter, {cfIp: '203.0.113.10', statusCode: 401});
-    assert.equal(blocked.passedThrough, false);
-    assert.equal(blocked.status, 429);
+      // Two failed attempts exhaust the budget; the third is blocked with 429
+      assert.equal((await invokeLimiter(failedLimiter, {cfIp: '203.0.113.10', statusCode: 401})).passedThrough, true);
+      assert.equal((await invokeLimiter(failedLimiter, {cfIp: '203.0.113.10', statusCode: 401})).passedThrough, true);
+      const blocked = await invokeLimiter(failedLimiter, {cfIp: '203.0.113.10', statusCode: 401});
+      assert.equal(blocked.passedThrough, false);
+      assert.equal(blocked.status, 429);
 
-    // Different client IP is unaffected
-    const otherIp = await invokeLimiter(failedLimiter, {cfIp: '203.0.113.11', statusCode: 401});
-    assert.equal(otherIp.passedThrough, true);
+      // Different client IP is unaffected when Cloudflare proxy trust is enabled
+      const otherIp = await invokeLimiter(failedLimiter, {cfIp: '203.0.113.11', statusCode: 401});
+      assert.equal(otherIp.passedThrough, true);
+    } finally {
+      if (prevTrustCf === undefined) delete process.env.TRUST_CLOUDFLARE_PROXY;
+      else process.env.TRUST_CLOUDFLARE_PROXY = prevTrustCf;
+    }
+  });
+
+  it('ignores spoofed CF-Connecting-IP headers when TRUST_CLOUDFLARE_PROXY is not enabled', async () => {
+    const prevTrustCf = process.env.TRUST_CLOUDFLARE_PROXY;
+    delete process.env.TRUST_CLOUDFLARE_PROXY;
+    try {
+      const spoofLimiter = makeLimiter('testNoCfSpoof', {
+        windowMs: 60_000,
+        limit: 2,
+        error: 'Too many requests.',
+      });
+      assert.equal((await invokeLimiter(spoofLimiter, {ip: '198.51.100.50', cfIp: '1.1.1.1'})).passedThrough, true);
+      assert.equal((await invokeLimiter(spoofLimiter, {ip: '198.51.100.50', cfIp: '2.2.2.2'})).passedThrough, true);
+      const blocked = await invokeLimiter(spoofLimiter, {ip: '198.51.100.50', cfIp: '3.3.3.3'});
+      assert.equal(blocked.passedThrough, false);
+      assert.equal(blocked.status, 429);
+    } finally {
+      if (prevTrustCf === undefined) delete process.env.TRUST_CLOUDFLARE_PROXY;
+      else process.env.TRUST_CLOUDFLARE_PROXY = prevTrustCf;
+    }
   });
 });

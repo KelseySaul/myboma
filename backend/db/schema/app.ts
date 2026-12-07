@@ -16,6 +16,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { authUser } from './auth';
+import type { InvoiceLine, LateFeeType, RecurringCharge } from '../../../shared/billing';
 
 // Mirrors supabase-setup.sql 1:1. Every text column that previously had a
 // Postgres CHECK against a fixed set becomes a pgEnum here; everything else
@@ -106,6 +107,14 @@ export const users = pgTable('users', {
   registrationSource: text('registrationSource'),
   invitedByUserId: uuid('invitedByUserId').references(() => authUser.id, { onDelete: 'set null' }),
   onboardingTourVersion: text('onboardingTourVersion'),
+  // Late payment penalty policy, applied once per invoice by the daily job (shared/billing.ts).
+  lateFeeType: text('lateFeeType').$type<LateFeeType>().notNull().default('none'),
+  lateFeeValue: numeric('lateFeeValue', { precision: 14, scale: 2 }).notNull().default('0'),
+  lateFeeGraceDays: integer('lateFeeGraceDays').notNull().default(5),
+  // Rent reminders and receipts also go out by SMS when the platform has an SMS provider.
+  smsNotificationsEnabled: boolean('smsNotificationsEnabled').notNull().default(true),
+  // Share of collections an agency keeps when it manages this landlord (set by the agency).
+  managementFeePercent: numeric('managementFeePercent', { precision: 5, scale: 2 }).notNull().default('0'),
 }, (t) => [
   index('users_platform_idx').on(t.platformId),
   index('users_managed_by_idx').on(t.managedByAdminId),
@@ -124,6 +133,10 @@ export const buildings = pgTable('buildings', {
   address: text('address'),
   latitude: numeric('latitude', { precision: 9, scale: 6 }),
   longitude: numeric('longitude', { precision: 9, scale: 6 }),
+  // KES per unit (m³) for metered water billed from meter readings.
+  waterRatePerUnit: numeric('waterRatePerUnit', { precision: 14, scale: 2 }),
+  // Overrides the landlord's management fee for this building when set.
+  managementFeePercent: numeric('managementFeePercent', { precision: 5, scale: 2 }),
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index('buildings_landlord_idx').on(t.landlordId),
@@ -147,6 +160,10 @@ export const properties = pgTable('properties', {
   amenities: text('amenities').array().notNull().default([]),
   // Historically loose: holds either a uid or an email. Preserved as-is.
   tenantId: text('tenantId'),
+  // Fixed monthly charges added to every rent invoice (service charge, garbage, parking…).
+  recurringCharges: jsonb('recurringCharges').$type<RecurringCharge[]>().notNull().default(sql`'[]'::jsonb`),
+  // The account number tenants type on the landlord's Paybill; matched by the C2B webhook.
+  accountRef: text('accountRef'),
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index('properties_landlord_idx').on(t.landlordId),
@@ -213,6 +230,11 @@ export const rentPayments = pgTable('rentPayments', {
   propertyId: uuid('propertyId').notNull().references(() => properties.id, { onDelete: 'cascade' }),
   landlordId: uuid('landlordId').notNull().references(() => users.uid, { onDelete: 'cascade' }),
   amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  // Itemised charges; `amount` is always their sum. Empty on invoices that predate line items.
+  lineItems: jsonb('lineItems').$type<InvoiceLine[]>().notNull().default(sql`'[]'::jsonb`),
+  // Running total received against this invoice. Partial payments keep status pending/overdue.
+  amountPaid: numeric('amountPaid', { precision: 14, scale: 2 }).notNull().default('0'),
+  lateFeeAppliedAt: timestamp('lateFeeAppliedAt', { withTimezone: true }),
   invoiceType: text('invoiceType').notNull().default('rent'),
   depositPortion: numeric('depositPortion', { precision: 14, scale: 2 }).notNull().default('0'),
   status: rentPaymentStatusEnum('status').notNull().default('pending'),
@@ -431,6 +453,12 @@ export const leases = pgTable('leases', {
   depositRefundReference: text('depositRefundReference'),
   depositRefundedAt: timestamp('depositRefundedAt', { withTimezone: true }),
   moveOutNotes: text('moveOutNotes'),
+  // Scheduled rent increase: rent rises by escalationPercent every escalationIntervalMonths.
+  escalationPercent: numeric('escalationPercent', { precision: 5, scale: 2 }).notNull().default('0'),
+  escalationIntervalMonths: integer('escalationIntervalMonths').notNull().default(12),
+  nextEscalationDate: date('nextEscalationDate'),
+  // The escalation date the tenant was last given advance notice for.
+  escalationNoticeSentFor: date('escalationNoticeSentFor'),
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
   endedAt: timestamp('endedAt', { withTimezone: true }),
 }, (t) => [
@@ -488,3 +516,78 @@ export const subscriptionPlans = pgTable('subscription_plans', {
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updatedAt', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const meterUtilityEnum = pgEnum('meter_utility', ['water', 'electricity']);
+
+/**
+ * One meter reading per unit per utility per period. Consumption is billed as a line item
+ * onto the tenant's open invoice (rentPaymentId); a reading is never billed twice.
+ */
+export const meterReadings = pgTable('meter_readings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  platformId: uuid('platformId').references(() => platforms.id, { onDelete: 'cascade' }),
+  landlordId: uuid('landlordId').notNull().references(() => users.uid, { onDelete: 'cascade' }),
+  propertyId: uuid('propertyId').notNull().references(() => properties.id, { onDelete: 'cascade' }),
+  utility: meterUtilityEnum('utility').notNull().default('water'),
+  readingDate: date('readingDate').notNull(),
+  previousReading: numeric('previousReading', { precision: 14, scale: 2 }).notNull(),
+  currentReading: numeric('currentReading', { precision: 14, scale: 2 }).notNull(),
+  units: numeric('units', { precision: 14, scale: 2 }).notNull(),
+  ratePerUnit: numeric('ratePerUnit', { precision: 14, scale: 2 }).notNull(),
+  amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  rentPaymentId: uuid('rentPaymentId').references(() => rentPayments.id, { onDelete: 'set null' }),
+  recordedById: uuid('recordedById').references(() => users.uid, { onDelete: 'set null' }),
+  createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('meter_readings_property_utility_date_idx').on(t.propertyId, t.utility, t.readingDate),
+  index('meter_readings_landlord_date_idx').on(t.landlordId, t.readingDate),
+]);
+
+export const paybillTransactionStatusEnum = pgEnum('paybill_transaction_status', ['matched', 'unmatched', 'ignored']);
+
+/**
+ * Every payment Safaricom reports to a landlord's Paybill/Till (C2B confirmation). Money a
+ * tenant pays without an STK prompt lands here, is matched to a unit by the account number,
+ * and allocated to that tenant's open invoices. Unmatched rows wait for the landlord.
+ */
+export const paybillTransactions = pgTable('paybill_transactions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  platformId: uuid('platformId').references(() => platforms.id, { onDelete: 'cascade' }),
+  landlordId: uuid('landlordId').notNull().references(() => users.uid, { onDelete: 'cascade' }),
+  transId: text('transId').notNull().unique(),
+  // 'mpesa' (STK / Paybill confirmation) or 'bank' / 'mpesa_statement' (imported statement).
+  source: text('source').notNull().default('mpesa'),
+  transTime: timestamp('transTime', { withTimezone: true }),
+  amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  shortCode: text('shortCode'),
+  billRefNumber: text('billRefNumber'),
+  msisdn: text('msisdn'),
+  payerName: text('payerName'),
+  status: paybillTransactionStatusEnum('status').notNull().default('unmatched'),
+  propertyId: uuid('propertyId').references(() => properties.id, { onDelete: 'set null' }),
+  tenantRef: text('tenantRef'),
+  allocations: jsonb('allocations').$type<Array<{ invoiceId: string; applied: number }>>().notNull().default(sql`'[]'::jsonb`),
+  creditAmount: numeric('creditAmount', { precision: 14, scale: 2 }).notNull().default('0'),
+  resolvedById: uuid('resolvedById').references(() => users.uid, { onDelete: 'set null' }),
+  resolvedAt: timestamp('resolvedAt', { withTimezone: true }),
+  createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('paybill_transactions_landlord_status_created_idx').on(t.landlordId, t.status, t.createdAt),
+  index('paybill_transactions_property_idx').on(t.propertyId),
+]);
+
+/** Money an agency remitted to a landlord it manages (net of its management fee). */
+export const ownerPayouts = pgTable('owner_payouts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  platformId: uuid('platformId').references(() => platforms.id, { onDelete: 'cascade' }),
+  landlordId: uuid('landlordId').notNull().references(() => users.uid, { onDelete: 'cascade' }),
+  paidById: uuid('paidById').references(() => users.uid, { onDelete: 'set null' }),
+  amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  paidOn: date('paidOn').notNull(),
+  method: text('method').notNull().default('bank'),
+  reference: text('reference'),
+  notes: text('notes'),
+  createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('owner_payouts_landlord_paid_idx').on(t.landlordId, t.paidOn),
+]);

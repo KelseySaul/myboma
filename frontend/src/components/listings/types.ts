@@ -22,6 +22,6 @@ export const TYPE_LABELS: Record<Listing['type'], string> = {
   bnb: 'Short stay',
 };
 
-export const formatKes = (amount: number) => `KES ${Number(amount).toLocaleString('en-KE')}`;
+export const formatKes = (amount: number) => `KSh ${Number(amount).toLocaleString('en-KE')}`;
 
 export const priceUnit = (type: Listing['type']) => (type === 'bnb' ? 'night' : 'month');

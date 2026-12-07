@@ -58,6 +58,7 @@ import {
   faBolt,
   faGlobe,
   faClipboardList,
+  faGaugeHigh,
   faCog,
   faHome,
   faSignOutAlt,
@@ -111,6 +112,10 @@ export interface UserProfile {
   termsVersion?: string;
   privacyVersion?: string;
   onboardingTourVersion?: string | null;
+  lateFeeType?: 'none' | 'flat' | 'percent';
+  lateFeeValue?: number | string;
+  lateFeeGraceDays?: number;
+  smsNotificationsEnabled?: boolean;
 }
 
 const VALID_ROLES: UserRole[] = ['landlord', 'tenant', 'hunter', 'admin', 'caretaker'];
@@ -323,7 +328,8 @@ export default function App() {
       return;
     }
     // Dashboards now really load the target's data (server honours X-Impersonate-User for
-    // super admins, read-only); the start is audited server-side.
+    // super admins, read-only); clear cached Superadmin queries first and audit server-side.
+    clearQueryCache();
     setImpersonatedUser(target.uid);
     setImpersonatedProfile(target);
     void bffRequest(`/admin/impersonation/${target.uid}`, { method: 'POST' }).catch(() => undefined);
@@ -333,6 +339,7 @@ export default function App() {
     if (impersonatedProfile) {
       logAudit('ADMIN_IMPERSONATE_END', 'user', impersonatedProfile.uid, { targetEmail: impersonatedProfile.email });
     }
+    clearQueryCache();
     setImpersonatedUser(null);
     setImpersonatedProfile(null);
   };
@@ -487,35 +494,51 @@ export default function App() {
     let handledPaymentReturn = false;
     const subscriptionPayment = params.get('subscription_payment');
     const rentPayment = params.get('rent_payment');
+    const pesapalPayment = params.get('pesapal_payment');
 
-    const isSubscriptionPending = subscriptionPayment === 'success' || subscriptionPayment === 'processing';
+    const isSubscriptionPending =
+      subscriptionPayment === 'success' ||
+      subscriptionPayment === 'processing' ||
+      pesapalPayment === 'processing';
 
     if (isSubscriptionPending) {
       const currentUserId = user?.id;
       if (currentUserId) {
+        const baselinePlan = profileRef.current?.subscriptionPlan ?? null;
+        const baselineExpiry = profileRef.current?.subscriptionExpiresAt ?? null;
+        const wasAlreadyActive =
+          profileRef.current?.subscriptionStatus === 'active' && Boolean(baselineExpiry);
         if (subscriptionPayment === 'success') {
           toast.success('Payment received. Activating your subscription…');
         } else {
-          toast('Subscription payment is processing. Your plan will activate after confirmation.');
+          toast('Payment is processing. Your account will update automatically once confirmed.');
         }
         handledPaymentReturn = true;
         
-        // Poll for profile update because IPN might be slightly delayed
+        // Poll for profile update because IPN might be slightly delayed; for plan upgrades,
+        // wait until plan or expiry actually advances instead of short-circuiting on poll #1.
         let attempts = 0;
         const poll = setInterval(async () => {
           attempts++;
           const { profile: data } = await getSession().catch(() => ({ profile: null as any }));
 
-          const isActive = data?.subscriptionStatus === 'active' && data?.subscriptionExpiresAt;
+          const isActive = data?.subscriptionStatus === 'active' && Boolean(data?.subscriptionExpiresAt);
+          const upgraded =
+            !wasAlreadyActive
+              ? isActive
+              : Boolean(
+                  data?.subscriptionPlan !== baselinePlan ||
+                    String(data?.subscriptionExpiresAt || '') !== String(baselineExpiry || ''),
+                );
           
-          if (isActive || attempts > 50) {
+          if (upgraded || attempts > 30) {
             clearInterval(poll);
             await refreshProfile();
             
-            if (isActive) {
+            if (upgraded) {
               toast.success('Subscription active! Welcome back.');
-            } else if (attempts > 50) {
-              toast.error('Activation is taking longer than expected. Please refresh in a moment.');
+            } else if (attempts > 30) {
+              toast.info('Payment confirmation is taking a moment. Refresh if your plan has not updated yet.');
             }
             
             // Clear URL only after we have confirmed activation or timed out
@@ -915,6 +938,74 @@ export default function App() {
             <ImpersonationBanner target={impersonatedProfile} onExit={handleExitImpersonation} />
           </div>
         )}
+
+        {/* Clear View-As Preview Strip when an Admin/Superadmin previews another role */}
+        {!impersonatedProfile && profile?.isAdmin && activeView && activeView !== profile.role && (
+          <div className="shrink-0 z-40 flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-950 px-4 py-2 text-xs text-white dark:border-zinc-800">
+            <span className="truncate font-medium">
+              Previewing workspace as <strong className="capitalize">{activeView === 'hunter' ? 'House hunter' : activeView}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('admin');
+                setActiveTab('dashboard');
+              }}
+              className="shrink-0 rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/25 cursor-pointer"
+            >
+              Back to Admin
+            </button>
+          </div>
+        )}
+
+        {/* Compact Mobile Top Header (sm:hidden): restores AccountMenu, View-As, Settings & Sign Out for all roles including House Hunters */}
+        {activeProfile && (
+          <header className="sm:hidden shrink-0 z-30 flex h-13 items-center justify-between gap-3 border-b border-zinc-200/80 bg-white/95 px-4 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
+            <button
+              type="button"
+              onClick={() => setActiveTab(currentRole === 'hunter' ? 'all' : 'dashboard')}
+              className="flex min-w-0 items-center gap-2 text-left"
+            >
+              <img
+                src={activeBrand?.brandLogoUrl ? resolveMediaUrl(activeBrand.brandLogoUrl) : tenantConfig.logoUrl}
+                alt=""
+                className="h-7 w-7 shrink-0 rounded-lg object-contain"
+              />
+              <span className="truncate text-sm font-bold tracking-tight text-zinc-950 dark:text-white">
+                {activeBrand?.name || tenantConfig.appName}
+              </span>
+            </button>
+            <div className="flex items-center gap-1.5">
+              <AccountMenu
+                profile={activeProfile}
+                activeView={activeView}
+                setActiveView={!impersonatedProfile ? setActiveView : undefined}
+                setActiveTab={setActiveTab}
+                onHelpClick={() => setShowOnboarding(true)}
+                unreadCount={typeof liveUnreadCount === 'number' ? liveUnreadCount : 0}
+                trigger={
+                  <button
+                    type="button"
+                    aria-label="Open account menu"
+                    className="relative flex h-9 items-center gap-2 rounded-full border border-zinc-200 bg-zinc-50 pl-1 pr-2.5 text-xs font-semibold text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                  >
+                    <span className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-[11px] font-bold text-white dark:bg-zinc-100 dark:text-zinc-950">
+                      {activeProfile.avatarUrl ? (
+                        <img src={resolveMediaUrl(activeProfile.avatarUrl)} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        activeProfile.displayName?.charAt(0).toUpperCase() || 'U'
+                      )}
+                    </span>
+                    <span className="max-w-[92px] truncate">{activeProfile.displayName?.split(' ')[0] || 'Account'}</span>
+                    {typeof liveUnreadCount === 'number' && liveUnreadCount > 0 && currentRole !== 'hunter' && (
+                      <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#181922]" />
+                    )}
+                  </button>
+                }
+              />
+            </div>
+          </header>
+        )}
         
         {/* Independent Scrollable Content Area */}
         <main className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
@@ -962,7 +1053,7 @@ export default function App() {
                     {!landlordNeedsSubscription &&
                       (currentRole === 'landlord' ||
                         (currentRole === 'admin' &&
-                          ['maintenance', 'finances', 'tenants', 'automations'].includes(activeTab))) && (
+                          ['maintenance', 'finances', 'tenants', 'caretakers', 'automations'].includes(activeTab))) && (
                         <LandlordDashboard
                           profile={activeProfile!}
                           activeTab={activeTab || 'dashboard'}
@@ -1000,7 +1091,7 @@ export default function App() {
                         setActiveTab={setActiveTab}
                       />
                     )}
-                    {currentRole === 'admin' && !['maintenance', 'finances', 'tenants', 'automations'].includes(activeTab) && !impersonatedProfile && (
+                    {currentRole === 'admin' && !['maintenance', 'finances', 'tenants', 'caretakers', 'automations'].includes(activeTab) && !impersonatedProfile && (
                       <AdminDashboard
                         profile={profile!}
                         onImpersonate={handleImpersonate}
@@ -1010,7 +1101,7 @@ export default function App() {
                         onChangeSuperAdminAccountIds={profile?.isSuperAdmin ? setSuperAdminAccountIds : undefined}
                       />
                     )}
-                    {currentRole === 'admin' && !['maintenance', 'finances', 'tenants', 'automations'].includes(activeTab) && impersonatedProfile && (
+                    {currentRole === 'admin' && !['maintenance', 'finances', 'tenants', 'caretakers', 'automations'].includes(activeTab) && impersonatedProfile && (
                       <AdminDashboard
                         profile={impersonatedProfile}
                         onImpersonate={handleImpersonate}
@@ -1063,7 +1154,7 @@ export default function App() {
                 </button>
               );})}
               {(() => {
-                const isAdminMenuTabActive = ['maintenance', 'finances', 'tenants', 'automations', 'revenue', 'plans', 'platforms', 'audit', 'settings'].includes(activeTab);
+                const isAdminMenuTabActive = ['maintenance', 'finances', 'tenants', 'caretakers', 'automations', 'revenue', 'plans', 'platforms', 'audit', 'settings'].includes(activeTab);
                 return (
                   <button
                     type="button"
@@ -1104,16 +1195,16 @@ export default function App() {
             <div className="flex items-center justify-between gap-2.5 border-b border-zinc-100 px-4 py-3.5 dark:border-white/[0.07]">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
-                  {profile?.avatarUrl ? (
-                    <img src={resolveMediaUrl(profile.avatarUrl)} alt="" className="h-full w-full object-cover" />
+                  {activeProfile?.avatarUrl ? (
+                    <img src={resolveMediaUrl(activeProfile.avatarUrl)} alt="" className="h-full w-full object-cover" />
                   ) : (
-                    profile?.displayName?.charAt(0).toUpperCase() || 'A'
+                    activeProfile?.displayName?.charAt(0).toUpperCase() || 'A'
                   )}
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{profile?.displayName || 'Account'}</p>
+                  <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{activeProfile?.displayName || 'Account'}</p>
                   <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                    {profile?.isSuperAdmin ? 'Super admin' : profile?.isAdmin ? 'Platform admin' : 'Property manager'}
+                    {activeProfile?.isSuperAdmin ? 'Super admin' : activeProfile?.isAdmin ? 'Platform admin' : 'Property manager'}
                   </p>
                 </div>
               </div>
@@ -1134,6 +1225,7 @@ export default function App() {
                   {[
                     { id: 'finances',    label: 'Rent & payments',       icon: faWallet },
                     { id: 'tenants',     label: 'Tenants',               icon: faUsers },
+                    { id: 'caretakers',  label: 'Caretakers & reports',  icon: faUsers },
                     { id: 'maintenance', label: 'Maintenance',           icon: faTools },
                     { id: 'automations', label: 'Notifications',         icon: faBell },
                   ].map((item) => {
@@ -1330,15 +1422,15 @@ export default function App() {
             <div className="flex items-center justify-between gap-2.5 border-b border-zinc-100 px-4 py-3.5 dark:border-white/[0.07]">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
-                  {profile?.avatarUrl ? (
-                    <img src={resolveMediaUrl(profile.avatarUrl)} alt="" className="h-full w-full object-cover" />
+                  {activeProfile?.avatarUrl ? (
+                    <img src={resolveMediaUrl(activeProfile.avatarUrl)} alt="" className="h-full w-full object-cover" />
                   ) : (
-                    profile?.displayName?.charAt(0).toUpperCase() || 'L'
+                    activeProfile?.displayName?.charAt(0).toUpperCase() || 'L'
                   )}
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{profile?.displayName || 'Landlord'}</p>
-                  <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">{profile?.email}</p>
+                  <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{activeProfile?.displayName || 'Landlord'}</p>
+                  <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">{activeProfile?.email}</p>
                 </div>
               </div>
               <button
@@ -1496,10 +1588,13 @@ export default function App() {
                       : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                   }`}
                 >
-                  <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
+                  <div className={`relative flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
                     isActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
                   }`}>
                     <FontAwesomeIcon icon={t.icon} className="text-xs" />
+                    {t.id === 'notices' && typeof liveUnreadCount === 'number' && liveUnreadCount > 0 && (
+                      <span className="absolute right-1.5 top-1 h-2 w-2 rounded-full bg-rose-500" />
+                    )}
                   </div>
                   <span className="text-[10px] leading-none">{t.label}</span>
                 </button>
@@ -1516,8 +1611,8 @@ export default function App() {
               { id: 'dashboard',   label: 'Home',     icon: faChartPie },
               { id: 'repairs',     label: 'Repairs',  icon: faTools },
               { id: 'reports',     label: 'Reports',  icon: faClipboardList },
+              { id: 'meters',      label: 'Meters',   icon: faGaugeHigh },
               { id: 'automations', label: 'Alerts',   icon: faBell },
-              { id: 'settings',    label: 'Settings', icon: faCog },
             ].map(t => {
               const isActive = (activeTab || 'dashboard') === t.id;
               return (
@@ -1535,10 +1630,13 @@ export default function App() {
                       : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                   }`}
                 >
-                  <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
+                  <div className={`relative flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
                     isActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
                   }`}>
                     <FontAwesomeIcon icon={t.icon} className="text-xs" />
+                    {t.id === 'automations' && typeof liveUnreadCount === 'number' && liveUnreadCount > 0 && (
+                      <span className="absolute right-1.5 top-1 h-2 w-2 rounded-full bg-rose-500" />
+                    )}
                   </div>
                   <span className="text-[10px] leading-none">{t.label}</span>
                 </button>

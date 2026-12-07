@@ -76,7 +76,10 @@ type SettingsProfile = UserProfile & {
 
 type SettingsSectionId = 'profile' | 'payouts' | 'billing' | 'security' | 'preferences' | 'branding';
 
-const PHONE = /^\+?[\d\s]{9,16}$/;
+const isValidPhone = (value: string) => {
+  const cleaned = value.trim().replace(/[\s\-().]/g, '');
+  return /^\+?\d{9,15}$/.test(cleaned);
+};
 const SHORTCODE = /^[A-Za-z0-9\-]{4,24}$/;
 
 /* Shared UI primitives --------------------------------------------------- */
@@ -453,7 +456,7 @@ function ProfileSection({ profile, onSaved }: { profile: SettingsProfile; onSave
   const [saved, flash] = useSavedFlash();
 
   const nameError = form.displayName.trim().length < 2 ? 'Enter your name.' : '';
-  const phoneError = form.phone.trim() && !PHONE.test(form.phone.trim()) ? 'Use digits only, e.g. 0712 345 678.' : '';
+  const phoneError = form.phone.trim() && !isValidPhone(form.phone) ? 'Enter a valid phone number, e.g. +254 712 345 678 or +1 (555) 234-5678.' : '';
   const initials = (form.displayName || profile.email).trim().slice(0, 1).toUpperCase();
 
   const uploadAvatarFile = async (files: File[]) => {
@@ -487,7 +490,7 @@ function ProfileSection({ profile, onSaved }: { profile: SettingsProfile; onSave
     try {
       await updateMyProfile({
         displayName: form.displayName.trim(),
-        phone: form.phone.replace(/\s/g, '') || null,
+        phone: form.phone.replace(/[\s\-().]/g, '') || null,
         address: form.address.trim() || null,
       });
       flash();
@@ -670,7 +673,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
   const [saved, flash] = useSavedFlash();
 
   const error =
-    method === 'mpesa' && mpesaType === 'phone' && !PHONE.test(form.mpesaSettlementPhone.trim())
+    method === 'mpesa' && mpesaType === 'phone' && !isValidPhone(form.mpesaSettlementPhone)
       ? 'Enter the M-Pesa phone number that receives rent (e.g. 0712 345 678).'
       : method === 'mpesa' && mpesaType === 'paybill' && (!SHORTCODE.test(form.mpesaPaybillNumber.trim()) || !form.mpesaPaybillAccount.trim())
         ? 'Enter both the M-Pesa Paybill number and the Account name / reference.'
@@ -687,7 +690,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
       await updateMyProfile({
         rentPayoutMethod: method,
         mpesaAccountType: method === 'mpesa' ? mpesaType : null,
-        mpesaSettlementPhone: method === 'mpesa' && mpesaType === 'phone' ? form.mpesaSettlementPhone.replace(/\s/g, '') : null,
+        mpesaSettlementPhone: method === 'mpesa' && mpesaType === 'phone' ? form.mpesaSettlementPhone.replace(/[\s\-().]/g, '') : null,
         mpesaPaybillNumber: method === 'mpesa' && mpesaType === 'paybill' ? form.mpesaPaybillNumber.trim() : null,
         mpesaPaybillAccount: method === 'mpesa' && mpesaType === 'paybill' ? form.mpesaPaybillAccount.trim() : null,
         mpesaTillNumber: method === 'mpesa' && mpesaType === 'till' ? form.mpesaTillNumber.trim() : null,
@@ -723,7 +726,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
     <div className="space-y-5">
       <SectionCard
         title="Direct rent collection"
-        description="Tenants see these private payment instructions inside their dashboard and submit their M-Pesa code or bank reference for your 1-tap confirmation."
+        description="Tenants pay rent directly into your M-Pesa, bank account, or in cash — MyBoma never holds your rent. Tenants submit their code or transfer reference for your 1-tap confirmation."
         badge={
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30">
             <CheckCircle2 className="h-3 w-3" /> Direct to your account
@@ -781,7 +784,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
           <div className="space-y-4 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-800/40">
             <div>
               <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">M-Pesa account type</p>
-              <div className="mt-2 grid grid-cols-3 gap-2">
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {mpesaSubtypes.map((sub) => {
                   const active = mpesaType === sub.id;
                   return (
@@ -937,10 +940,17 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
       </SectionCard>
 
       {method === 'mpesa' && (mpesaType === 'till' || mpesaType === 'paybill') && (
-        <MpesaStkCard
-          accountLabel={mpesaType === 'till' ? 'Till' : 'Paybill'}
-          accountNumber={mpesaType === 'till' ? profile.mpesaTillNumber : profile.mpesaPaybillNumber}
-        />
+        <details className="rounded-2xl border border-zinc-200/90 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+          <summary className="cursor-pointer select-none px-5 py-3.5 text-sm font-medium text-zinc-700 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white">
+            Optional: Connect your own Safaricom Daraja API (automatic M-Pesa prompts)
+          </summary>
+          <div className="border-t border-zinc-100 p-4 dark:border-zinc-800">
+            <MpesaStkCard
+              accountLabel={mpesaType === 'till' ? 'Till' : 'Paybill'}
+              accountNumber={mpesaType === 'till' ? profile.mpesaTillNumber : profile.mpesaPaybillNumber}
+            />
+          </div>
+        </details>
       )}
     </div>
   );
@@ -1315,7 +1325,7 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
               <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
                 <div className="min-w-0">
                   <p className="truncate font-semibold text-zinc-950 dark:text-white">
-                    {r.planLabel} · <span className="tabular-nums">KES {Math.round(r.amount).toLocaleString('en-KE')}</span>
+                    {r.planLabel} · <span className="tabular-nums">KSh {Math.round(r.amount).toLocaleString('en-KE')}</span>
                   </p>
                   <p className="truncate text-xs text-zinc-500">
                     {r.receiptNumber} · {new Date(r.createdAt).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })}

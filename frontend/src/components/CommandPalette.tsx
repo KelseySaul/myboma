@@ -93,11 +93,13 @@ export default function CommandPalette({ profile, currentRole, onNavigate, onHel
         { id: 'maintenance', label: 'Maintenance', section: 'Navigation', keywords: 'repairs tickets issues', icon: Wrench, action: go('maintenance') },
         { id: 'finances', label: 'Rent & payments', section: 'Navigation', keywords: 'invoices mpesa stripe money billing', icon: Wallet, action: go('finances') },
         { id: 'tenants', label: 'Tenants', section: 'Navigation', keywords: 'renters occupants leases', icon: UserCheck, action: go('tenants') },
+        { id: 'caretakers', label: 'Caretakers & reports', section: 'Navigation', keywords: 'team staff caretakers reports', icon: Users, action: go('caretakers') },
         { id: 'automations', label: 'Notifications', section: 'Navigation', keywords: 'alerts reminders messages', icon: Bell, action: go('automations') },
       );
       if (profile.isSuperAdmin) {
         nav.push(
           { id: 'revenue', label: 'Revenue & accounts', section: 'Administration', keywords: 'subscriptions earnings receipts self registered landlords property managers reminders', icon: Wallet, action: go('revenue') },
+          { id: 'plans', label: 'Plans & pricing', section: 'Administration', keywords: 'subscription tiers limits pricing', icon: Wallet, action: go('plans') },
           { id: 'platforms', label: 'Platforms', section: 'Administration', keywords: 'agencies workspaces tenants white label', icon: Globe, action: go('platforms') },
           { id: 'audit', label: 'Activity log', section: 'Administration', keywords: 'audit history security events', icon: ClipboardList, action: go('audit') },
         );
@@ -116,6 +118,7 @@ export default function CommandPalette({ profile, currentRole, onNavigate, onHel
       nav.push(
         { id: 'repairs', label: 'Repairs & issues', section: 'Navigation', keywords: 'maintenance tickets respond fix', icon: Wrench, action: go('repairs') },
         { id: 'reports', label: 'Reports to landlord', section: 'Navigation', keywords: 'file report inspection incident photos', icon: ClipboardList, action: go('reports') },
+        { id: 'meters', label: 'Meter readings', section: 'Navigation', keywords: 'water electricity utility readings', icon: Building2, action: go('meters') },
         { id: 'automations', label: 'Notifications', section: 'Navigation', keywords: 'alerts messages', icon: Bell, action: go('automations') },
       );
     } else if (currentRole === 'tenant') {

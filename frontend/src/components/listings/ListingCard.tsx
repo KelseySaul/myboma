@@ -1,7 +1,8 @@
 import {useState, type KeyboardEvent, type MouseEvent} from 'react';
-import { Bookmark, Building2, Heart, Home, MapPin } from 'lucide-react';
+import { BadgeCheck, Bookmark, Building2, Heart, Home, MapPin } from 'lucide-react';
 import { resolveMediaUrl } from '../../lib/fileUrl';
-import { TYPE_LABELS, formatKes, type Listing } from './types';
+import { formatDisplayMoney, normalizeDisplayText, useDisplayCurrency } from '../../lib/currency';
+import { TYPE_LABELS, type Listing } from './types';
 
 interface ListingCardProps {
   listing: Listing;
@@ -15,8 +16,12 @@ interface ListingCardProps {
 }
 
 export default function ListingCard({ listing, liked, saved, onToggleLike, onToggleSave, onOpen, unitCount }: ListingCardProps) {
+  const [currency] = useDisplayCurrency();
   const isBuilding = unitCount !== undefined;
   const [imageFailed, setImageFailed] = useState(false);
+  const displayTitle = normalizeDisplayText(listing.title);
+  const displayLocation = normalizeDisplayText(listing.location);
+  const formattedPrice = formatDisplayMoney(listing.price, currency);
   const open = () => onOpen(listing);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -30,7 +35,7 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
     <article
       role="button"
       tabIndex={0}
-      aria-label={`${listing.title}, ${listing.location}, ${formatKes(listing.price)}`}
+      aria-label={`${displayTitle}, ${displayLocation}, ${formattedPrice}`}
       onClick={open}
       onKeyDown={onKeyDown}
       className="group flex cursor-pointer flex-col rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 focus-visible:ring-offset-2 dark:focus-visible:ring-white"
@@ -57,7 +62,7 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
         </span>
 
         {isBuilding && (
-          <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white sm:bottom-3 sm:left-3 sm:px-2.5 sm:py-1 sm:text-[11px]">
+          <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs sm:bottom-3 sm:left-3 sm:px-2.5 sm:py-1 sm:text-[11px]">
             <Building2 className="h-3 w-3" /> {unitCount} units available
           </span>
         )}
@@ -73,7 +78,7 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
             onKeyDown={(event) => event.stopPropagation()}
             className={`flex h-8 w-8 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition ${
               saved
-                ? 'bg-white text-[#5B21B6]'
+                ? 'bg-white text-zinc-950'
                 : 'bg-black/35 text-white hover:bg-white hover:text-zinc-950'
             }`}
           >
@@ -99,15 +104,21 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
       </div>
 
       <div className="px-0.5 pt-2.5 sm:pt-3">
-        <p className="text-sm font-bold tabular-nums text-zinc-950 dark:text-white sm:text-base">
-          {isBuilding && <span className="mr-1 text-xs font-normal text-zinc-500">From</span>}
-          {formatKes(listing.price)}
-          <span className="ml-1 text-xs font-normal text-zinc-500">/{listing.type === 'bnb' ? 'night' : 'mo'}</span>
-        </p>
-        <h3 className="mt-0.5 line-clamp-1 text-[13px] font-medium text-zinc-800 dark:text-zinc-200 sm:text-sm">{listing.title}</h3>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+          <p className="text-sm font-bold tabular-nums text-zinc-950 dark:text-white sm:text-base">
+            {isBuilding && <span className="mr-1 text-xs font-normal text-zinc-500">From</span>}
+            {formattedPrice}
+            <span className="ml-1 text-xs font-normal text-zinc-500">/{listing.type === 'bnb' ? 'night' : 'mo'}</span>
+          </p>
+          <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300">
+            <BadgeCheck className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>Verified Direct</span>
+          </span>
+        </div>
+        <h3 className="mt-1 line-clamp-1 text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 sm:text-sm">{displayTitle}</h3>
         <p className="mt-0.5 flex items-center gap-1 text-xs text-zinc-500">
           <MapPin className="h-3 w-3 shrink-0" />
-          <span className="truncate">{listing.location}</span>
+          <span className="truncate">{displayLocation}</span>
         </p>
         {listing.amenities?.length > 0 && (
           <p className="mt-1.5 hidden line-clamp-1 text-xs text-zinc-400 sm:block">

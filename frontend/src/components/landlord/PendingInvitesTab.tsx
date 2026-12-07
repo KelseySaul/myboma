@@ -25,6 +25,15 @@ const timeAgo = (iso?: string) => {
   return shortDate(iso);
 };
 
+const inviteExpiryInfo = (iso?: string) => {
+  if (!iso) return { label: 'Invite sent', expired: false };
+  const msLeft = new Date(iso).getTime() + 7 * 86_400_000 - Date.now();
+  if (msLeft <= 0) return { label: 'Expired — resend', expired: true };
+  const daysLeft = Math.ceil(msLeft / 86_400_000);
+  if (daysLeft <= 1) return { label: 'Expires today', expired: false };
+  return { label: `Expires in ${daysLeft}d`, expired: false };
+};
+
 export default function PendingInvitesTab({
   invitations,
   properties,
@@ -114,6 +123,8 @@ export default function PendingInvitesTab({
                 const assignedUnits = properties.filter((p) => p.tenantId?.toLowerCase() === emailLower);
                 const resending = isBusy(`resend-${emailLower}`);
                 const cancelling = isBusy(`cancel-invite-${emailLower}`);
+                const expiry = inviteExpiryInfo(inv.createdAt);
+                const isCaretaker = inv.role === 'caretaker';
 
                 return (
                   <li
@@ -125,9 +136,14 @@ export default function PendingInvitesTab({
                         {(inv.displayName || inv.email).charAt(0).toUpperCase()}
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-[13.5px] font-semibold text-[#1C2B33] dark:text-white">
-                          {inv.displayName || inv.email}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-[13.5px] font-semibold text-[#1C2B33] dark:text-white">
+                            {inv.displayName || inv.email}
+                          </p>
+                          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold capitalize text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                            {inv.role || 'tenant'}
+                          </span>
+                        </div>
                         <p className="truncate text-xs text-[#5F6C7B] dark:text-slate-400">
                           {inv.email}
                           {inv.phone ? ` · ${inv.phone}` : ''}
@@ -136,7 +152,9 @@ export default function PendingInvitesTab({
                     </div>
 
                     <div className="min-w-0 text-xs text-[#1C2B33] dark:text-slate-200">
-                      {assignedUnits.length > 0 ? (
+                      {isCaretaker ? (
+                        <span className="text-[#5F6C7B] dark:text-slate-400">Caretaker access</span>
+                      ) : assignedUnits.length > 0 ? (
                         <span className="inline-flex max-w-full items-center gap-1.5 truncate font-medium">
                           <Home className="h-3.5 w-3.5 shrink-0 text-[#8A94A6]" />
                           <span className="truncate">{assignedUnits.map((u) => u.title).join(', ')}</span>
@@ -147,7 +165,15 @@ export default function PendingInvitesTab({
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      <StatusPill status="invited" />
+                      {expiry.expired ? (
+                        <span className="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-600/20 dark:bg-rose-500/15 dark:text-rose-300">
+                          {expiry.label}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-600/20 dark:bg-amber-500/15 dark:text-amber-300">
+                          {expiry.label}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5 text-xs tabular-nums text-[#5F6C7B] dark:text-slate-400">

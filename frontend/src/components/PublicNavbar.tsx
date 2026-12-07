@@ -74,11 +74,11 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
           aria-label="Main"
           className={`flex h-14 items-center justify-between rounded-2xl border px-3 backdrop-blur-md sm:backdrop-blur-xl transition-[background-color,border-color,box-shadow] duration-300 sm:px-4 ${
             dark
-              ? 'border-white/20 bg-black/30 text-white shadow-[0_12px_36px_rgba(0,0,0,0.22)]'
-              : 'border-zinc-200/80 bg-white/90 text-zinc-950 shadow-[0_8px_24px_rgba(15,23,42,0.06)]'
+              ? 'border-white/20 bg-black/35 text-white shadow-[0_12px_36px_rgba(0,0,0,0.22)]'
+              : 'border-zinc-200/90 bg-white/95 text-zinc-950 shadow-[0_8px_24px_rgba(15,23,42,0.06)]'
           }`}
         >
-          <a href="/" className="flex items-center gap-2.5" onClick={() => setMobileMenuOpen(false)}>
+          <a href="/" className="flex shrink-0 items-center gap-2.5" onClick={() => setMobileMenuOpen(false)}>
             <img src={tenantConfig.logoUrl} alt="" className={`h-8 w-8 object-contain transition-[filter] duration-300 ${dark ? 'brightness-0 invert' : ''}`} width="32" height="32" />
             <span className="font-brand text-2xl font-semibold leading-none tracking-tight sm:text-3xl">{tenantConfig.appName}</span>
           </a>
@@ -103,6 +103,7 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
                 <a
                   key={link.href}
                   href={link.href}
+                  onClick={() => setMobileMenuOpen(false)}
                   aria-current={active ? 'page' : undefined}
                   className={`rounded-lg px-2.5 py-2 text-sm font-medium transition-colors sm:px-3 ${
                     dark
@@ -114,20 +115,21 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
                 </a>
               );
             })}
+
             <button
               type="button"
               onClick={onLoginClick}
               className={`ml-1 h-9 rounded-xl px-4 text-sm font-semibold transition ${
                 dark
                   ? 'bg-white text-zinc-950 hover:bg-zinc-100'
-                  : 'bg-[#5B21B6] text-white hover:bg-[#4C1D95]'
+                  : 'bg-zinc-950 text-white hover:bg-zinc-800'
               }`}
             >
               Sign in
             </button>
           </div>
 
-          <div className="flex items-center gap-1 sm:hidden">
+          <div className="flex items-center gap-1.5 sm:hidden">
             <button
               type="button"
               aria-label="Search homes"
@@ -159,7 +161,7 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
           <div
             className={`absolute inset-x-0 top-[calc(100%+0.5rem)] rounded-2xl border p-2.5 shadow-xl backdrop-blur-2xl sm:hidden ${
               dark
-                ? 'border-white/20 bg-zinc-950/90 text-white shadow-black/30'
+                ? 'border-white/20 bg-zinc-950/95 text-white shadow-black/30'
                 : 'border-zinc-200/90 bg-white/95 text-zinc-950 shadow-zinc-900/10'
             }`}
           >
@@ -182,7 +184,7 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
                 );
               })}
             </div>
-            <div className={`mt-2 border-t pt-2 ${dark ? 'border-white/10' : 'border-zinc-100'}`}>
+            <div className={`mt-2.5 border-t pt-2.5 ${dark ? 'border-white/10' : 'border-zinc-100'}`}>
               <button
                 type="button"
                 onClick={() => {
@@ -190,7 +192,7 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
                   onLoginClick();
                 }}
                 className={`h-10 w-full rounded-xl text-sm font-semibold transition ${
-                  dark ? 'bg-white text-zinc-950' : 'bg-[#5B21B6] text-white hover:bg-[#4C1D95]'
+                  dark ? 'bg-white text-zinc-950' : 'bg-zinc-950 text-white hover:bg-zinc-800'
                 }`}
               >
                 Sign in

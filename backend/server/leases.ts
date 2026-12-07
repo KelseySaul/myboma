@@ -238,6 +238,16 @@ export const endLeasesForTenant = async (tenantEmail: string, tenantUserId?: str
     );
 };
 
+/** Due day of each property's active lease (properties without one are absent). */
+export const activeLeaseDueDaysByProperty = async (propertyIds: string[]) => {
+  if (propertyIds.length === 0) return new Map<string, number>();
+  const rows = await db
+    .select({propertyId: schema.leases.propertyId, dueDay: schema.leases.dueDay})
+    .from(schema.leases)
+    .where(and(inArray(schema.leases.propertyId, propertyIds), eq(schema.leases.status, 'active')));
+  return new Map(rows.map((row) => [row.propertyId, row.dueDay]));
+};
+
 /** Active lease id per property, for stamping invoices. */
 export const activeLeaseIdsByProperty = async (propertyIds: string[]) => {
   if (propertyIds.length === 0) return new Map<string, string>();
@@ -246,4 +256,32 @@ export const activeLeaseIdsByProperty = async (propertyIds: string[]) => {
     .from(schema.leases)
     .where(and(inArray(schema.leases.propertyId, propertyIds), eq(schema.leases.status, 'active')));
   return new Map(rows.map((row) => [row.propertyId, row.id]));
+};
+
+/**
+ * A person who registered themselves starts as a house hunter (a self-chosen "tenant" role
+ * grants nothing). Once they have proven they own the mailbox AND a landlord has given them
+ * an active tenancy, they become a tenant so they see their rent dashboard. Runs from the
+ * assignment (already-verified accounts) and from email verification (assigned first).
+ */
+export const promoteVerifiedTenant = async (email: string) => {
+  const normalized = email.trim().toLowerCase();
+  const [account] = await db
+    .select({uid: schema.users.uid, role: schema.users.role, emailVerified: schema.authUser.emailVerified})
+    .from(schema.users)
+    .innerJoin(schema.authUser, eq(schema.authUser.id, schema.users.uid))
+    .where(sql`lower(${schema.users.email}) = ${normalized}`)
+    .limit(1);
+  if (!account || account.role !== 'hunter' || !account.emailVerified) return false;
+  const lease = await db.query.leases.findFirst({
+    where: and(sql`lower(${schema.leases.tenantEmail}) = ${normalized}`, eq(schema.leases.status, 'active')),
+    columns: {id: true},
+  });
+  if (!lease) return false;
+  await db.update(schema.users).set({role: 'tenant'}).where(and(eq(schema.users.uid, account.uid), eq(schema.users.role, 'hunter')));
+  await db
+    .update(schema.leases)
+    .set({tenantUserId: account.uid})
+    .where(and(sql`lower(${schema.leases.tenantEmail}) = ${normalized}`, sql`${schema.leases.tenantUserId} is null`));
+  return true;
 };

@@ -4,6 +4,8 @@ import {resolveMediaUrl} from './fileUrl';
 import {stripImageMetadata} from './imageSanitize';
 import type {DynamicSubscriptionPlan, PlanAudienceType} from '../../../shared/landlordSubscription';
 import type {AccountLifecycleState} from '../../../shared/accountLifecycle';
+import type {ChargeKind, RecurringCharge} from '../../../shared/billing';
+import type {StatementRow} from '../../../shared/ownerStatement';
 
 type ApiOptions = Omit<RequestInit, 'body'> & {
   body?: unknown;
@@ -44,6 +46,12 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
     throw new Error('You must be signed in to continue.');
   }
 
+  const method = (options.method || 'GET').toUpperCase();
+  const isImpersonationControl = path === '/session' || path.startsWith('/admin/impersonation/');
+  if (impersonatedUserId && !isImpersonationControl && method !== 'GET' && method !== 'HEAD') {
+    throw new Error('Impersonation is read-only. Exit impersonation to make changes.');
+  }
+
   const response = await fetch(`${apiBaseUrl()}${clientPrefix()}${path}`, {
     ...options,
     // Web sends the Better-Auth session cookie automatically; native has no
@@ -52,10 +60,8 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
     headers: {
       'Content-Type': 'application/json',
       ...(token ? {Authorization: `Bearer ${token}`} : {}),
-      // Never on /session: that call must keep returning the admin's own identity.
-      ...(impersonatedUserId && path !== '/session' && (!options.method || options.method === 'GET')
-        ? {'X-Impersonate-User': impersonatedUserId}
-        : {}),
+      // Always attach X-Impersonate-User on non-control calls so the server enforces read-only too.
+      ...(impersonatedUserId && !isImpersonationControl ? {'X-Impersonate-User': impersonatedUserId} : {}),
       ...(options.headers || {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -82,6 +88,9 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
 /** Uploads a file to Cloudflare R2 via the server (replaces supabase.storage). `subpath`
  * mirrors the old bucket's optional `${uid}/platforms/${platformId}/...` nesting. */
 export const uploadFile = async (file: File | Blob, fileName: string, subpath?: string): Promise<{url: string}> => {
+  if (impersonatedUserId) {
+    throw new Error('Impersonation is read-only. Exit impersonation to upload files.');
+  }
   const isNative = Capacitor.isNativePlatform();
   const token = isNative ? getStoredToken() : null;
 
@@ -157,6 +166,8 @@ export interface MpesaStkStatus {
   shortcode?: string;
   consumerKeyHint?: string;
   verifiedAt?: string | null;
+  /** When automatic Paybill/Till matching (Safaricom C2B) was switched on. */
+  paybillMatchingSince?: string | null;
   environment?: 'sandbox' | 'production';
 }
 
@@ -478,10 +489,24 @@ export const deleteUserAccount = (uid: string) =>
     method: 'DELETE',
   });
 
-export const markRentPaymentManual = (paymentId: string, note?: string) =>
-  bffRequest<{status: string; paymentId: string}>(`/rent-payments/${paymentId}/mark-manual`, {
+export const markRentPaymentManual = (
+  paymentId: string,
+  note?: string,
+  options?: {amount?: number; method?: 'mpesa' | 'bank' | 'cash'},
+) =>
+  bffRequest<{status: string; paymentId: string; submittedAmount?: number}>(`/rent-payments/${paymentId}/mark-manual`, {
     method: 'POST',
-    body: {note},
+    body: {
+      ...(note !== undefined ? {note} : {}),
+      ...(options?.amount !== undefined ? {amount: options.amount} : {}),
+      ...(options?.method !== undefined ? {method: options.method} : {}),
+    },
+  });
+
+export const rejectRentPaymentManual = (paymentId: string, reason?: string) =>
+  bffRequest<{status: string; paymentId: string}>(`/rent-payments/${paymentId}/reject-manual`, {
+    method: 'POST',
+    body: reason ? {reason} : {},
   });
 
 export const sendRentReminder = (rentPaymentId: string) =>
@@ -930,3 +955,163 @@ export const submitPublicContact = async (body: PublicContactPayload) => {
   }
   return payload as {ok: true; ticketRef: string; supportEmail: string};
 };
+
+/* Billing engine ---------------------------------------------------------- */
+
+export interface PaybillTransaction {
+  id: string;
+  landlordId: string;
+  transId: string;
+  transTime?: string | null;
+  amount: number;
+  billRefNumber?: string | null;
+  msisdn?: string | null;
+  payerName?: string | null;
+  status: 'matched' | 'unmatched' | 'ignored';
+  propertyId?: string | null;
+  tenantRef?: string | null;
+  allocations: Array<{invoiceId: string; applied: number}>;
+  creditAmount: number;
+  createdAt: string;
+}
+
+export interface MeterReading {
+  id: string;
+  propertyId: string;
+  utility: 'water' | 'electricity';
+  readingDate: string;
+  previousReading: number;
+  currentReading: number;
+  units: number;
+  ratePerUnit: number;
+  amount: number;
+  rentPaymentId?: string | null;
+  createdAt: string;
+}
+
+export interface ReportsSummary {
+  period: {from: string; to: string};
+  totals: {billed: number; collected: number; collectionRate: number; arrears: number; expenses: number; net: number; units: number; occupancy: number};
+  aging: Record<'current' | '1-30' | '31-60' | '61-90' | '90+', number>;
+  arrears: Array<{invoiceId: string; propertyId: string; unit: string; tenant: string; dueDate: string; billed: number; paid: number; balance: number; daysOverdue: number; bucket: string}>;
+  collections: Array<{month: string; billed: number; collected: number; outstanding: number; rate: number; invoices: number}>;
+  statement: {rows: Array<{propertyId: string; owner: string; unit: string; billed: number; collected: number; expenses: number; net: number}>; unallocatedExpenses: number};
+}
+
+const accountQs = (accountIds?: string[], extra: Record<string, string> = {}) => {
+  const params = new URLSearchParams(extra);
+  if (accountIds !== undefined) params.set('accountIds', accountIds.join(','));
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+};
+
+export const recordRentPayment = (invoiceId: string, body: {amount: number; method: 'cash' | 'bank' | 'mpesa'; reference?: string}) =>
+  bffRequest<{allocations: Array<{invoiceId: string; applied: number; settles: boolean}>; credit: number}>(`/landlord/rent-payments/${invoiceId}/record-payment`, {method: 'POST', body});
+
+export const addInvoiceCharge = (invoiceId: string, body: {kind: ChargeKind; description?: string; amount: number}) =>
+  bffRequest<Record<string, unknown>>(`/landlord/rent-payments/${invoiceId}/charges`, {method: 'POST', body});
+
+export const listMeterReadings = (accountIds?: string[]) => bffRequest<MeterReading[]>(`/landlord/meter-readings${accountQs(accountIds)}`);
+
+export const submitMeterReadings = (
+  readings: Array<{propertyId: string; utility: 'water' | 'electricity'; currentReading: number; previousReading?: number; ratePerUnit?: number; readingDate?: string}>,
+) =>
+  bffRequest<{results: Array<{propertyId: string; ok: boolean; error?: string; amount?: number; units?: number; invoiceId?: string | null}>}>('/landlord/meter-readings', {
+    method: 'POST',
+    body: {readings},
+  });
+
+export const listPaybillTransactions = (status?: 'matched' | 'unmatched' | 'ignored', accountIds?: string[]) =>
+  bffRequest<PaybillTransaction[]>(`/landlord/paybill-transactions${accountQs(accountIds, status ? {status} : {})}`);
+
+export const assignPaybillTransaction = (id: string, propertyId: string) =>
+  bffRequest<{status: string}>(`/landlord/paybill-transactions/${id}/assign`, {method: 'POST', body: {propertyId}});
+
+export const ignorePaybillTransaction = (id: string) => bffRequest<{status: string}>(`/landlord/paybill-transactions/${id}/ignore`, {method: 'POST'});
+
+export const enablePaybillMatching = () => bffRequest<{enabled: boolean; shortcode: string}>('/landlord/paybill-matching/enable', {method: 'POST'});
+
+export const updatePropertyBilling = (propertyId: string, body: {recurringCharges?: RecurringCharge[]; accountRef?: string | null}) =>
+  bffRequest<Record<string, unknown>>(`/landlord/properties/${propertyId}/billing`, {method: 'PATCH', body});
+
+export const updateBuildingBilling = (buildingId: string, waterRatePerUnit: number | null) =>
+  bffRequest<Record<string, unknown>>(`/landlord/buildings/${buildingId}/billing`, {method: 'PATCH', body: {waterRatePerUnit}});
+
+export const updateBillingSettings = (body: {lateFeeType?: 'none' | 'flat' | 'percent'; lateFeeValue?: number; lateFeeGraceDays?: number; smsNotificationsEnabled?: boolean}) =>
+  bffRequest<{lateFeeType: 'none' | 'flat' | 'percent'; lateFeeValue: number; lateFeeGraceDays: number; smsNotificationsEnabled: boolean}>('/landlord/billing-settings', {method: 'PATCH', body});
+
+export const getReportsSummary = (from: string, to: string, accountIds?: string[]) =>
+  bffRequest<ReportsSummary>(`/landlord/reports/summary${accountQs(accountIds, {from, to})}`);
+
+/** Downloads a CSV report through the authenticated BFF (works on web and in the apps). */
+export const downloadReportCsv = async (kind: 'arrears' | 'collections' | 'statement' | 'rent-roll', from: string, to: string, accountIds?: string[]) => {
+  const csv = await bffRequest<string>(`/landlord/reports/${kind}.csv${accountQs(accountIds, {from, to})}`);
+  const url = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'}));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `myboma-${kind}-${from}-to-${to}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+/* Agencies, lease terms and statement import ------------------------------------ */
+
+export interface OwnerStatementRow {
+  landlordId: string;
+  name: string;
+  email: string;
+  managementFeePercent: number;
+  units: number;
+  opening: number;
+  billed: number;
+  collected: number;
+  commission: number;
+  expenses: number;
+  net: number;
+  payouts: number;
+  closing: number;
+}
+
+export interface OwnerPayout {
+  id: string;
+  landlordId: string;
+  amount: number;
+  paidOn: string;
+  method: 'bank' | 'mpesa' | 'cash' | 'cheque';
+  reference?: string | null;
+  notes?: string | null;
+  createdAt: string;
+}
+
+export const getOwnerStatements = (from: string, to: string, accountIds?: string[]) =>
+  bffRequest<{from: string; to: string; rows: OwnerStatementRow[]; canRecordPayouts: boolean}>(`/landlord/owner-statements${accountQs(accountIds, {from, to})}`);
+
+export const downloadOwnerStatementsCsv = async (from: string, to: string, accountIds?: string[]) => {
+  const csv = await bffRequest<string>(`/landlord/owner-statements.csv${accountQs(accountIds, {from, to})}`);
+  const url = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'}));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `myboma-owner-statements-${from}-to-${to}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+export const setManagementFee = (landlordId: string, percent: number) =>
+  bffRequest<{landlordId: string; managementFeePercent: number}>(`/landlord/managed-landlords/${landlordId}/management-fee`, {method: 'PATCH', body: {percent}});
+
+export const listOwnerPayouts = (landlordId?: string, accountIds?: string[]) =>
+  bffRequest<OwnerPayout[]>(`/landlord/owner-payouts${accountQs(accountIds, landlordId ? {landlordId} : {})}`);
+
+export const recordOwnerPayout = (body: {landlordId: string; amount: number; paidOn: string; method: OwnerPayout['method']; reference?: string; notes?: string}) =>
+  bffRequest<OwnerPayout>('/landlord/owner-payouts', {method: 'POST', body});
+
+export const deleteOwnerPayout = (id: string) => bffRequest<{deleted: boolean}>(`/landlord/owner-payouts/${id}`, {method: 'DELETE'});
+
+export const updateLeaseTerms = (leaseId: string, body: {dueDay?: number; escalationPercent?: number; escalationIntervalMonths?: number; nextEscalationDate?: string | null}) =>
+  bffRequest<Record<string, unknown>>(`/landlord/leases/${leaseId}/terms`, {method: 'PATCH', body});
+
+export const importStatement = (source: 'mpesa_statement' | 'bank', rows: StatementRow[]) =>
+  bffRequest<{imported: number; duplicates: number; matched: number; unmatched: number; amountApplied: number}>('/landlord/statement-import', {
+    method: 'POST',
+    body: {source, rows},
+  });

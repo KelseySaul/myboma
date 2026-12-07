@@ -192,7 +192,7 @@ export function RentCollectionBarChart({ data }: { data: RentData }) {
           <FontAwesomeIcon icon={faCoins} className="text-zinc-400" />
           Rent Collection
         </h3>
-        <p className="text-2xl font-black text-zinc-900 tracking-tight">KES {collected.toLocaleString()}</p>
+        <p className="text-2xl font-black text-zinc-900 tracking-tight">KSh {collected.toLocaleString()}</p>
         <p className="text-xs text-zinc-500 font-medium">Monthly collection yield with pending allocations.</p>
       </div>
 
@@ -298,7 +298,7 @@ export function RentCollectionBarChart({ data }: { data: RentData }) {
         {/* Hover values tooltip display inside component */}
         {hoveredBar && (
           <div className="absolute top-2 right-2 bg-zinc-900 text-white rounded-xl px-3 py-1.5 text-[10px] font-black uppercase tracking-widest shadow-xl animate-in zoom-in-95 duration-200">
-            {hoveredBar}: KES {bars.find(b => b.label === hoveredBar)?.value.toLocaleString()}
+            {hoveredBar}: KSh {bars.find(b => b.label === hoveredBar)?.value.toLocaleString()}
           </div>
         )}
       </div>

@@ -1,6 +1,6 @@
 export const tenantConfig = {
   appName: "myboma",
-  companyName: "Property OS",
+  companyName: "MY-BOMA CLOUD",
   logoUrl: "/bomalog.webp",
   supportEmail: "support@myboma.org",
   appLinks: {

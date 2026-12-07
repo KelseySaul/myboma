@@ -30,7 +30,7 @@ const createCaretakerReportSchema = z
   .strict();
 
 /** Resolves the landlord + assigned units a caretaker can work on. */
-async function resolveCaretakerScope(uid: string, managedByAdminId?: string | null) {
+export async function resolveCaretakerScope(uid: string, managedByAdminId?: string | null) {
   const managedRows = await db
     .select({propertyId: schema.propertyManagers.propertyId, landlordId: schema.propertyManagers.landlordId})
     .from(schema.propertyManagers)
@@ -42,12 +42,14 @@ async function resolveCaretakerScope(uid: string, managedByAdminId?: string | nu
   // Caretakers look after whole buildings: being linked to any unit in a building covers
   // every unit in it, including units the landlord adds later.
   let assignedPropertyIds = directIds;
+  let assignedBuildingIds: string[] = [];
   if (directIds.length > 0) {
     const linked = await db
       .select({buildingId: schema.properties.buildingId})
       .from(schema.properties)
       .where(inArray(schema.properties.id, directIds));
     const buildingIds = [...new Set(linked.map((row) => row.buildingId).filter((id): id is string => Boolean(id)))];
+    assignedBuildingIds = buildingIds;
     if (buildingIds.length > 0) {
       const siblings = await db
         .select({id: schema.properties.id})
@@ -57,7 +59,7 @@ async function resolveCaretakerScope(uid: string, managedByAdminId?: string | nu
     }
   }
 
-  return {landlordId, assignedPropertyIds};
+  return {landlordId, assignedPropertyIds, assignedBuildingIds};
 }
 
 export function registerCaretakerRoutes(bffRouter: Router) {
@@ -67,7 +69,7 @@ export function registerCaretakerRoutes(bffRouter: Router) {
     requireAuth,
     asyncHandler(async (req, res) => {
       const profile = req.profile!;
-      if (profile.role !== 'caretaker' && !profile.isSuperAdmin) {
+      if (profile.role !== 'caretaker' && !profile.isSuperAdmin && !profile.isAdmin) {
         res.status(403).json({error: 'Caretaker access required'});
         return;
       }
@@ -118,7 +120,7 @@ export function registerCaretakerRoutes(bffRouter: Router) {
         landlordId
           ? db.query.buildings.findMany({
               where: buildingIds.length
-                ? or(eq(schema.buildings.landlordId, landlordId), inArray(schema.buildings.id, buildingIds))
+                ? inArray(schema.buildings.id, buildingIds)
                 : eq(schema.buildings.landlordId, landlordId),
               orderBy: desc(schema.buildings.createdAt),
             })
@@ -183,6 +185,11 @@ export function registerCaretakerRoutes(bffRouter: Router) {
       });
       if (!request) {
         res.status(404).json({error: 'Maintenance request not found'});
+        return;
+      }
+      const scope = await resolveCaretakerScope(actor.id, actor.managedByAdminId);
+      if (actor.role === 'caretaker' && scope.assignedPropertyIds.length && !scope.assignedPropertyIds.includes(request.propertyId)) {
+        res.status(403).json({error: 'This repair is outside your assigned buildings.'});
         return;
       }
       if (!(await canUpdateMaintenanceRequest(actor, request))) {
@@ -251,7 +258,7 @@ export function registerCaretakerRoutes(bffRouter: Router) {
     asyncHandler(async (req, res) => {
       const profile = req.profile!;
       const actor = toActor(profile);
-      const {landlordId} = await resolveCaretakerScope(profile.uid, profile.managedByAdminId);
+      const {landlordId, assignedPropertyIds, assignedBuildingIds} = await resolveCaretakerScope(profile.uid, profile.managedByAdminId);
 
       if (!landlordId || (!isCaretakerOfLandlord(actor, landlordId) && !profile.isSuperAdmin)) {
         res.status(403).json({error: 'Only caretakers linked to a landlord can submit reports.'});
@@ -260,6 +267,11 @@ export function registerCaretakerRoutes(bffRouter: Router) {
 
       const body = getValidatedBody<z.infer<typeof createCaretakerReportSchema>>(req);
 
+      if (assignedPropertyIds.length && ((body.propertyId && !assignedPropertyIds.includes(body.propertyId)) ||
+          (body.buildingId && !assignedBuildingIds.includes(body.buildingId)))) {
+        res.status(403).json({error: 'Choose a location in your assigned buildings.'});
+        return;
+      }
       let propertyLabel: string | null = null;
       if (body.propertyId) {
         const property = await db.query.properties.findFirst({

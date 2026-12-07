@@ -272,7 +272,7 @@ export const getSubscriptionAmount = (
 export const getBillingMonths = (billing: BillingPeriod) =>
   BILLING_PERIODS.find((b) => b.id === billing)?.months ?? 1;
 
-export const formatPlanPrice = (amount: number) => `KES ${amount.toLocaleString('en-KE')}`;
+export const formatPlanPrice = (amount: number) => `KSh ${amount.toLocaleString('en-KE')}`;
 
 export const getSubscriptionFeatures = (
   profile: {

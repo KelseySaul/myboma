@@ -1,6 +1,13 @@
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
-import { GetStarted, LandingHero, LandlordFeatures, ListingsSection } from './landing/LandingSections';
+import {
+  GetStarted,
+  LandingHero,
+  LandlordFeatures,
+  ListingsSection,
+  PricingPreviewSection,
+  RentCollectionStrip,
+} from './landing/LandingSections';
 import { SEARCH_EVENT } from './search/SiteSearch';
 import { SHOW_SAVED_EVENT } from './PublicNavbar';
 import AuthDialog, { type AuthIntent } from './auth/AuthDialog';
@@ -127,6 +134,7 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
   };
 
   const scrollToHomes = () => document.getElementById('homes')?.scrollIntoView({ behavior: 'smooth' });
+  const scrollToDemo = () => document.getElementById('workspace-demo')?.scrollIntoView({ behavior: 'smooth' });
 
   // Navbar search: "Show all results" filters the listings here (or arrives as ?q= from another page).
   useEffect(() => {
@@ -138,6 +146,7 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
     const params = new URLSearchParams(window.location.search);
     const initial = params.get('q');
     const openSaved = params.get('saved');
+    const hashId = window.location.hash.replace(/^#/, '');
     if (initial) {
       show(initial);
       const url = new URL(window.location.href);
@@ -149,6 +158,8 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
       url.searchParams.delete('saved');
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       requestAnimationFrame(() => scrollToHomes());
+    } else if (hashId) {
+      requestAnimationFrame(() => document.getElementById(hashId)?.scrollIntoView({ behavior: 'smooth' }));
     }
     const onSearch = (event: Event) => show(String((event as CustomEvent<string>).detail ?? ''));
     const onShowSaved = () => {
@@ -204,13 +215,14 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
           <LandingHero
             onBrowse={scrollToHomes}
             onStartLandlord={() => openLandlordSignup()}
+            onExploreDemo={scrollToDemo}
             onSearch={(query) => {
               setListingSearch(query);
               setPropertyFilter('all');
               requestAnimationFrame(() => scrollToHomes());
             }}
           />
-          <ListingsSection activeType={propertyFilter} onTypeChange={setPropertyFilter}>
+          <ListingsSection>
             <Suspense fallback={<ListingsSkeleton />}>
               <HunterDashboard
                 profile={null}
@@ -224,6 +236,8 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
             </Suspense>
           </ListingsSection>
           <LandlordFeatures onStartLandlord={() => openLandlordSignup()} />
+          <RentCollectionStrip />
+          <PricingPreviewSection onStartLandlord={() => openLandlordSignup()} />
           <GetStarted onStartLandlord={() => openLandlordSignup()} onSignIn={openSignIn} />
         </>
       )}

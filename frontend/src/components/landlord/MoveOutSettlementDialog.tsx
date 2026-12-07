@@ -244,7 +244,7 @@ export function MoveOutSettlementDialog({
                   min={0}
                   inputMode="numeric"
                   className={inputClass}
-                  placeholder="KES"
+                  placeholder="KSh"
                   value={item.amount}
                   onChange={(e) => updateDeduction(item.id, { amount: e.target.value })}
                 />

@@ -4,11 +4,12 @@ import rateLimit, {ipKeyGenerator} from 'express-rate-limit';
 import {sharedRateLimitStore} from '../rateLimitStore.ts';
 
 /**
- * The visitor's IP. Render sits behind Cloudflare, which overwrites CF-Connecting-IP
- * with the real client address; req.ip (trust proxy 1) would otherwise be the edge.
+ * The visitor's IP. Only trust CF-Connecting-IP when TRUST_CLOUDFLARE_PROXY=true (production
+ * behind Cloudflare) so direct-origin requests cannot spoof headers to bypass rate limits (HIGH-04).
  */
 export const clientIp = (req: Request) => {
-  const cf = req.headers['cf-connecting-ip'];
+  const trustCf = process.env.TRUST_CLOUDFLARE_PROXY === 'true';
+  const cf = trustCf ? req.headers['cf-connecting-ip'] : undefined;
   const ip = (typeof cf === 'string' && cf.trim()) || req.ip || req.socket.remoteAddress || 'unknown';
   return ipKeyGenerator(ip);
 };

@@ -12,6 +12,7 @@ import { resolveMediaUrl } from '../lib/fileUrl';
 import {
   provisionUser,
   resendInvitation,
+  cancelLandlordInvitation,
   updateUserStatus,
   deleteUserAccount,
   updateUserRole,
@@ -76,6 +77,7 @@ import {
   Briefcase,
   Building2,
   ChevronDown,
+  Copy,
   Eye,
   Globe,
   Home,
@@ -106,7 +108,7 @@ import PhotoCaptureControl from './PhotoCaptureControl';
 import PropertyDescriptionPresets from './PropertyDescriptionPresets';
 
 const formatKes = (amount: number | string | null | undefined) =>
-  `KES ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
+  `KSh ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
 
 const PROPERTY_TYPE_OPTIONS = [
   { id: 'residential', label: 'Home', suffix: '/mo', icon: Home },
@@ -200,7 +202,9 @@ export default function AdminDashboard({
   const isSuperAdminScoped = Boolean(profile.isSuperAdmin && onChangeSuperAdminAccountIds);
   const selectedAccountIds = superAdminAccountIds ?? [];
   const selectedAccountIdsKey = selectedAccountIds.join(',');
-  const needsAccountSelection = isSuperAdminScoped && selectedAccountIds.length === 0;
+  // Platform-wide aggregate is supported on the backend when no individual account is selected,
+  // so Superadmins see live numbers immediately without a blocking gate.
+  const needsAccountSelection = false;
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [buildings, setBuildings] = useState<any[]>([]);
   const buildingPager = usePagination(buildings, 10);
@@ -337,9 +341,9 @@ export default function AdminDashboard({
     {
       uid: profile.uid,
       platformId: dashboardPlatformId,
-      accountIds: isSuperAdminScoped ? selectedAccountIds : undefined,
+      accountIds: isSuperAdminScoped && selectedAccountIds.length > 0 ? selectedAccountIds : undefined,
     },
-    activeTab === 'pending' && !needsAccountSelection,
+    activeTab === 'pending',
   );
   useEffect(() => {
     setInvitePage(1);
@@ -450,20 +454,32 @@ export default function AdminDashboard({
     }
   };
 
+  const escapeCsvCell = (value: unknown) => {
+    const raw = String(value ?? '');
+    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+
   const handleBulkExportUsers = () => {
-    const selectedUsers = users.filter(u => selectedUserIds.includes(u.uid));
+    const targetUsers = selectedUserIds.length > 0
+      ? users.filter(u => selectedUserIds.includes(u.uid))
+      : filteredUsers;
+    if (targetUsers.length === 0) {
+      toast.info('No users to export.');
+      return;
+    }
     const csvContent = [
-      ['Email', 'Display Name', 'Role', 'Status'].join(','),
-      ...selectedUsers.map(u => [u.email, u.displayName, u.role, u.status || 'active'].join(','))
+      ['Email', 'Display Name', 'Role', 'Status'].map(escapeCsvCell).join(','),
+      ...targetUsers.map(u => [u.email, u.displayName, u.role, u.status || 'active'].map(escapeCsvCell).join(','))
     ].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv' });
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `users_export_${Date.now()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success(`${selectedUserIds.length} users exported.`);
+    toast.success(`${targetUsers.length} ${targetUsers.length === 1 ? 'user' : 'users'} exported.`);
     setSelectedUserIds([]);
   };
 
@@ -474,7 +490,7 @@ export default function AdminDashboard({
   };
 
   const toggleAllUsers = () => {
-    const selectableUids = users.filter((u) => !u.isSuperAdmin).map((u) => u.uid);
+    const selectableUids = filteredUsers.filter((u) => !u.isSuperAdmin).map((u) => u.uid);
     if (selectedUserIds.length === selectableUids.length && selectableUids.length > 0) {
       setSelectedUserIds([]);
     } else {
@@ -484,6 +500,7 @@ export default function AdminDashboard({
 
 
   const [resendingEmail, setResendingEmail] = useState<string | null>(null);
+  const [cancellingInviteEmail, setCancellingInviteEmail] = useState<string | null>(null);
   const handleResendInvite = async (email: string) => {
     setResendingEmail(email);
     try {
@@ -494,6 +511,22 @@ export default function AdminDashboard({
       toast.error(error.message || 'Could not resend the invite.');
     } finally {
       setResendingEmail(null);
+    }
+  };
+
+  const handleCancelPendingInvite = async (email: string) => {
+    if (!window.confirm(`Cancel the pending invitation for ${email}? Their setup link will stop working.`)) return;
+    setCancellingInviteEmail(email);
+    try {
+      await cancelLandlordInvitation(email);
+      setInvitations((prev) => prev.filter((i) => String(i.email || '').toLowerCase() !== email.toLowerCase()));
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'pending-invites'] });
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+      toast.success(`Invitation for ${email} cancelled.`);
+    } catch (error: any) {
+      toast.error(error.message || 'Could not cancel the invite.');
+    } finally {
+      setCancellingInviteEmail(null);
     }
   };
 
@@ -876,8 +909,14 @@ export default function AdminDashboard({
     }
   };
 
-  const togglePlatformStatus = async (id: string, currentStatus: string) => {
+  const togglePlatformStatus = async (id: string, currentStatus: string, platformName?: string) => {
     const newStatus = currentStatus === 'active' ? 'suspended' : 'active';
+    if (
+      newStatus === 'suspended' &&
+      !window.confirm(`Suspend ${platformName ? `"${platformName}"` : 'this platform'}? Landlords and tenants under it will lose access until reactivated.`)
+    ) {
+      return;
+    }
     try {
       await togglePlatformStatusRequest(id, newStatus);
       setPlatforms(prev => prev.map(p => p.id === id ? { ...p, status: newStatus as Platform['status'] } : p));
@@ -888,17 +927,17 @@ export default function AdminDashboard({
   };
 
   const exportAuditCSV = () => {
-    const rows = auditLogs.map(l => [
+    const rows = filteredAudits.map(l => [
       new Date(l.createdAt).toISOString(),
-      l.userEmail,
+      l.userEmail || 'system',
       l.action,
       l.resource ?? '',
       l.resourceId ?? '',
       JSON.stringify(l.metadata ?? {}),
     ]);
     const header = ['Timestamp', 'User Email', 'Action', 'Resource', 'Resource ID', 'Metadata'];
-    const csv = [header, ...rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
+    const csv = [header, ...rows].map(r => r.map(escapeCsvCell).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -1038,8 +1077,10 @@ export default function AdminDashboard({
     auditLogPage * 15
   );
 
+  const showPlatformFilter = profile.isSuperAdmin && !['revenue', 'plans', 'audit'].includes(activeTab);
+
   return (
-    <div className="db w-full min-w-0 pb-12 animate-in fade-in duration-300">
+    <div className="db w-full min-w-0 pb-24 sm:pb-12 animate-in fade-in duration-300">
       {/* ── Workspace Top Bar ── */}
       <div className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/95 px-3.5 py-2.5 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#1A1D21]/95 sm:px-6 sm:py-3.5 md:px-8">
         <div className="flex flex-col justify-between gap-2 md:flex-row md:items-center sm:gap-4">
@@ -1055,30 +1096,26 @@ export default function AdminDashboard({
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {profile.isSuperAdmin && (
               <>
-                <div className="relative flex items-center">
-                  <Globe className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#8A86A1]" />
-                  <select
-                    aria-label="Filter by platform"
-                    className="h-8.5 cursor-pointer appearance-none rounded-lg border border-[#D5D2E3] bg-white pl-8 pr-7 text-xs font-medium text-[#161426] shadow-2xs outline-none transition hover:border-violet-300 focus:border-violet-600 focus:ring-2 focus:ring-violet-600/15 dark:border-white/12 dark:bg-[#161722] dark:text-slate-200"
-                    value={selectedPlatformId}
-                    onChange={(e) => setSelectedPlatformId(e.target.value)}
-                  >
-                    <option value="all">All platforms</option>
-                    {platforms.map(p => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[#8A94A6]" />
-                </div>
+                {showPlatformFilter && (
+                  <div className="relative flex items-center">
+                    <Globe className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#8A86A1]" />
+                    <select
+                      aria-label="Filter by platform"
+                      className="h-8.5 cursor-pointer appearance-none rounded-lg border border-[#D5D2E3] bg-white pl-8 pr-7 text-xs font-medium text-[#161426] shadow-2xs outline-none transition hover:border-violet-300 focus:border-violet-600 focus:ring-2 focus:ring-violet-600/15 dark:border-white/12 dark:bg-[#161722] dark:text-slate-200"
+                      value={selectedPlatformId}
+                      onChange={(e) => setSelectedPlatformId(e.target.value)}
+                    >
+                      <option value="all">All platforms</option>
+                      {platforms.map(p => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[#8A94A6]" />
+                  </div>
+                )}
 
-                {/* Provision New Platform Modal (Section 11) */}
+                {/* Provision New Platform Modal (triggered from Platforms tab) */}
                 <Dialog open={isAddPlatformOpen} onOpenChange={setIsAddPlatformOpen}>
-                  <DialogTrigger render={
-                    <Button variant="outline" size="sm" className="gap-1.5">
-                      <Plus className="h-3.5 w-3.5" />
-                      Add platform
-                    </Button>
-                  } />
                   <DialogContent className="sm:max-w-xl p-0 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
                     <div className="px-6 pt-6 pb-4 border-b border-slate-100 dark:border-slate-800">
                       <div className="flex items-center gap-2 mb-1">
@@ -1304,7 +1341,7 @@ export default function AdminDashboard({
             <AdminOverview
               firstName={(profile.displayName || 'there').split(' ')[0]}
               platformId={dashboardPlatformId ?? 'all'}
-              accountIds={isSuperAdminScoped ? selectedAccountIds : undefined}
+              accountIds={isSuperAdminScoped && selectedAccountIds.length > 0 ? selectedAccountIds : undefined}
               isSuperAdmin={Boolean(profile.isSuperAdmin)}
               onNavigate={(tab) => setActiveTab(tab)}
               onInviteUser={() => {
@@ -1421,7 +1458,7 @@ export default function AdminDashboard({
                                     {livePlans.map((info) => {
                                       const priceLabel =
                                         info.monthlyPriceKes === 0
-                                          ? `KES 0 (${formatPlanTagline(info.maxListings, info.maxBuildings)})`
+                                          ? `KSh 0 (${formatPlanTagline(info.maxListings, info.maxBuildings)})`
                                           : `${formatPlanPrice(info.monthlyPriceKes)}/mo`;
                                       return (
                                         <option key={info.id} value={info.id}>
@@ -1552,7 +1589,15 @@ export default function AdminDashboard({
                 <Table className="max-sm:[&_td]:px-2.5 max-sm:[&_th]:px-2.5">
                   <TableHeader>
                     <TableRow className="bg-slate-50/70 dark:bg-slate-800/40">
-                      <TableHead className="hidden w-10 px-4 sm:table-cell"><Checkbox checked={currentUsers.length > 0 && selectedUserIds.length === currentUsers.length} onCheckedChange={toggleAllUsers} /></TableHead>
+                      <TableHead className="hidden w-10 px-4 sm:table-cell">
+                        <Checkbox
+                          checked={
+                            filteredUsers.filter((u) => !u.isSuperAdmin).length > 0 &&
+                            selectedUserIds.length === filteredUsers.filter((u) => !u.isSuperAdmin).length
+                          }
+                          onCheckedChange={toggleAllUsers}
+                        />
+                      </TableHead>
                       <TableHead className="px-4 py-3">Name</TableHead>
                       <TableHead className="px-4 py-3 hidden sm:table-cell">Email Address</TableHead>
                       <TableHead className="px-4 py-3">Access Level</TableHead>
@@ -1580,9 +1625,14 @@ export default function AdminDashboard({
                         </TableCell>
                         <TableCell className="px-4 py-3 text-xs text-slate-500 font-normal hidden sm:table-cell">{u.email}</TableCell>
                         <TableCell className="px-4 py-3">
-                          <Badge variant={u.isSuperAdmin ? 'destructive' : u.role === 'admin' ? 'warning' : u.role === 'landlord' ? 'indigo' : u.role === 'tenant' ? 'success' : 'purple'}>
-                            {u.isSuperAdmin ? 'Super Admin' : u.role}
-                          </Badge>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant={u.isSuperAdmin ? 'destructive' : u.role === 'admin' ? 'warning' : u.role === 'landlord' ? 'indigo' : u.role === 'tenant' ? 'success' : 'purple'}>
+                              {u.isSuperAdmin ? 'Super Admin' : u.role}
+                            </Badge>
+                            {u.status === 'suspended' && (
+                              <Badge variant="destructive">Suspended</Badge>
+                            )}
+                          </div>
                         </TableCell>
                         {profile.isSuperAdmin && (
                           <TableCell className="px-4 py-3 text-xs text-slate-500 font-medium hidden lg:table-cell">
@@ -1648,10 +1698,10 @@ export default function AdminDashboard({
                         </TableCell>
                       </TableRow>
                     ))}
-                    {users.length === 0 && (
+                    {filteredUsers.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={profile.isSuperAdmin ? 6 : 5} className="h-32 text-center text-slate-400 font-medium text-xs">
-                          No identity nodes matched the current filter criteria.
+                          No accounts matched your current search or role filter.
                         </TableCell>
                       </TableRow>
                     )}
@@ -1735,7 +1785,10 @@ export default function AdminDashboard({
                                 : inviter?.displayName || inviter?.email || '—';
                             return (
                               <TableRow key={inv.email ?? i} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
-                                <TableCell className="px-4 py-3 text-xs font-semibold text-slate-900 dark:text-white">{inv.displayName}</TableCell>
+                                <TableCell className="px-4 py-3 text-xs font-semibold text-slate-900 dark:text-white">
+                                  <span className="block truncate">{inv.displayName || inv.email}</span>
+                                  <span className="mt-0.5 block truncate text-[11px] font-normal text-slate-500 sm:hidden">{inv.email}</span>
+                                </TableCell>
                                 <TableCell className="hidden px-4 py-3 text-xs font-normal text-slate-500 sm:table-cell">{inv.email}</TableCell>
                                 <TableCell className="px-4 py-3"><Badge variant="secondary">{inv.role}</Badge></TableCell>
                                 {isSuperAdminScoped && (
@@ -1749,15 +1802,27 @@ export default function AdminDashboard({
                                   </TableCell>
                                 )}
                                 <TableCell className="px-4 py-3 text-right">
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    className="h-8 rounded-lg text-xs font-semibold"
-                                    disabled={resendingEmail === inv.email}
-                                    onClick={() => handleResendInvite(inv.email)}
-                                  >
-                                    {resendingEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="h-3 w-3 animate-spin" /> : <><span className="sm:hidden">Resend</span><span className="hidden sm:inline">Resend invite</span></>}
-                                  </Button>
+                                  <div className="inline-flex items-center justify-end gap-1.5">
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-8 rounded-lg text-xs font-semibold"
+                                      disabled={resendingEmail === inv.email || cancellingInviteEmail === inv.email}
+                                      onClick={() => handleResendInvite(inv.email)}
+                                    >
+                                      {resendingEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="h-3 w-3 animate-spin" /> : <><span className="sm:hidden">Resend</span><span className="hidden sm:inline">Resend invite</span></>}
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-8 rounded-lg px-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/30"
+                                      disabled={resendingEmail === inv.email || cancellingInviteEmail === inv.email}
+                                      onClick={() => handleCancelPendingInvite(inv.email)}
+                                      title="Cancel invite"
+                                    >
+                                      {cancellingInviteEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="h-3 w-3 animate-spin" /> : 'Cancel'}
+                                    </Button>
+                                  </div>
                                 </TableCell>
                               </TableRow>
                             );
@@ -1898,9 +1963,9 @@ export default function AdminDashboard({
                               </Select>
                             </div>
                             <div className="space-y-1.5">
-                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Base rent (KES)</label>
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Base rent (KSh)</label>
                               <div className="relative">
-                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KES</span>
+                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KSh</span>
                                 <Input type="number" className="pl-11 tabular-nums" value={bulkAddForm.price} onChange={e => setBulkAddForm({...bulkAddForm, price: e.target.value})} placeholder="50,000" />
                               </div>
                             </div>
@@ -2079,7 +2144,7 @@ export default function AdminDashboard({
                                 {propertyForm.type === 'bnb' ? 'Nightly rate' : 'Monthly rent'} <span className="text-rose-500">*</span>
                               </label>
                               <div className="relative">
-                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KES</span>
+                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KSh</span>
                                 <Input
                                   type="number"
                                   className="pl-11 pr-14 tabular-nums"
@@ -2464,10 +2529,20 @@ export default function AdminDashboard({
         {activeTab === 'platforms' && profile.isSuperAdmin && (
           <Card className="overflow-hidden py-0 gap-0">
             <CardHeader className="p-4 sm:px-5 sm:py-3.5 border-b border-[#1C2B33]/[0.07] dark:border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-xs font-semibold text-[#5F6C7B] dark:text-slate-400">
                   <strong className="tabular-nums text-[#1C2B33] dark:text-white">{filteredPlats.length}</strong> whitelabel {filteredPlats.length === 1 ? 'workspace' : 'workspaces'}
                 </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsAddPlatformOpen(true)}
+                  className="h-8 gap-1.5 rounded-xl text-xs font-semibold"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add platform
+                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -2549,7 +2624,20 @@ export default function AdminDashboard({
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right px-4 py-3">
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1 text-xs font-semibold rounded-lg"
+                            onClick={() => {
+                              navigator.clipboard.writeText(`${window.location.origin}/p/${plat.slug}`);
+                              toast.success(`Copied /p/${plat.slug} link`);
+                            }}
+                            title="Copy platform link"
+                          >
+                            <Copy className="h-3 w-3" />
+                            <span className="hidden md:inline">Copy URL</span>
+                          </Button>
                           <Button
                             variant="outline"
                             size="sm"
@@ -2567,7 +2655,7 @@ export default function AdminDashboard({
                             variant="outline"
                             size="sm"
                             className="h-7 text-xs font-semibold rounded-lg"
-                            onClick={() => togglePlatformStatus(plat.id, plat.status)}
+                            onClick={() => togglePlatformStatus(plat.id, plat.status, plat.name)}
                           >
                             {plat.status === 'active' ? 'Suspend' : 'Activate'}
                           </Button>
@@ -2653,7 +2741,46 @@ export default function AdminDashboard({
                   <span className="text-xs font-semibold text-slate-400">Loading audit trail...</span>
                 </div>
               ) : (
-                  <Table>
+                <>
+                  {/* Mobile stacked cards — prevents horizontal scroll on 390px viewports */}
+                  <ul className="divide-y divide-slate-100 dark:divide-slate-800 sm:hidden">
+                    {paginatedAudits.map((log) => {
+                      const email = log.userEmail || 'system';
+                      const colorClass = ACTION_COLORS[log.action] || 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300';
+                      return (
+                        <li key={log.id} className="space-y-2 px-4 py-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${colorClass}`}>
+                              {log.action.replace(/_/g, ' ')}
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-400">
+                              {new Date(log.createdAt).toLocaleDateString('en-KE', { day: '2-digit', month: 'short' })}{' '}
+                              {new Date(log.createdAt).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="truncate font-medium text-slate-700 dark:text-slate-200">{email}</span>
+                            <span className="shrink-0 capitalize text-slate-500">{log.resource || '—'}</span>
+                          </div>
+                          {log.metadata && Object.keys(log.metadata).length > 0 && (
+                            <details className="cursor-pointer">
+                              <summary className="text-[11px] font-semibold text-slate-500 list-none">View details</summary>
+                              <pre className="mt-1 overflow-x-auto rounded-lg border border-slate-200/80 bg-slate-50 p-2 font-mono text-[10px] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                {JSON.stringify(log.metadata, null, 2)}
+                              </pre>
+                            </details>
+                          )}
+                        </li>
+                      );
+                    })}
+                    {paginatedAudits.length === 0 && (
+                      <li className="py-12 text-center text-xs font-medium text-slate-400">
+                        No audit trail entries matched the filter criteria.
+                      </li>
+                    )}
+                  </ul>
+
+                  <Table className="hidden sm:table">
                     <TableHeader>
                       <TableRow className="bg-slate-50/70 dark:bg-slate-800/40">
                         <TableHead className="px-4 py-3">Timestamp</TableHead>
@@ -2664,52 +2791,56 @@ export default function AdminDashboard({
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {paginatedAudits.map((log) => (
-                        <TableRow key={log.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
-                          <TableCell className="px-4 py-3">
-                            <div className="flex flex-col">
-                              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                                {new Date(log.createdAt).toLocaleDateString('en-KE', { day: '2-digit', month: 'short', year: 'numeric' })}
-                              </span>
-                              <span className="text-[10px] text-slate-400 font-mono">
-                                {new Date(log.createdAt).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                              </span>
-                            </div>
-                          </TableCell>
-                          <TableCell className="px-4 py-3">
-                            <div className="flex items-center gap-2">
-                              <div className="h-6 w-6 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center text-[10px] font-bold shrink-0">
-                                {log.userEmail.charAt(0).toUpperCase()}
+                      {paginatedAudits.map((log) => {
+                        const email = log.userEmail || 'system';
+                        const colorClass = ACTION_COLORS[log.action] || 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300';
+                        return (
+                          <TableRow key={log.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
+                            <TableCell className="px-4 py-3">
+                              <div className="flex flex-col">
+                                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                                  {new Date(log.createdAt).toLocaleDateString('en-KE', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                </span>
+                                <span className="text-[10px] text-slate-400 font-mono">
+                                  {new Date(log.createdAt).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                                </span>
                               </div>
-                              <span className="text-xs text-slate-600 dark:text-slate-300 truncate max-w-[160px]">
-                                {log.userEmail}
+                            </TableCell>
+                            <TableCell className="px-4 py-3">
+                              <div className="flex items-center gap-2">
+                                <div className="h-6 w-6 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center text-[10px] font-bold shrink-0">
+                                  {email.charAt(0).toUpperCase()}
+                                </div>
+                                <span className="text-xs text-slate-600 dark:text-slate-300 truncate max-w-[160px]">
+                                  {email}
+                                </span>
+                              </div>
+                            </TableCell>
+                            <TableCell className="px-4 py-3">
+                              <span className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${colorClass}`}>
+                                {log.action.replace(/_/g, ' ')}
                               </span>
-                            </div>
-                          </TableCell>
-                          <TableCell className="px-4 py-3">
-                            <span className="inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/60 dark:border-slate-700">
-                              {log.action.replace(/_/g, ' ')}
-                            </span>
-                          </TableCell>
-                          <TableCell className="px-4 py-3 text-xs text-slate-500 capitalize">
-                            {log.resource || '—'}
-                          </TableCell>
-                          <TableCell className="px-4 py-3 text-right">
-                            {log.metadata && Object.keys(log.metadata).length > 0 ? (
-                              <details className="cursor-pointer inline-block text-left">
-                                <summary className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 transition-colors list-none">
-                                  View JSON
-                                </summary>
-                                <pre className="mt-1 text-[10px] bg-slate-50 dark:bg-slate-800 rounded-lg p-2 font-mono text-slate-700 dark:text-slate-300 max-w-xs overflow-x-auto border border-slate-200/80 dark:border-slate-700">
-                                  {JSON.stringify(log.metadata, null, 2)}
-                                </pre>
-                              </details>
-                            ) : (
-                              <span className="text-slate-300 text-xs">—</span>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                            </TableCell>
+                            <TableCell className="px-4 py-3 text-xs text-slate-500 capitalize">
+                              {log.resource || '—'}
+                            </TableCell>
+                            <TableCell className="px-4 py-3 text-right">
+                              {log.metadata && Object.keys(log.metadata).length > 0 ? (
+                                <details className="cursor-pointer inline-block text-left">
+                                  <summary className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 transition-colors list-none">
+                                    View JSON
+                                  </summary>
+                                  <pre className="mt-1 text-[10px] bg-slate-50 dark:bg-slate-800 rounded-lg p-2 font-mono text-slate-700 dark:text-slate-300 max-w-xs overflow-x-auto border border-slate-200/80 dark:border-slate-700">
+                                    {JSON.stringify(log.metadata, null, 2)}
+                                  </pre>
+                                </details>
+                              ) : (
+                                <span className="text-slate-300 text-xs">—</span>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                       {paginatedAudits.length === 0 && (
                         <TableRow>
                           <TableCell colSpan={5} className="h-32 text-center text-slate-400 font-medium text-xs">
@@ -2719,6 +2850,7 @@ export default function AdminDashboard({
                       )}
                     </TableBody>
                   </Table>
+                </>
               )}
 
               <div className="px-4 pb-4 sm:px-5">
@@ -3022,7 +3154,7 @@ export default function AdminDashboard({
                     {editingProperty.type === 'bnb' ? 'Nightly rate' : 'Monthly rent'}
                   </label>
                   <div className="relative">
-                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KES</span>
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KSh</span>
                     <Input
                       type="number"
                       className="pl-11 pr-14 tabular-nums"

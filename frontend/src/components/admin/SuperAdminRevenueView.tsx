@@ -39,7 +39,7 @@ import { ACCOUNT_LIFECYCLE_META, type AccountLifecycleState } from '../../../../
 import { downloadReceiptPdf } from '../../lib/receiptPdf';
 
 const formatKes = (value: number | null | undefined) =>
-  `KES ${Math.round(Number(value) || 0).toLocaleString('en-KE')}`;
+  `KSh ${Math.round(Number(value) || 0).toLocaleString('en-KE')}`;
 
 const formatDate = (iso?: string | null) =>
   iso
@@ -409,63 +409,82 @@ export default function SuperAdminRevenueView() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex flex-wrap items-center gap-1">
-                {(
-                  [
-                    { id: 'all', label: 'All origins' },
-                    { id: 'self_registered', label: `Self-registered (${summary.selfRegisteredCount})` },
-                    { id: 'created_by_me', label: `Created by you (${summary.createdByMeCount})` },
-                    { id: 'invited_by_other', label: `Invited by others (${summary.invitedByOtherCount})` },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSourceFilter(item.id)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                      sourceFilter === item.id
-                        ? 'bg-violet-600 text-white'
-                        : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-white/[0.06] dark:text-zinc-300'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
+            <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+              <select
+                aria-label="Filter by origin"
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value as any)}
+                className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-800 outline-none focus:border-zinc-900 dark:border-white/10 dark:bg-[#181922] dark:text-zinc-200"
+              >
+                <option value="all">All origins</option>
+                <option value="self_registered">Self-registered ({summary.selfRegisteredCount})</option>
+                <option value="created_by_me">Created by you ({summary.createdByMeCount})</option>
+                <option value="invited_by_other">Invited by others ({summary.invitedByOtherCount})</option>
+              </select>
 
-              <span className="hidden h-4 w-px bg-zinc-200 dark:bg-white/10 sm:inline-block" />
-
-              <div className="flex flex-wrap items-center gap-1">
-                {(
-                  [
-                    { id: 'all', label: 'All roles' },
-                    { id: 'landlord', label: `Landlord (${summary.roleCounts.landlord})` },
-                    { id: 'property_manager', label: `Property Manager (${summary.roleCounts.property_manager})` },
-                    { id: 'tenant', label: `Tenant (${summary.roleCounts.tenant})` },
-                    { id: 'caretaker', label: `Caretaker (${summary.roleCounts.caretaker})` },
-                    { id: 'hunter', label: `Hunter (${summary.roleCounts.hunter})` },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setRoleFilter(item.id)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                      roleFilter === item.id
-                        ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
-                        : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-white/[0.06] dark:text-zinc-300'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
+              <select
+                aria-label="Filter by role"
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value as any)}
+                className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-800 outline-none focus:border-zinc-900 dark:border-white/10 dark:bg-[#181922] dark:text-zinc-200"
+              >
+                <option value="all">All roles</option>
+                <option value="landlord">Landlord ({summary.roleCounts.landlord})</option>
+                <option value="property_manager">Property Manager ({summary.roleCounts.property_manager})</option>
+                <option value="tenant">Tenant ({summary.roleCounts.tenant})</option>
+                <option value="caretaker">Caretaker ({summary.roleCounts.caretaker})</option>
+                <option value="hunter">Hunter ({summary.roleCounts.hunter})</option>
+              </select>
             </div>
           </CardHeader>
 
           <CardContent className="p-0">
-            <div className="overflow-x-auto">
+            {/* Mobile stacked cards (<640px): eliminates 709px horizontal table scroll */}
+            <div className="divide-y divide-zinc-100 dark:divide-white/[0.06] sm:hidden">
+              {usersPager.pageItems.map((u) => {
+                const canRemind =
+                  (u.accountType === 'landlord' || u.accountType === 'property_manager') &&
+                  Boolean(u.subscriptionPlan && u.subscriptionPlan !== 'free' && u.subscriptionExpiresAt);
+                const meta = ACCOUNT_LIFECYCLE_META[u.lifecycleState];
+                return (
+                  <div key={u.uid} className="space-y-2 px-4 py-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-zinc-950 dark:text-white">{u.displayName}</p>
+                        <p className="truncate text-[11px] text-zinc-500">{u.email}</p>
+                      </div>
+                      <p className="shrink-0 text-xs font-bold tabular-nums text-zinc-950 dark:text-white">
+                        {u.totalPaidKes > 0 ? formatKes(u.totalPaidKes) : '—'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="secondary">{ACCOUNT_TYPE_LABELS[u.accountType]}</Badge>
+                      <Badge variant={lifecycleBadgeVariant(u.lifecycleState)}>{meta?.shortLabel || u.lifecycleLabel}</Badge>
+                      <Badge variant="outline">{SOURCE_LABELS[u.source]}</Badge>
+                    </div>
+                    {canRemind && (
+                      <div className="pt-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyId === `remind-${u.uid}`}
+                          onClick={() => handleRemind(u)}
+                          className="h-7 gap-1 text-[11px]"
+                        >
+                          <Send className="h-3 w-3" />
+                          {busyId === `remind-${u.uid}` ? 'Sending…' : 'Remind renewal'}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {usersPager.pageItems.length === 0 && (
+                <p className="py-10 text-center text-xs text-zinc-400">No accounts match these filters.</p>
+              )}
+            </div>
+
+            <div className="hidden overflow-x-auto sm:block">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-zinc-50/80 dark:bg-white/[0.02]">
@@ -831,7 +850,52 @@ export default function SuperAdminRevenueView() {
           </CardHeader>
 
           <CardContent className="p-0">
-            <div className="overflow-x-auto">
+            {/* Mobile stacked cards (<640px): eliminates 709px horizontal table scroll */}
+            <div className="divide-y divide-zinc-100 dark:divide-white/[0.06] sm:hidden">
+              {usersPager.pageItems.map((u) => {
+                const canRemind =
+                  (u.accountType === 'landlord' || u.accountType === 'property_manager') &&
+                  Boolean(u.subscriptionPlan && u.subscriptionPlan !== 'free' && u.subscriptionExpiresAt);
+                const meta = ACCOUNT_LIFECYCLE_META[u.lifecycleState];
+                return (
+                  <div key={u.uid} className="space-y-2 px-4 py-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-zinc-950 dark:text-white">{u.displayName}</p>
+                        <p className="truncate text-[11px] text-zinc-500">{u.email}</p>
+                      </div>
+                      <p className="shrink-0 text-xs font-bold tabular-nums text-zinc-950 dark:text-white">
+                        {u.totalPaidKes > 0 ? formatKes(u.totalPaidKes) : '—'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="secondary">{ACCOUNT_TYPE_LABELS[u.accountType]}</Badge>
+                      <Badge variant={lifecycleBadgeVariant(u.lifecycleState)}>{meta?.shortLabel || u.lifecycleLabel}</Badge>
+                      <Badge variant="outline">{SOURCE_LABELS[u.source]}</Badge>
+                    </div>
+                    {canRemind && (
+                      <div className="pt-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyId === `remind-${u.uid}`}
+                          onClick={() => handleRemind(u)}
+                          className="h-7 gap-1 text-[11px]"
+                        >
+                          <Send className="h-3 w-3" />
+                          {busyId === `remind-${u.uid}` ? 'Sending…' : 'Remind renewal'}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {usersPager.pageItems.length === 0 && (
+                <p className="py-10 text-center text-xs text-zinc-400">No accounts match these filters.</p>
+              )}
+            </div>
+
+            <div className="hidden overflow-x-auto sm:block">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-zinc-50/80 dark:bg-white/[0.02]">

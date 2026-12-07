@@ -9,6 +9,7 @@ import {
 } from '../../../shared/depositSettlement.ts';
 import {appBaseUrl, buildAccountPortalUrl} from '../http/config.ts';
 import {buildOfficialReceiptAttachment, sendEmail} from './email.ts';
+import {sendSms} from './sms.ts';
 
 export {sendEmail};
 
@@ -251,6 +252,11 @@ export const notifyRentPaymentSuccess = async ({
       },
     }),
   ];
+
+  // SMS receipt, unless the landlord turned SMS off.
+  if ((landlord as {smsNotificationsEnabled?: boolean}).smsNotificationsEnabled !== false && tenant?.phone) {
+    tasks.push(sendSms(tenant.phone, `MyBoma: ${formattedAmount} received for ${propertyLabel}. Receipt ${receiptNumber}${providerReference ? `, ref ${providerReference}` : ''}. Thank you.`));
+  }
 
   if (propertyManager) {
     tasks.push(

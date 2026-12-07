@@ -1,4 +1,4 @@
-import {and, eq, sql} from 'drizzle-orm';
+import {and, eq, inArray, or, sql} from 'drizzle-orm';
 import {type RequestHandler, type Router} from 'express';
 import multer from 'multer';
 import {fromNodeHeaders} from 'better-auth/node';
@@ -94,7 +94,7 @@ const selfProfileUpdateSchema = z
     mpesaAccountType: z.enum(['phone', 'paybill', 'till']).nullable().optional(),
     mpesaPaybillNumber: z.string().max(24).nullable().optional(),
     mpesaPaybillAccount: z.string().max(60).nullable().optional(),
-    mpesaTillNumber: z.string().max(24).nullable().optional(),
+    mpesaTillNumber: z.string().regex(/^\d{0,24}$/).nullable().optional(),
     rentOnlineCheckoutEnabled: z.boolean().optional(),
     onboardingTourVersion: z.string().max(40).nullable().optional(),
   })
@@ -161,29 +161,82 @@ export function registerUserRoutes(bffRouter: Router) {
     }),
   );
 
-  /** Private documents: the uploader, a super admin, or a platform admin of the uploader's
-   * platform. Short private cache only — never shared/CDN cached. */
+  /** Private documents: the uploader, their landlord/agency/property manager, a platform
+   * admin of their platform, a staff admin, or a super admin. Short private cache only. */
   bffRouter.get(
     '/files/*',
     requireAuth,
     asyncHandler(async (req, res) => {
-      const key = (req.params as unknown as string[])[0];
-      if (!key || key.includes('..') || key.split('/')[1] !== 'private') {
+      const rawKey = (req.params as unknown as string[])[0] || '';
+      const normalized = rawKey.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+/, '');
+      const segments = normalized.split('/');
+      if (!normalized || segments.length < 3 || segments.some((s) => !s || s === '.' || s === '..') || segments[1] !== 'private') {
         res.status(404).json({error: 'Not found'});
         return;
       }
-      const ownerUid = key.split('/')[0];
+      const ownerUid = segments[0];
+      if (!uuidSchema.safeParse(ownerUid).success) {
+        res.status(404).json({error: 'Not found'});
+        return;
+      }
       const actor = req.impersonator ?? req.profile!;
       let allowed = actor.uid === ownerUid || Boolean(actor.isSuperAdmin);
-      if (!allowed && actor.isAdmin && actor.platformId) {
-        const owner = await db.query.users.findFirst({where: eq(schema.users.uid, ownerUid), columns: {platformId: true}});
-        allowed = owner?.platformId === actor.platformId;
+      if (!allowed && actor.isAdmin && !actor.platformId) {
+        // Global staff admin
+        allowed = true;
+      }
+      if (!allowed) {
+        const owner = await db.query.users.findFirst({
+          where: eq(schema.users.uid, ownerUid),
+          columns: {uid: true, email: true, platformId: true, managedByAdminId: true, invitedByUserId: true},
+        });
+        if (owner) {
+          if (actor.isAdmin && actor.platformId && owner.platformId === actor.platformId) {
+            allowed = true;
+          } else if (owner.managedByAdminId === actor.uid || owner.invitedByUserId === actor.uid) {
+            allowed = true;
+          } else {
+            // Landlord / Agency / Property Manager viewing receipts uploaded by their tenant or managed landlord
+            const managedLandlords = isAgencyAdmin(actor)
+              ? (
+                  await db
+                    .select({uid: schema.users.uid})
+                    .from(schema.users)
+                    .where(eq(schema.users.managedByAdminId, actor.uid))
+                ).map((row) => row.uid)
+              : [];
+            const landlordIds = [actor.uid, ...managedLandlords];
+            const ownerEmail = owner.email.toLowerCase();
+            const tenancy = await db.query.properties.findFirst({
+              where: and(
+                inArray(schema.properties.landlordId, landlordIds),
+                or(
+                  sql`lower(coalesce(${schema.properties.tenantId}, '')) = ${ownerEmail}`,
+                  eq(schema.properties.tenantId, owner.uid),
+                ),
+              ),
+              columns: {id: true},
+            });
+            if (tenancy) {
+              allowed = true;
+            } else {
+              const lease = await db.query.leases.findFirst({
+                where: and(
+                  inArray(schema.leases.landlordId, landlordIds),
+                  or(eq(schema.leases.tenantUserId, owner.uid), sql`lower(${schema.leases.tenantEmail}) = ${ownerEmail}`),
+                ),
+                columns: {id: true},
+              });
+              if (lease) allowed = true;
+            }
+          }
+        }
       }
       if (!allowed) {
         res.status(404).json({error: 'Not found'});
         return;
       }
-      await streamStoredObject(key, res, 'private, max-age=300');
+      await streamStoredObject(normalized, res, 'private, max-age=300');
     }),
   );
 
@@ -410,11 +463,7 @@ export function registerUserRoutes(bffRouter: Router) {
     inviteSendLimiter,
     validateBody(provisionUserSchema),
     asyncHandler(async (req, res) => {
-      await handleProvisionUser(req, res, isAgencyAdmin(req.profile!));
-      if (res.statusCode < 300) {
-        const body = req.validatedBody as {email: string; role: string};
-        await recordAudit(req.profile!, 'USER_PROVISION', 'user', body.email, {role: body.role});
-      }
+      await handleProvisionUser(req, res, isAgencyAdmin(req.profile!), recordAudit);
     }),
   );
 
@@ -424,10 +473,7 @@ export function registerUserRoutes(bffRouter: Router) {
     requireAdmin,
     validateBody(suspendUserSchema),
     asyncHandler(async (req, res) => {
-      await handleSuspendUser(req, res);
-      if (res.statusCode < 300) {
-        await recordAudit(req.profile!, 'USER_STATUS_CHANGE', 'user', req.params.uid, req.validatedBody as Record<string, unknown>);
-      }
+      await handleSuspendUser(req, res, recordAudit);
     }),
   );
 
@@ -436,8 +482,7 @@ export function registerUserRoutes(bffRouter: Router) {
     requireAuth,
     requireAdmin,
     asyncHandler(async (req, res) => {
-      await handleDeleteUser(req, res);
-      if (res.statusCode < 300) await recordAudit(req.profile!, 'USER_DELETE', 'user', req.params.uid);
+      await handleDeleteUser(req, res, recordAudit);
     }),
   );
 

@@ -115,6 +115,7 @@ export default function SuperAdminPlansView() {
   const [form, setForm] = useState<PlanFormState>(() => emptyForm(50));
   const [saving, setSaving] = useState(false);
   const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
+  const [deleteConfirmPlan, setDeleteConfirmPlan] = useState<DynamicSubscriptionPlan | null>(null);
 
   const { data: plans = [], isPending, isError, refetch } = useQuery({
     queryKey: ['admin', 'plans'],
@@ -245,13 +246,19 @@ export default function SuperAdminPlansView() {
     }
   };
 
-  const handleDelete = async (plan: DynamicSubscriptionPlan) => {
+  const handleDelete = (plan: DynamicSubscriptionPlan) => {
     if (plan.isSystem || plan.id === 'free') return;
-    if (!window.confirm(`Permanently delete the "${plan.label}" plan?`)) return;
+    setDeleteConfirmPlan(plan);
+  };
+
+  const confirmDeletePlan = async () => {
+    const plan = deleteConfirmPlan;
+    if (!plan) return;
     setBusyPlanId(plan.id);
     try {
       await deleteAdminSubscriptionPlan(plan.id);
       toast.success(`Deleted "${plan.label}".`);
+      setDeleteConfirmPlan(null);
       await invalidateAllPlanQueries();
     } catch (err: any) {
       toast.error(err?.message || 'Could not delete plan.');
@@ -397,7 +404,7 @@ export default function SuperAdminPlansView() {
                   <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-800/40">
                     <div className="flex items-baseline justify-between">
                       <span className="text-xl font-extrabold tabular-nums text-zinc-950 dark:text-white">
-                        {plan.monthlyPriceKes === 0 ? 'KES 0 (Free)' : formatPlanPrice(plan.monthlyPriceKes)}
+                        {plan.monthlyPriceKes === 0 ? 'KSh 0 (Free)' : formatPlanPrice(plan.monthlyPriceKes)}
                       </span>
                       {plan.monthlyPriceKes > 0 && <span className="text-xs text-zinc-500">/ month</span>}
                     </div>
@@ -582,11 +589,11 @@ export default function SuperAdminPlansView() {
             {/* Pricing */}
             <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 space-y-3 dark:border-zinc-800 dark:bg-zinc-800/30">
               <p className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
-                Prepaid Pricing (KES)
+                Prepaid Pricing (KSh)
               </p>
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-zinc-600 dark:text-zinc-300">Monthly (KES) *</label>
+                  <label className="text-xs font-medium text-zinc-600 dark:text-zinc-300">Monthly (KSh) *</label>
                   <Input
                     type="number"
                     min={0}
@@ -757,6 +764,32 @@ export default function SuperAdminPlansView() {
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(deleteConfirmPlan)} onOpenChange={(next) => !busyPlanId && !next && setDeleteConfirmPlan(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete plan</DialogTitle>
+            <DialogDescription>
+              Permanently delete the &ldquo;{deleteConfirmPlan?.label}&rdquo; plan? Existing subscribers keep their access until their prepaid period ends, and new signups won&apos;t see this tier.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button type="button" variant="ghost" onClick={() => setDeleteConfirmPlan(null)} disabled={Boolean(busyPlanId)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={confirmDeletePlan}
+              disabled={Boolean(busyPlanId)}
+              className="gap-2"
+            >
+              {busyPlanId && <Loader2 className="h-4 w-4 animate-spin" />}
+              Delete plan
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

@@ -78,16 +78,10 @@ type AdminScope =
 async function resolveAdminScope(actor: ReturnType<typeof toActor>): Promise<AdminScope> {
   if (isSuperAdmin(actor)) return {mode: 'superadmin'};
   if (actor.isAdmin) {
+    // Security (HIGH-03): Any platform admin attached to a platformId stays strictly inside that
+    // platform (never escalating to global staff_admin if platforms.ownerEmail is null).
     if (actor.platformId) {
-      const platform = await withSystemAccess(() =>
-        db.query.platforms.findFirst({
-          where: eq(schema.platforms.id, actor.platformId!),
-          columns: {id: true, ownerEmail: true},
-        }),
-      );
-      if (platform?.ownerEmail) {
-        return {mode: 'white_label_platform', platformId: platform.id};
-      }
+      return {mode: 'white_label_platform', platformId: actor.platformId};
     }
     return {mode: 'staff_admin'};
   }
@@ -102,9 +96,9 @@ async function resolveAdminScope(actor: ReturnType<typeof toActor>): Promise<Adm
 async function getInvitedEmailsForOwners(ownerIds: string[]): Promise<string[]> {
   if (ownerIds.length === 0) return [];
   const rows = await db
-    .select({email: schema.invitations.email})
-    .from(schema.invitations)
-    .where(inArray(schema.invitations.landlordId, ownerIds));
+    .select({email: schema.users.email})
+    .from(schema.users)
+    .where(inArray(schema.users.invitedByUserId, ownerIds));
   return [...new Set(rows.map((r) => r.email.trim().toLowerCase()).filter(Boolean))];
 }
 
@@ -368,7 +362,7 @@ export function registerAdminRoutes(bffRouter: Router) {
 
       const rows = await runScopedRead(async () => {
         let ownerFilter;
-        if (superAdmin) {
+        if (superAdmin && req.query.accountIds !== undefined) {
           const accountIds = parseAccountIdsParam(req.query.accountIds);
           if (accountIds.length === 0) return [];
           ownerFilter = inArray(schema.invitations.landlordId, accountIds);
@@ -451,7 +445,8 @@ export function registerAdminRoutes(bffRouter: Router) {
         let selectedAccountEmails: string[] = [];
         let managedPropertyIds: string[] = [];
 
-        if (superAdmin) {
+        const hasExplicitAccountFilter = superAdmin && req.query.accountIds !== undefined;
+        if (hasExplicitAccountFilter) {
           selectedAccountIds = parseAccountIdsParam(req.query.accountIds);
           if (selectedAccountIds.length === 0) return emptyOverview();
 
@@ -472,11 +467,11 @@ export function registerAdminRoutes(bffRouter: Router) {
           if (selectedAccountIds.length === 0) return emptyOverview();
         }
 
-        const isOwnerScoped = scope.mode === 'superadmin' || scope.mode === 'agency_manager';
+        const isOwnerScoped = hasExplicitAccountFilter || scope.mode === 'agency_manager';
         let targetIds: string[] = [];
         let invitedEmails: string[] = [];
 
-        if (scope.mode === 'superadmin') {
+        if (hasExplicitAccountFilter) {
           targetIds = selectedAccountIds;
           invitedEmails = await getInvitedEmailsForOwners(targetIds);
         } else if (scope.mode === 'agency_manager') {
@@ -510,18 +505,34 @@ export function registerAdminRoutes(bffRouter: Router) {
         const count = sql<number>`count(*)::int`;
 
         const activityWhere = superAdmin
-          ? and(
-              platformWhere(schema.auditLogs.platformId),
-              selectedAccountEmails.length > 0
-                ? or(
-                    inArray(schema.auditLogs.userId, targetIds),
-                    inArray(sql`lower(${schema.auditLogs.userEmail})`, selectedAccountEmails),
-                  )
-                : inArray(schema.auditLogs.userId, targetIds),
-            )
+          ? hasExplicitAccountFilter
+            ? and(
+                platformWhere(schema.auditLogs.platformId),
+                selectedAccountEmails.length > 0
+                  ? or(
+                      inArray(schema.auditLogs.userId, targetIds),
+                      inArray(sql`lower(${schema.auditLogs.userEmail})`, selectedAccountEmails),
+                    )
+                  : inArray(schema.auditLogs.userId, targetIds),
+              )
+            : platformWhere(schema.auditLogs.platformId)
           : scope.mode === 'white_label_platform'
-            ? eq(schema.auditLogs.platformId, scope.platformId)
-            : undefined;
+            ? and(
+                eq(schema.auditLogs.platformId, scope.platformId),
+                sql`(${schema.auditLogs.userId} IS NULL OR ${schema.auditLogs.userId} NOT IN (SELECT uid FROM users WHERE "isSuperAdmin" = true))`,
+              )
+            : scope.mode === 'staff_admin'
+              ? sql`(${schema.auditLogs.userId} IS NULL OR ${schema.auditLogs.userId} NOT IN (SELECT uid FROM users WHERE "isSuperAdmin" = true))`
+              : undefined;
+
+        // Unified Africa/Nairobi month boundaries & deposit-excluded rent expressions (CRIT-09 + HIGH-09)
+        const nairobiToday = sql`(now() AT TIME ZONE 'Africa/Nairobi')::date`;
+        const nairobiThisMonthStart = sql`date_trunc('month', now() AT TIME ZONE 'Africa/Nairobi')`;
+        const nairobiLastMonthStart = sql`date_trunc('month', now() AT TIME ZONE 'Africa/Nairobi') - interval '1 month'`;
+        const nairobiSixMonthStart = sql`date_trunc('month', now() AT TIME ZONE 'Africa/Nairobi') - interval '5 months'`;
+        const paidAtNairobi = sql`(${schema.rentPayments.paidAt} AT TIME ZONE 'Africa/Nairobi')`;
+        const netCollectedExpr = sql`CASE WHEN coalesce(${schema.rentPayments.invoiceType}, 'rent') = 'deposit' THEN 0 ELSE greatest(0, coalesce(${schema.rentPayments.amountPaid}, 0) - least(coalesce(${schema.rentPayments.depositPortion}, 0), coalesce(${schema.rentPayments.amountPaid}, 0))) END`;
+        const unpaidBalanceExpr = sql`greatest(0, ${schema.rentPayments.amount} - coalesce(${schema.rentPayments.amountPaid}, 0))`;
 
         const [usersByRole, invitesPending, propertyRows, moneyRows, collectionsByMonth, signupsByMonth, maintenanceRows, activity] =
           await Promise.all([
@@ -542,32 +553,32 @@ export function registerAdminRoutes(bffRouter: Router) {
               .groupBy(schema.properties.type, schema.properties.status),
             db
               .select({
-                collectedThisMonth: sql<string>`coalesce(sum(${schema.rentPayments.amount}) filter (where ${schema.rentPayments.status} = 'paid' and ${schema.rentPayments.paidAt} >= date_trunc('month', now())), 0)`,
-                collectedLastMonth: sql<string>`coalesce(sum(${schema.rentPayments.amount}) filter (where ${schema.rentPayments.status} = 'paid' and ${schema.rentPayments.paidAt} >= date_trunc('month', now()) - interval '1 month' and ${schema.rentPayments.paidAt} < date_trunc('month', now())), 0)`,
-                overdueCount: sql<number>`(count(*) filter (where ${schema.rentPayments.status} = 'overdue' or (${schema.rentPayments.status} = 'pending' and ${schema.rentPayments.dueDate} < current_date)))::int`,
-                overdueAmount: sql<string>`coalesce(sum(${schema.rentPayments.amount}) filter (where ${schema.rentPayments.status} = 'overdue' or (${schema.rentPayments.status} = 'pending' and ${schema.rentPayments.dueDate} < current_date)), 0)`,
-                dueSoonAmount: sql<string>`coalesce(sum(${schema.rentPayments.amount}) filter (where ${schema.rentPayments.status} = 'pending' and ${schema.rentPayments.dueDate} >= current_date), 0)`,
+                collectedThisMonth: sql<string>`coalesce(sum(${netCollectedExpr}) filter (where coalesce(${schema.rentPayments.amountPaid}, 0) > 0 and coalesce(${paidAtNairobi}, ${schema.rentPayments.dueDate}::timestamp) >= ${nairobiThisMonthStart}), 0)`,
+                collectedLastMonth: sql<string>`coalesce(sum(${netCollectedExpr}) filter (where coalesce(${schema.rentPayments.amountPaid}, 0) > 0 and coalesce(${paidAtNairobi}, ${schema.rentPayments.dueDate}::timestamp) >= ${nairobiLastMonthStart} and coalesce(${paidAtNairobi}, ${schema.rentPayments.dueDate}::timestamp) < ${nairobiThisMonthStart}), 0)`,
+                overdueCount: sql<number>`(count(*) filter (where ${schema.rentPayments.status} <> 'paid' and (${schema.rentPayments.status} = 'overdue' or ${schema.rentPayments.dueDate} < ${nairobiToday})))::int`,
+                overdueAmount: sql<string>`coalesce(sum(${unpaidBalanceExpr}) filter (where ${schema.rentPayments.status} <> 'paid' and (${schema.rentPayments.status} = 'overdue' or ${schema.rentPayments.dueDate} < ${nairobiToday})), 0)`,
+                dueSoonAmount: sql<string>`coalesce(sum(${unpaidBalanceExpr}) filter (where ${schema.rentPayments.status} in ('pending', 'verifying') and ${schema.rentPayments.dueDate} >= ${nairobiToday}), 0)`,
               })
               .from(schema.rentPayments)
               .where(scoped(schema.rentPayments.landlordId, schema.rentPayments.platformId, schema.rentPayments.propertyId)),
             db
               .select({
-                month: sql<string>`to_char(date_trunc('month', ${schema.rentPayments.paidAt}), 'YYYY-MM')`,
-                amount: sql<string>`sum(${schema.rentPayments.amount})`,
+                month: sql<string>`to_char(date_trunc('month', coalesce(${paidAtNairobi}, ${schema.rentPayments.dueDate}::timestamp)), 'YYYY-MM')`,
+                amount: sql<string>`sum(${netCollectedExpr})`,
               })
               .from(schema.rentPayments)
               .where(
                 and(
                   scoped(schema.rentPayments.landlordId, schema.rentPayments.platformId, schema.rentPayments.propertyId),
-                  eq(schema.rentPayments.status, 'paid'),
-                  sql`${schema.rentPayments.paidAt} >= date_trunc('month', now()) - interval '5 months'`,
+                  sql`coalesce(${schema.rentPayments.amountPaid}, 0) > 0`,
+                  sql`coalesce(${paidAtNairobi}, ${schema.rentPayments.dueDate}::timestamp) >= ${nairobiSixMonthStart}`,
                 ),
               )
               .groupBy(sql`1`),
             db
-              .select({month: sql<string>`to_char(date_trunc('month', ${schema.users.createdAt}), 'YYYY-MM')`, n: count})
+              .select({month: sql<string>`to_char(date_trunc('month', ${schema.users.createdAt} AT TIME ZONE 'Africa/Nairobi'), 'YYYY-MM')`, n: count})
               .from(schema.users)
-              .where(and(userWhere, sql`${schema.users.createdAt} >= date_trunc('month', now()) - interval '5 months'`))
+              .where(and(userWhere, sql`(${schema.users.createdAt} AT TIME ZONE 'Africa/Nairobi') >= ${nairobiSixMonthStart}`))
               .groupBy(sql`1`),
             db
               .select({status: schema.maintenanceRequests.status, n: count})
@@ -686,9 +697,11 @@ export function registerAdminRoutes(bffRouter: Router) {
         return;
       }
 
-      // Checked against the account as it is today: passing the *new* flags made canWriteUser
-      // treat "promote to super admin" as "edit an existing super admin" and always refuse.
-      if (!canWriteUser(actor, {uid: target.uid, platformId: target.platformId, isAdmin: target.isAdmin, isSuperAdmin: target.isSuperAdmin, role: target.role})) {
+      const isStaffAdmin = Boolean(actor.isAdmin && !actor.isSuperAdmin && !actor.platformId);
+      if (
+        !isStaffAdmin &&
+        !canWriteUser(actor, {uid: target.uid, platformId: target.platformId, isAdmin: target.isAdmin, isSuperAdmin: target.isSuperAdmin, role: target.role})
+      ) {
         res.status(403).json({error: 'Forbidden'});
         return;
       }
@@ -720,7 +733,8 @@ export function registerAdminRoutes(bffRouter: Router) {
         res.status(404).json({error: 'Not found'});
         return;
       }
-      if (!canAdministerBuilding(actor, building) && !(await isAgencyManagerOfLandlord(actor, building.landlordId))) {
+      const isStaffAdmin = Boolean(actor.isAdmin && !actor.isSuperAdmin && !actor.platformId);
+      if (!isStaffAdmin && !canAdministerBuilding(actor, building) && !(await isAgencyManagerOfLandlord(actor, building.landlordId))) {
         res.status(403).json({error: 'Forbidden'});
         return;
       }
@@ -760,15 +774,33 @@ export function registerAdminRoutes(bffRouter: Router) {
       const [platform] = await db
         .insert(schema.platforms)
         .values({name: body.name, slug: body.slug, ownerEmail})
+        .onConflictDoNothing({target: schema.platforms.slug})
         .returning();
+      if (!platform) {
+        res.status(409).json({error: 'This platform slug is already in use.'});
+        return;
+      }
 
       await db
         .insert(schema.invitations)
-        .values({email: ownerEmail, displayName: `${body.name} Owner`, role: 'admin', platformId: platform.id})
+        .values({email: ownerEmail, displayName: `${body.name} Owner`, role: 'admin', platformId: platform.id, landlordId: req.profile!.uid})
         .onConflictDoUpdate({
           target: schema.invitations.email,
-          set: {displayName: `${body.name} Owner`, role: 'admin', platformId: platform.id},
+          set: {displayName: `${body.name} Owner`, role: 'admin', platformId: platform.id, landlordId: req.profile!.uid},
         });
+
+      // Actually email the new platform owner their 7-day setup link (P2 #11)
+      await createAndSendInvite({
+        email: ownerEmail,
+        role: 'admin',
+        platformId: platform.id,
+        landlordId: req.profile!.uid,
+        invitedBy: req.profile!.uid,
+        invitedByName: req.profile!.displayName || 'MyBoma',
+        displayName: `${body.name} Owner`,
+        phone: null,
+        profile: {},
+      }).catch((err) => console.error('[Platform Invite] Email failed:', err));
 
       res.status(201).json(platform);
     }),
@@ -1011,7 +1043,7 @@ export function registerAdminRoutes(bffRouter: Router) {
       const prevMonthDate = new Date(Date.UTC(Number(todayIso.slice(0, 4)), Number(todayIso.slice(5, 7)) - 2, 1));
       const lastMonthKey = `${prevMonthDate.getUTCFullYear()}-${String(prevMonthDate.getUTCMonth() + 1).padStart(2, '0')}`;
 
-      const [allUsers, allAuthUsers, allInvitations, allSubPayments] = await Promise.all([
+      const [allUsers, allAuthUsers, allInvitations, allSubPayments, confirmedPerUserRows, confirmedTotalsRows] = await Promise.all([
         db
           .select({
             uid: schema.users.uid,
@@ -1058,6 +1090,31 @@ export function registerAdminRoutes(bffRouter: Router) {
           .from(schema.landlordSubscriptionPayments)
           .orderBy(desc(schema.landlordSubscriptionPayments.createdAt))
           .limit(500),
+        // Unbounded SQL aggregations so lifetime Superadmin revenue NEVER truncates after 500 rows (HIGH-08).
+        db
+          .select({
+            landlordId: schema.landlordSubscriptionPayments.landlordId,
+            total: sql<string>`coalesce(sum(${schema.landlordSubscriptionPayments.amount}), 0)`,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(schema.landlordSubscriptionPayments)
+          .where(eq(schema.landlordSubscriptionPayments.status, 'confirmed'))
+          .groupBy(schema.landlordSubscriptionPayments.landlordId),
+        db
+          .select({
+            plan: schema.landlordSubscriptionPayments.plan,
+            landlordId: schema.landlordSubscriptionPayments.landlordId,
+            monthKey: sql<string>`to_char(${schema.landlordSubscriptionPayments.createdAt} AT TIME ZONE 'Africa/Nairobi', 'YYYY-MM')`,
+            total: sql<string>`coalesce(sum(${schema.landlordSubscriptionPayments.amount}), 0)`,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(schema.landlordSubscriptionPayments)
+          .where(eq(schema.landlordSubscriptionPayments.status, 'confirmed'))
+          .groupBy(
+            schema.landlordSubscriptionPayments.plan,
+            schema.landlordSubscriptionPayments.landlordId,
+            sql`to_char(${schema.landlordSubscriptionPayments.createdAt} AT TIME ZONE 'Africa/Nairobi', 'YYYY-MM')`,
+          ),
       ]);
 
       const userByUid = new Map(allUsers.map((u) => [u.uid, u]));
@@ -1067,8 +1124,10 @@ export function registerAdminRoutes(bffRouter: Router) {
         allInvitations.map((inv) => [inv.email.trim().toLowerCase(), inv]),
       );
 
-      // Per-user payment totals (confirmed receipts) + latest incomplete checkout attempt
-      const paidByUser = new Map<string, {total: number; count: number}>();
+      // Per-user lifetime confirmed totals from unbounded SQL aggregation (HIGH-08)
+      const paidByUser = new Map<string, {total: number; count: number}>(
+        confirmedPerUserRows.map((row) => [row.landlordId, {total: Number(row.total) || 0, count: row.count}]),
+      );
       const abandonedCheckoutByUser = new Map<string, {plan: string; planLabel: string; status: string; createdAt: Date}>();
       let totalRevenueKes = 0;
       let landlordRevenueKes = 0;
@@ -1076,6 +1135,21 @@ export function registerAdminRoutes(bffRouter: Router) {
       let thisMonthKes = 0;
       let lastMonthKes = 0;
       let totalConfirmedPayments = 0;
+
+      for (const bucket of confirmedTotalsRows) {
+        const subscriber = userByUid.get(bucket.landlordId);
+        const parsed = parseSubscriptionPlan(bucket.plan);
+        const isPm =
+          parsed?.tier === 'proplus' ||
+          Boolean(subscriber && subscriber.role === 'admin' && !subscriber.isSuperAdmin);
+        const amountNum = Number(bucket.total) || 0;
+        totalRevenueKes += amountNum;
+        totalConfirmedPayments += bucket.count;
+        if (isPm) propertyManagerRevenueKes += amountNum;
+        else landlordRevenueKes += amountNum;
+        if (bucket.monthKey === currentMonthKey) thisMonthKes += amountNum;
+        else if (bucket.monthKey === lastMonthKey) lastMonthKes += amountNum;
+      }
 
       const payments = allSubPayments.map((p) => {
         const subscriber = userByUid.get(p.landlordId);
@@ -1087,19 +1161,7 @@ export function registerAdminRoutes(bffRouter: Router) {
         const amountNum = Number(p.amount) || 0;
         const planLabel = formatSubscriptionPlanLabel(p.plan);
 
-        if (p.status === 'confirmed') {
-          totalRevenueKes += amountNum;
-          totalConfirmedPayments += 1;
-          if (isPm) propertyManagerRevenueKes += amountNum;
-          else landlordRevenueKes += amountNum;
-
-          const monthKey = billingToday(new Date(p.createdAt)).slice(0, 7);
-          if (monthKey === currentMonthKey) thisMonthKes += amountNum;
-          else if (monthKey === lastMonthKey) lastMonthKes += amountNum;
-
-          const prev = paidByUser.get(p.landlordId) ?? {total: 0, count: 0};
-          paidByUser.set(p.landlordId, {total: prev.total + amountNum, count: prev.count + 1});
-        } else if (!abandonedCheckoutByUser.has(p.landlordId)) {
+        if (p.status !== 'confirmed' && !abandonedCheckoutByUser.has(p.landlordId)) {
           abandonedCheckoutByUser.set(p.landlordId, {
             plan: p.plan,
             planLabel,

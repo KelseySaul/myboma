@@ -17,13 +17,12 @@ const ROLE_COLORS: Record<string, string> = {
 export default function ImpersonationBanner({ target, onExit }: ImpersonationBannerProps) {
   return (
     <div
-      className="fixed top-0 left-0 right-0 z-[9999] box-border flex items-center justify-between gap-4 px-4 py-2.5
+      className="sticky top-0 left-0 right-0 z-50 box-border flex items-center justify-between gap-4 px-4 py-2.5
         bg-amber-950/95 backdrop-blur-md border-b border-amber-700/60
         shadow-[0_4px_30px_rgba(245,158,11,0.25)]"
       style={{
         fontFamily: 'Poppins, system-ui, sans-serif',
-        paddingTop: 'var(--sat)',
-        minHeight: 'var(--impersonation-height)',
+        paddingTop: 'max(0.625rem, var(--sat))',
         boxSizing: 'border-box',
       }}
     >

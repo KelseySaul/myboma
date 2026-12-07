@@ -27,6 +27,8 @@ import {
 import { resolveMediaUrl } from '../lib/fileUrl';
 import { queryKeys, useCaretakerDashboard } from '../lib/queries';
 import PhotoCaptureControl from './PhotoCaptureControl';
+import MeterReadingsPanel from './landlord/billing/MeterReadingsPanel';
+import type { Building, Property } from './landlord/types';
 import { ActionButton, EmptyBlock, Field, FilterChips, Panel, SearchInput, StatusPill, inputClass, shortDate, useBusy } from './landlord/ui';
 
 type ReportCategory = 'maintenance' | 'security' | 'cleanliness' | 'utility' | 'tenant_issue' | 'inspection' | 'other';
@@ -222,7 +224,7 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
     }
   };
 
-  const tab = (['repairs', 'reports', 'automations'] as const).includes(activeTab as any) ? activeTab : 'dashboard';
+  const tab = (['repairs', 'reports', 'meters', 'automations'] as const).includes(activeTab as any) ? activeTab : 'dashboard';
   const firstName = profile.displayName?.split(' ')[0] || 'Caretaker';
 
   if (isPending && !data) {
@@ -308,7 +310,15 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
                           {propertyLabel(req.propertyId) || 'Unit'} · {req.tenantName || req.tenantEmail || 'Tenant'} · {shortDate(req.createdAt)}
                         </p>
                       </div>
-                      <ActionButton size="sm" variant="secondary" onClick={() => setActiveTab('repairs')}>
+                      <ActionButton
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setRepairFilter('all');
+                          setRepairSearch(req.title || '');
+                          setActiveTab('repairs');
+                        }}
+                      >
                         Respond
                       </ActionButton>
                     </li>
@@ -430,7 +440,17 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
                               {propertyLabel(request.propertyId) || 'Unit'}
                               {' · '}
                               {request.tenantName || request.tenantEmail || 'Tenant'}
-                              {request.tenantPhone ? ` (${request.tenantPhone})` : ''}
+                              {request.tenantPhone && (
+                                <>
+                                  {' · '}
+                                  <a
+                                    href={`tel:${request.tenantPhone.replace(/[^\d+]/g, '')}`}
+                                    className="font-medium text-zinc-800 underline underline-offset-2 hover:text-zinc-950 dark:text-zinc-200"
+                                  >
+                                    {request.tenantPhone}
+                                  </a>
+                                </>
+                              )}
                               {' · '}
                               {shortDate(request.createdAt)}
                             </p>
@@ -454,6 +474,16 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
                                 onClick={() => handleRespond(request, 'in-progress')}
                               >
                                 Start work
+                              </ActionButton>
+                            )}
+                            {request.status === 'in-progress' && (
+                              <ActionButton
+                                size="sm"
+                                variant="secondary"
+                                loading={isBusy(`req-${request.id}`)}
+                                onClick={() => handleRespond(request, 'in-progress')}
+                              >
+                                Save note
                               </ActionButton>
                             )}
                             {request.status !== 'resolved' ? (
@@ -584,6 +614,26 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
               </>
             )}
           </Panel>
+        </div>
+      )}
+
+      {tab === 'meters' && (
+        <div className="space-y-5">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-zinc-950 dark:text-white sm:text-2xl">Meter readings</h1>
+            <p className="text-xs text-zinc-500 sm:text-sm">Read each unit's meter and enter it here. The landlord's rate is applied and the tenant is billed automatically.</p>
+          </div>
+          <MeterReadingsPanel
+            properties={properties as Property[]}
+            buildings={buildings as Building[]}
+            propertyName={(id) => propertyLabel(id) ?? 'Unit'}
+            tenantName={(ref) => {
+              const lower = String(ref || '').toLowerCase();
+              const match = requests.find((r: any) => String(r.tenantEmail || '').toLowerCase() === lower);
+              return match?.tenantName || (lower.includes('@') ? lower.split('@')[0] : ref || 'Tenant');
+            }}
+            onChanged={refresh}
+          />
         </div>
       )}
 

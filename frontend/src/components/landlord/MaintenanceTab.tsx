@@ -12,7 +12,7 @@ interface MaintenanceTabProps {
   propertyName: (id: string) => string;
   tenantName: (emailOrId: string) => string;
   isBusy: (key: string) => boolean;
-  onStatusChange: (request: MaintenanceRequest, status: RequestStatus) => void;
+  onStatusChange: (request: MaintenanceRequest, status: RequestStatus, resolutionNotes?: string) => void;
   onUpgrade: () => void;
 }
 
@@ -21,6 +21,7 @@ const PRIORITY_ORDER = { urgent: 0, high: 1, medium: 2, low: 3 } as const;
 export default function MaintenanceTab({ enabled, requests, propertyName, tenantName, isBusy, onStatusChange, onUpgrade }: MaintenanceTabProps) {
   const [filter, setFilter] = useState<Filter>('open');
   const [search, setSearch] = useState('');
+  const [notesById, setNotesById] = useState<Record<string, string>>({});
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -73,42 +74,67 @@ export default function MaintenanceTab({ enabled, requests, propertyName, tenant
         ) : (
           <>
             <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {pageItems.map((request) => (
-                <li key={request.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-semibold text-zinc-950 dark:text-white">{request.title}</p>
-                      <StatusPill status={request.status} />
-                      {(request.priority === 'urgent' || request.priority === 'high') && <StatusPill status={request.priority} />}
+              {pageItems.map((request) => {
+                const noteDraft = notesById[request.id] ?? request.resolutionNotes ?? '';
+                const noteChanged = noteDraft.trim() !== (request.resolutionNotes ?? '').trim();
+                return (
+                  <li key={request.id} className="space-y-3 px-5 py-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-zinc-950 dark:text-white">{request.title}</p>
+                          <StatusPill status={request.status} />
+                          {(request.priority === 'urgent' || request.priority === 'high') && <StatusPill status={request.priority} />}
+                        </div>
+                        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-300">{request.description}</p>
+                        {request.resolutionNotes && (
+                          <p className="mt-1.5 rounded-lg bg-violet-50/80 px-2.5 py-1.5 text-xs text-violet-900 dark:bg-violet-500/15 dark:text-violet-200">
+                            <span className="font-semibold">Update note:</span> {request.resolutionNotes}
+                          </p>
+                        )}
+                        <p className="mt-1 text-xs text-zinc-500">
+                          {propertyName(request.propertyId)} · {tenantName(request.tenantId)} · {shortDate(request.createdAt)}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap gap-2">
+                        {request.status === 'pending' && (
+                          <ActionButton size="sm" variant="secondary" loading={isBusy(`req-${request.id}`)} onClick={() => onStatusChange(request, 'in-progress', noteDraft)}>
+                            Start work
+                          </ActionButton>
+                        )}
+                        {request.status !== 'resolved' ? (
+                          <ActionButton size="sm" loading={isBusy(`req-${request.id}`)} onClick={() => onStatusChange(request, 'resolved', noteDraft)}>
+                            Mark fixed
+                          </ActionButton>
+                        ) : (
+                          <ActionButton size="sm" variant="ghost" loading={isBusy(`req-${request.id}`)} onClick={() => onStatusChange(request, 'in-progress', noteDraft)}>
+                            Reopen
+                          </ActionButton>
+                        )}
+                      </div>
                     </div>
-                    <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-300">{request.description}</p>
-                    {request.resolutionNotes && (
-                      <p className="mt-1.5 rounded-lg bg-violet-50/80 px-2.5 py-1.5 text-xs text-violet-900 dark:bg-violet-500/15 dark:text-violet-200">
-                        <span className="font-semibold">Update note:</span> {request.resolutionNotes}
-                      </p>
-                    )}
-                    <p className="mt-1 text-xs text-zinc-500">
-                      {propertyName(request.propertyId)} · {tenantName(request.tenantId)} · {shortDate(request.createdAt)}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 gap-2">
-                    {request.status === 'pending' && (
-                      <ActionButton size="sm" variant="secondary" loading={isBusy(`req-${request.id}`)} onClick={() => onStatusChange(request, 'in-progress')}>
-                        Start work
-                      </ActionButton>
-                    )}
-                    {request.status !== 'resolved' ? (
-                      <ActionButton size="sm" loading={isBusy(`req-${request.id}`)} onClick={() => onStatusChange(request, 'resolved')}>
-                        Mark fixed
-                      </ActionButton>
-                    ) : (
-                      <ActionButton size="sm" variant="ghost" loading={isBusy(`req-${request.id}`)} onClick={() => onStatusChange(request, 'in-progress')}>
-                        Reopen
-                      </ActionButton>
-                    )}
-                  </div>
-                </li>
-              ))}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <input
+                        type="text"
+                        value={noteDraft}
+                        onChange={(e) => setNotesById((prev) => ({ ...prev, [request.id]: e.target.value }))}
+                        placeholder="Add an update note for the tenant (e.g. Plumber scheduled for Tuesday 10am)…"
+                        className="h-9 flex-1 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3 text-xs text-zinc-900 outline-none focus:border-zinc-900 focus:bg-white dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                      />
+                      {noteChanged && (
+                        <ActionButton
+                          size="sm"
+                          variant="secondary"
+                          loading={isBusy(`req-${request.id}`)}
+                          onClick={() => onStatusChange(request, request.status, noteDraft)}
+                        >
+                          Save note
+                        </ActionButton>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
             <div className="px-5 pb-4"><Pagination {...pager} onPageChange={pager.setPage} label="requests" /></div>
           </>

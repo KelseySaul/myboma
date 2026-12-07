@@ -30,6 +30,9 @@ import {registerUserRoutes} from './server/routes/users.ts';
 import {registerTenantRoutes} from './server/routes/tenant.ts';
 import {registerHunterRoutes} from './server/routes/hunter.ts';
 import {registerLandlordRoutes} from './server/routes/landlord.ts';
+import {registerBillingRoutes} from './server/routes/billing.ts';
+import {registerReportRoutes} from './server/routes/reports.ts';
+import {registerAgencyRoutes} from './server/routes/agency.ts';
 import {registerAdminRoutes} from './server/routes/admin.ts';
 import {registerPaymentRoutes} from './server/routes/payments.ts';
 import {registerCaretakerRoutes} from './server/routes/caretaker.ts';
@@ -183,12 +186,52 @@ registerInviteRoutes(app);
 const bffRouter = express.Router();
 bffRouter.use(authLimiter, writeLimiter);
 
+// Centralized UUID parameter & query validation so malformed IDs return 400 instead of Postgres 22P02 500s.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+for (const paramName of ['uid', 'leaseId', 'paymentId'] as const) {
+  bffRouter.param(paramName, (_req, res, next, value) => {
+    if (typeof value !== 'string' || !UUID_RE.test(value)) {
+      res.status(400).json({error: `Invalid ${paramName}`});
+      return;
+    }
+    next();
+  });
+}
+bffRouter.param('id', (req, res, next, value) => {
+  // Plan IDs are human slugs (e.g. 'starter', 'pro', 'proplus'), not UUIDs.
+  if (req.path.startsWith('/admin/plans/')) {
+    next();
+    return;
+  }
+  if (typeof value !== 'string' || !UUID_RE.test(value)) {
+    res.status(400).json({error: 'Invalid id'});
+    return;
+  }
+  next();
+});
+bffRouter.use((req, res, next) => {
+  const platformId = typeof req.query.platformId === 'string' ? req.query.platformId.trim() : '';
+  if (platformId && platformId !== 'all' && platformId !== 'none' && !UUID_RE.test(platformId)) {
+    res.status(400).json({error: 'Invalid platformId'});
+    return;
+  }
+  const userId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+  if (userId && userId !== 'all' && !UUID_RE.test(userId)) {
+    res.status(400).json({error: 'Invalid userId'});
+    return;
+  }
+  next();
+});
+
 // BFF routes, shared by the web and mobile clients. Registration is grouped by area; no two
 // routes in different groups match the same method + path, so group order is not significant.
 registerUserRoutes(bffRouter);
 registerTenantRoutes(bffRouter);
 registerHunterRoutes(bffRouter);
 registerLandlordRoutes(bffRouter);
+registerBillingRoutes(bffRouter);
+registerReportRoutes(bffRouter);
+registerAgencyRoutes(bffRouter);
 registerAdminRoutes(bffRouter);
 registerPaymentRoutes(bffRouter);
 registerCaretakerRoutes(bffRouter);

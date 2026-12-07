@@ -3,6 +3,7 @@ import {withSystemAccess} from '../../db/requestContext.ts';
 import {type Router} from 'express';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
+import {billingToday} from '../../../shared/rentInvoices.ts';
 import {canCreateBooking} from '../../db/authz.ts';
 import {toActor} from '../types.ts';
 import {asyncHandler, getValidatedBody, requireAuth, validateBody} from '../http/middleware.ts';
@@ -13,8 +14,8 @@ const createBookingSchema = z
     propertyId: z.string().uuid(),
     landlordId: z.string().uuid(),
     platformId: z.string().uuid().nullable().optional(),
-    startDate: z.string(),
-    endDate: z.string(),
+    startDate: z.iso.date(),
+    endDate: z.iso.date(),
     totalPrice: z.number().min(0),
   })
   .strict();
@@ -75,6 +76,10 @@ export function registerHunterRoutes(bffRouter: Router) {
         res.status(400).json({error: 'End date must be after start date'});
         return;
       }
+      if (body.startDate < billingToday()) {
+        res.status(400).json({error: 'Choose today or a future check-in date.'});
+        return;
+      }
       // No double-booking: reject any overlap with a pending/confirmed stay.
       // System access: the caller must not SEE other hunters' bookings (RLS), but the
       // availability check has to consider them.
@@ -92,6 +97,11 @@ export function registerHunterRoutes(bffRouter: Router) {
         return;
       }
       const nights = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000));
+      const MAX_SHORT_STAY_NIGHTS = 365;
+      if (property.type === 'bnb' && nights > MAX_SHORT_STAY_NIGHTS) {
+        res.status(400).json({error: `Short-stay bookings cannot exceed ${MAX_SHORT_STAY_NIGHTS} nights.`});
+        return;
+      }
       const totalPrice = property.type === 'bnb' ? Number(property.price) * nights : Number(property.price);
 
       const [booking] = await db

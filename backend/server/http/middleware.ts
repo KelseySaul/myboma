@@ -12,14 +12,17 @@ import {isSuperAdminEmail} from '../../config/superAdmin.ts';
 import {syncSuperAdminFromEnv} from '../adminHandlers.ts';
 import {isFreePlan, parseSubscriptionPlan, SUBSCRIPTION_TIERS} from '../../../shared/landlordSubscription.ts';
 import type {AuthenticatedRequest, UserProfileRecord} from '../types.ts';
+import {uuidSchema} from './schemas.ts';
 
 export type ClientKind = 'web' | 'mobile';
 
-export const asyncHandler =
-  (handler: (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<void>) =>
-  (req: Request, res: Response, next: NextFunction) => {
+export function asyncHandler(
+  handler: (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<void>,
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
     handler(req as AuthenticatedRequest, res, next).catch(next);
   };
+}
 
 export const sanitizeString = (value: string) =>
   value
@@ -176,6 +179,10 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
       res.status(403).json({error: 'Impersonation is read-only. Exit impersonation to make changes.'});
       return;
     }
+    if (!uuidSchema.safeParse(impersonateUid).success) {
+      res.status(400).json({error: 'Invalid impersonation user ID'});
+      return;
+    }
     const target = await db.query.users.findFirst({where: eq(schema.users.uid, impersonateUid)});
     if (!target) {
       res.status(404).json({error: 'Impersonated user not found'});
@@ -189,6 +196,20 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
     profile = target as unknown as UserProfileRecord;
   }
 
+  // Security (HIGH-01): Enforce role boundaries on /landlord/* so tenants and hunters
+  // cannot call landlord-only mutations (e.g. statement-import, expenses, billing setup).
+  const routePath = req.route?.path;
+  if (typeof routePath === 'string' && routePath.startsWith('/landlord/')) {
+    const isAdminOrLandlord = Boolean(profile.isSuperAdmin || profile.isAdmin || profile.role === 'landlord' || profile.role === 'admin');
+    if (!isAdminOrLandlord) {
+      const allowedCaretaker = profile.role === 'caretaker' && routePath === '/landlord/meter-readings';
+      const allowedHunterUpgrade = profile.role === 'hunter' && routePath.startsWith('/landlord/subscription/');
+      if (!allowedCaretaker && !allowedHunterUpgrade) {
+        res.status(403).json({error: 'Landlord access required'});
+        return;
+      }
+    }
+  }
   req.authUser = {id: session.user.id, email: session.user.email};
   req.profile = profile;
   req.clientKind = getClientKind(req);
@@ -266,7 +287,7 @@ export const getValidatedBody = <T>(req: AuthenticatedRequest) => req.validatedB
 const MINUTE = 60 * 1000;
 
 /** Payment providers retry failed callbacks, but never let our own limiter drop them. */
-const isProviderCallback = (req: Request) => /^\/(webhooks\/|payments\/pesapal\/callback)/.test(req.path);
+const isProviderCallback = (req: Request) => /^\/(webhooks\/|hooks\/c2b\/|payments\/pesapal\/callback)/.test(req.path);
 
 export const apiLimiter = limiter('apiLimiter', {
   windowMs: MINUTE,
@@ -369,6 +390,13 @@ export const inviteSendLimiter = limiter('inviteSendLimiter', {
 export const webhookLimiter = limiter('webhookLimiter', {
   windowMs: MINUTE,
   limit: 180,
+  error: 'Webhook rate limit exceeded.',
+});
+
+/** Paybill confirmations: a busy Paybill on the 1st of the month sends far more than STK callbacks. */
+export const paybillLimiter = limiter('paybillLimiter', {
+  windowMs: MINUTE,
+  limit: 1200,
   error: 'Webhook rate limit exceeded.',
 });
 

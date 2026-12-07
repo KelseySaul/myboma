@@ -1,12 +1,11 @@
-import { useState, useEffect, type MouseEvent } from 'react';
+import { useState, useEffect, useMemo, type MouseEvent } from 'react';
 import { toast } from 'sonner';
 import { UserProfile } from '../App';
-import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faSearch, faHome, faBuilding, faHotel, faBookmark, faHeart } from '@fortawesome/free-solid-svg-icons';
-import { Loader2 } from 'lucide-react';
+import { Loader2, MapPin, Search, SlidersHorizontal, Wallet, X } from 'lucide-react';
 import { useAvailableProperties } from '../lib/queries';
 import {
   getLikedPropertyIds,
@@ -15,9 +14,15 @@ import {
   toggleLikedProperty,
   toggleSavedForLater,
 } from '../lib/savedListings';
+import {
+  formatDisplayMoney,
+  isValidPublicListingPrice,
+  normalizeDisplayText,
+  useDisplayCurrency,
+} from '../lib/currency';
 import ListingCard from './listings/ListingCard';
 import ListingDialog from './listings/ListingDialog';
-import { formatKes, priceUnit, type Listing } from './listings/types';
+import { priceUnit, type Listing } from './listings/types';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { resolveMediaUrl } from '../lib/fileUrl';
 import { searchListings } from '../../../shared/listingSearch';
@@ -28,6 +33,8 @@ const PROPERTY_FILTERS = [
   { id: 'commercial', label: 'Commercial', icon: faBuilding },
   { id: 'bnb', label: 'Short stays', icon: faHotel },
 ] as const;
+
+const BUDGET_PRESETS_KES = [15_000, 30_000, 50_000, 100_000, 200_000] as const;
 
 export default function HunterDashboard({
   profile,
@@ -46,8 +53,14 @@ export default function HunterDashboard({
   externalSearchTerm?: string;
   onExternalSearchChange?: (v: string) => void;
 }) {
+  const [currency] = useDisplayCurrency();
   const { data: availableProperties, isPending: loading, error: propertiesError } = useAvailableProperties();
-  const properties = (availableProperties ?? []) as Listing[];
+  // Filter out invalid/test prices (<= 10 KES) so public listings stay clean and trustworthy.
+  const properties = useMemo(
+    () => (Array.isArray(availableProperties) ? (availableProperties as Listing[]) : []).filter((p) => isValidPublicListingPrice(p.price)),
+    [availableProperties],
+  );
+
   useEffect(() => {
     if (propertiesError) console.error('Failed to load available properties:', propertiesError);
   }, [propertiesError]);
@@ -55,6 +68,10 @@ export default function HunterDashboard({
   const [_internalSearchTerm, _setInternalSearchTerm] = useState('');
   const searchTerm = externalSearchTerm !== undefined ? externalSearchTerm : _internalSearchTerm;
   const setSearchTerm = onExternalSearchChange !== undefined ? onExternalSearchChange : _setInternalSearchTerm;
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [locationFilter, setLocationFilter] = useState('all');
+  const [maxBudgetKes, setMaxBudgetKes] = useState<number>(0);
+
   const filterType = activeTab === 'dashboard' || activeTab === 'all' || !activeTab ? 'all' : activeTab;
   const setFilterType = setActiveTab;
   const [selected, setSelected] = useState<Listing | null>(null);
@@ -80,6 +97,17 @@ export default function HunterDashboard({
     };
   }, [profile?.uid]);
 
+  const locationOptions = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const p of properties) {
+      const area = normalizeDisplayText((p.location || '').split(',')[0]);
+      if (!area) continue;
+      const key = area.toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, area);
+    }
+    return [...byKey.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [properties]);
+
   const handleToggleSave = (e: MouseEvent, id: string) => {
     e.stopPropagation();
     const { saved, next } = toggleSavedForLater(id);
@@ -99,20 +127,47 @@ export default function HunterDashboard({
     toast.success(liked ? 'Added to your liked houses' : 'Removed from liked houses');
   };
 
-  const ofType = properties.filter((p) => {
-    if (filterType === 'all') return true;
-    if (filterType === 'saved') return savedIds.has(p.id);
-    if (filterType === 'liked') return likedIds.has(p.id);
-    return p.type === filterType;
-  });
+  const ofType = useMemo(() => {
+    return properties.filter((p) => {
+      if (filterType === 'saved') {
+        if (!savedIds.has(p.id)) return false;
+      } else if (filterType === 'liked') {
+        if (!likedIds.has(p.id)) return false;
+      } else if (filterType !== 'all' && p.type !== filterType) {
+        return false;
+      }
 
-  const filteredProperties = searchTerm.trim()
-    ? searchListings(ofType, searchTerm).map((result) => result.listing)
-    : [...ofType].sort(
-        (a, b) =>
-          Number(likedIds.has(b.id)) - Number(likedIds.has(a.id)) ||
-          Number(savedIds.has(b.id)) - Number(savedIds.has(a.id)),
-      );
+      if (locationFilter !== 'all') {
+        const primaryArea = normalizeDisplayText((p.location || '').split(',')[0]).toLowerCase();
+        const fullLoc = (p.location || '').toLowerCase();
+        if (primaryArea !== locationFilter && !fullLoc.includes(locationFilter)) return false;
+      }
+
+      if (maxBudgetKes > 0 && Number(p.price) > maxBudgetKes) {
+        return false;
+      }
+
+      return true;
+    });
+  }, [properties, filterType, savedIds, likedIds, locationFilter, maxBudgetKes]);
+
+  const filteredProperties = useMemo(() => {
+    return searchTerm.trim()
+      ? searchListings(ofType, searchTerm).map((result) => result.listing)
+      : [...ofType].sort(
+          (a, b) =>
+            Number(likedIds.has(b.id)) - Number(likedIds.has(a.id)) ||
+            Number(savedIds.has(b.id)) - Number(savedIds.has(a.id)),
+        );
+  }, [ofType, searchTerm, likedIds, savedIds]);
+
+  const hasActiveFilters = Boolean(searchTerm.trim() || locationFilter !== 'all' || maxBudgetKes > 0 || filterType !== 'all');
+  const clearAllFilters = () => {
+    setSearchTerm('');
+    setLocationFilter('all');
+    setMaxBudgetKes(0);
+    setFilterType('all');
+  };
 
   // Units in the same building show once on the homepage; Saved/Liked stay per unit.
   type GridItem = { kind: 'unit'; listing: Listing } | { kind: 'building'; key: string; name: string; units: Listing[] };
@@ -131,7 +186,7 @@ export default function HunterDashboard({
         items.push({ kind: 'unit', listing });
       } else if (!placed.has(listing.buildingId!)) {
         placed.add(listing.buildingId!);
-        items.push({ kind: 'building', key: listing.buildingId!, name: listing.buildingName || listing.location, units });
+        items.push({ kind: 'building', key: listing.buildingId!, name: normalizeDisplayText(listing.buildingName || listing.location), units });
       }
     }
     return items;
@@ -139,32 +194,105 @@ export default function HunterDashboard({
 
   const listingsPager = usePagination(gridItems, 12);
 
-  const searchInput = (
-    <div data-tour="hunter-search" className="relative group w-full">
-      <FontAwesomeIcon
-        icon={faSearch}
-        className="absolute left-3.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 group-focus-within:text-slate-900 dark:group-focus-within:text-white transition-colors"
-      />
-      <Input
-        placeholder="Search by area, bedrooms, or budget"
-        className="h-10 pl-9 sm:pl-10 pr-4 rounded-xl text-xs font-medium"
-        value={searchTerm}
-        onChange={(e) => setSearchTerm(e.target.value)}
-      />
+  const filterCount = Number(locationFilter !== 'all') + Number(maxBudgetKes > 0);
+  const segmentedFilterBar = (
+    <div
+      data-tour="hunter-search"
+      className={`grid grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-2xl border border-zinc-200/90 p-2 dark:border-white/10 dark:bg-zinc-900/70 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)_auto] ${
+        variant === 'embedded' ? 'bg-white' : 'bg-zinc-50/70'
+      }`}
+    >
+
+      <div className="relative flex min-w-0 h-11 items-center rounded-xl border border-zinc-200/80 bg-white px-3 transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950">
+        <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+        <input
+          type="search"
+          aria-label="Search listings"
+          placeholder="Keyword, bedrooms, building…"
+          className="h-full min-w-0 w-full bg-transparent text-base sm:text-sm font-medium text-zinc-950 placeholder:text-zinc-400 focus:outline-none dark:text-white"
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+        />
+        {searchTerm && (
+          <button
+            type="button"
+            aria-label="Clear search text"
+            onClick={() => setSearchTerm('')}
+            className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+
+      <button type="button" aria-expanded={filtersOpen} aria-controls="rental-filter-options"
+        onClick={() => setFiltersOpen(open => !open)}
+        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-sm font-semibold sm:hidden">
+        <SlidersHorizontal size={16} /> Filters{filterCount > 0 && ` (${filterCount})`}
+      </button>
+      <div id="rental-filter-options" className={`col-span-2 grid-cols-2 gap-2 sm:contents ${filtersOpen ? 'grid' : 'hidden'}`}>
+
+        <label className="flex min-w-0 h-11 items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 text-xs transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950">
+          <MapPin className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+          <span className="sr-only">Location</span>
+          <select
+            aria-label="Filter by location"
+            value={locationFilter}
+            onChange={(e) => setLocationFilter(e.target.value)}
+            className="h-full min-w-0 w-full cursor-pointer bg-transparent text-xs font-medium text-zinc-900 outline-none dark:text-white [&>option]:bg-white [&>option]:text-zinc-900"
+          >
+            <option value="all">All locations</option>
+            {locationOptions.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex min-w-0 h-11 items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 text-xs transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950 sm:col-span-1">
+          <Wallet className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+          <span className="sr-only">Max budget</span>
+          <select
+            aria-label="Filter by max budget"
+            value={String(maxBudgetKes)}
+            onChange={(e) => setMaxBudgetKes(Number(e.target.value) || 0)}
+            className="h-full min-w-0 w-full cursor-pointer bg-transparent text-xs font-medium text-zinc-900 outline-none dark:text-white [&>option]:bg-white [&>option]:text-zinc-900"
+          >
+            <option value="0">Any budget ({currency})</option>
+            {BUDGET_PRESETS_KES.map((kesAmount) => (
+              <option key={kesAmount} value={String(kesAmount)}>
+                Up to {formatDisplayMoney(kesAmount, currency)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {/* Clear all button when filters active */}
+      {hasActiveFilters && (
+        <button
+          type="button"
+          onClick={clearAllFilters}
+          className="col-span-2 inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 text-xs font-semibold text-white transition hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 sm:col-span-1"
+        >
+          <X className="h-3.5 w-3.5" />
+          Reset
+        </button>
+      )}
     </div>
   );
 
   const filterChips = (
-    <div data-tour="hunter-filters" className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+    <div data-tour="hunter-filters" className="no-scrollbar flex max-w-full gap-1.5 overflow-x-auto pb-0.5">
       {PROPERTY_FILTERS.map((f) => (
         <button
           key={f.id}
           type="button"
           onClick={() => setFilterType(f.id)}
-          className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+          className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
             filterType === f.id
               ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
-              : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
+              : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
           }`}
         >
           <FontAwesomeIcon icon={f.icon} className="h-3 w-3" />
@@ -174,10 +302,10 @@ export default function HunterDashboard({
       <button
         type="button"
         onClick={() => setFilterType('saved')}
-        className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+        className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
           filterType === 'saved'
-            ? 'bg-[#5B21B6] text-white'
-            : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
+            ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+            : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
         }`}
       >
         <FontAwesomeIcon icon={faBookmark} className="h-3 w-3" />
@@ -187,10 +315,10 @@ export default function HunterDashboard({
         <button
           type="button"
           onClick={() => setFilterType('liked')}
-          className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+          className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
             filterType === 'liked'
               ? 'bg-rose-600 text-white'
-              : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
+              : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
           }`}
         >
           <FontAwesomeIcon icon={faHeart} className="h-3 w-3" />
@@ -201,22 +329,24 @@ export default function HunterDashboard({
   );
 
   return (
-    <div className={`db w-full min-w-0 animate-in fade-in duration-300 ${variant === 'embedded' ? 'pb-8' : 'pb-24 sm:pb-8'}`}>
+    <div className={`w-full min-w-0 animate-in fade-in duration-300 ${variant === 'embedded' ? 'bg-white pb-4' : 'db pb-24 sm:pb-8'}`}>
       {variant === 'embedded' ? (
-        <div className="listing-sticky-bar sticky z-20 -mx-2 bg-white/95 px-3 py-3 backdrop-blur-md dark:bg-zinc-950/95 sm:-mx-0 sm:top-0 sm:rounded-2xl sm:border sm:border-zinc-200/80 sm:px-4 sm:py-3.5 dark:sm:border-zinc-800">
-          {searchInput}
-          <div className="mt-2.5">{filterChips}</div>
-          <p className="mt-2 text-xs font-medium text-zinc-400">
-            {loading
-              ? 'Loading homes…'
-              : `${filteredProperties.length} ${filteredProperties.length === 1 ? 'place' : 'places'}${
-                  filterType === 'saved' ? ' saved for later' : filterType === 'liked' ? ' liked' : ''
-                }`}
-          </p>
+        <div className="space-y-3 px-2 sm:px-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {filterChips}
+            <p className="text-xs font-medium text-zinc-500">
+              {loading
+                ? 'Loading spaces…'
+                : `${filteredProperties.length} ${filteredProperties.length === 1 ? 'space' : 'spaces'}${
+                    filterType === 'saved' ? ' saved' : filterType === 'liked' ? ' liked' : ' verified direct'
+                  }`}
+            </p>
+          </div>
+          {segmentedFilterBar}
         </div>
       ) : (
         <div className="border-b border-zinc-200/80 bg-white px-4 py-4 dark:border-white/[0.08] dark:bg-[#181922] sm:px-6 sm:py-6 md:px-8">
-          <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+          <div className="flex flex-col justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                 {filteredProperties.length} {filteredProperties.length === 1 ? 'place' : 'places'} available
@@ -225,21 +355,21 @@ export default function HunterDashboard({
                 Find a place
               </h1>
             </div>
-            <div className="w-full shrink-0 md:w-80">{searchInput}</div>
+            {segmentedFilterBar}
           </div>
           <div className="mt-3">{filterChips}</div>
         </div>
       )}
 
-      <div data-tour="hunter-grid" className={`mt-4 sm:mt-6 ${variant === 'embedded' ? 'px-1 sm:px-4' : 'px-3 sm:px-6 md:px-8'}`}>
+      <div data-tour="hunter-grid" className={`mt-5 sm:mt-7 ${variant === 'embedded' ? 'px-2 sm:px-0' : 'px-3 sm:px-6 md:px-8'}`}>
         {loading ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-24">
+          <div className="flex flex-col items-center justify-center gap-3 py-20">
             <Loader2 className="h-6 w-6 animate-spin text-zinc-400" />
-            <p className="text-xs font-medium text-zinc-400">Loading homes…</p>
+            <p className="text-xs font-medium text-zinc-400">Loading spaces…</p>
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-5 sm:gap-y-8 lg:grid-cols-3 xl:grid-cols-4">
+            <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-5 sm:gap-y-8 lg:grid-cols-3 xl:grid-cols-4">
               {listingsPager.pageItems.map((item) => {
                 if (item.kind === 'unit') {
                   return (
@@ -284,7 +414,7 @@ export default function HunterDashboard({
         )}
 
         {filteredProperties.length === 0 && !loading && (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
+          <div className="flex flex-col items-center justify-center py-16 text-center">
             <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-zinc-100 text-zinc-400 dark:bg-zinc-800">
               <FontAwesomeIcon icon={filterType === 'saved' ? faBookmark : filterType === 'liked' ? faHeart : faSearch} className="h-4 w-4" />
             </div>
@@ -304,11 +434,11 @@ export default function HunterDashboard({
                   Browse all homes
                 </Button>
               </>
-            ) : searchTerm || filterType !== 'all' ? (
+            ) : hasActiveFilters ? (
               <>
-                <h3 className="mb-1 text-base font-bold text-zinc-950 dark:text-white">Nothing matches your search</h3>
-                <p className="max-w-xs text-xs text-zinc-500">Try another area or clear the filters.</p>
-                <Button variant="outline" size="sm" className="mt-4 rounded-xl text-xs font-semibold" onClick={() => { setSearchTerm(''); setFilterType('all'); }}>
+                <h3 className="mb-1 text-base font-bold text-zinc-950 dark:text-white">Nothing matches your filters</h3>
+                <p className="max-w-xs text-xs text-zinc-500">Try a higher budget, another area, or reset the filters.</p>
+                <Button variant="outline" size="sm" className="mt-4 rounded-xl text-xs font-semibold" onClick={clearAllFilters}>
                   Clear filters
                 </Button>
               </>
@@ -327,7 +457,7 @@ export default function HunterDashboard({
           <DialogHeader>
             <DialogTitle>{openGroup?.name}</DialogTitle>
             <DialogDescription>
-              {openGroup?.units.length} units available{openGroup?.units[0]?.location ? ` · ${openGroup.units[0].location}` : ''}. Tap a unit to see photos and request a viewing.
+              {openGroup?.units.length} units available{openGroup?.units[0]?.location ? ` · ${normalizeDisplayText(openGroup.units[0].location)}` : ''}. Tap a unit to see photos and request a viewing.
             </DialogDescription>
           </DialogHeader>
           <ul className="max-h-[60vh] divide-y divide-zinc-100 overflow-auto dark:divide-zinc-800">
@@ -346,12 +476,12 @@ export default function HunterDashboard({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-zinc-950 dark:text-white">
-                      {unit.unitNumber ? `Unit ${unit.unitNumber}` : unit.title}
+                      {unit.unitNumber ? `Unit ${unit.unitNumber}` : normalizeDisplayText(unit.title)}
                     </span>
-                    <span className="block truncate text-xs text-zinc-500">{unit.title}</span>
+                    <span className="block truncate text-xs text-zinc-500">{normalizeDisplayText(unit.title)}</span>
                   </span>
                   <span className="shrink-0 text-sm font-semibold tabular-nums text-zinc-950 dark:text-white">
-                    {formatKes(unit.price)}
+                    {formatDisplayMoney(unit.price, currency)}
                     <span className="text-xs font-normal text-zinc-500">/{priceUnit(unit.type) === 'night' ? 'night' : 'mo'}</span>
                   </span>
                 </button>

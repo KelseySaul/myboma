@@ -21,12 +21,13 @@ import {
   Users,
   Wallet,
   Wrench,
+  Gauge,
   type LucideIcon,
 } from 'lucide-react';
 import type { UserProfile, UserRole } from '../App';
-import { getSubscriptionFeatures } from '../../../shared/landlordSubscription';
+import { getSubscriptionFeatures, type DynamicSubscriptionPlan } from '../../../shared/landlordSubscription';
 import { tenantConfig } from '../config/tenant';
-import { useUnreadCount } from '../lib/queries';
+import { useSubscriptionPlans, useUnreadCount } from '../lib/queries';
 import { resolveMediaUrl } from '../lib/fileUrl';
 import AccountMenu, { roleLabel } from './AccountMenu';
 import { openCommandPalette } from './CommandPalette';
@@ -56,12 +57,17 @@ interface NavSection {
   items: NavItem[];
 }
 
-function getRoleNavSections(role: UserRole, isSuperAdmin?: boolean, profile?: UserProfile): NavSection[] {
+function getRoleNavSections(
+  role: UserRole,
+  isSuperAdmin?: boolean,
+  profile?: UserProfile,
+  livePlans?: DynamicSubscriptionPlan[],
+): NavSection[] {
   const overviewItem: NavItem = { id: 'dashboard', label: 'Overview', icon: LayoutGrid };
 
   switch (role) {
     case 'landlord': {
-      const features = profile ? getSubscriptionFeatures(profile) : { maintenanceHub: true };
+      const features = profile ? getSubscriptionFeatures(profile, livePlans) : { maintenanceHub: true };
       return [
         {
           title: 'Overview',
@@ -102,6 +108,7 @@ function getRoleNavSections(role: UserRole, isSuperAdmin?: boolean, profile?: Us
           items: [
             { id: 'repairs', label: 'Repairs & issues', icon: Wrench },
             { id: 'reports', label: 'Reports to landlord', icon: ClipboardList },
+            { id: 'meters', label: 'Meter readings', icon: Gauge },
           ],
         },
         {
@@ -150,6 +157,7 @@ function getRoleNavSections(role: UserRole, isSuperAdmin?: boolean, profile?: Us
           items: [
             { id: 'finances', label: 'Rent & payments', icon: Wallet },
             { id: 'tenants', label: 'Tenants', icon: UserCheck },
+            { id: 'caretakers', label: 'Caretakers & reports', icon: Users },
             { id: 'maintenance', label: 'Maintenance', icon: Wrench },
             { id: 'automations', label: 'Notifications', icon: Bell },
           ],
@@ -224,7 +232,8 @@ export default function Sidebar({
     });
   };
 
-  const navSections = getRoleNavSections(currentRole, profile.isSuperAdmin, profile);
+  const { data: livePlans } = useSubscriptionPlans();
+  const navSections = getRoleNavSections(currentRole, profile.isSuperAdmin, profile, livePlans);
   const { data: unreadCount = 0 } = useUnreadCount(profile.email);
 
   const handleNavClick = (id: string) => {

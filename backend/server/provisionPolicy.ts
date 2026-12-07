@@ -4,13 +4,16 @@ import type {UserProfileRecord} from './types.ts';
 
 const emailSchema = z.string().email().max(320);
 const passwordSchema = z.string().min(8).max(128);
-const phoneSchema = z
-  .string()
-  .max(20)
-  .regex(/^\+?\d+$/)
-  .or(z.literal(''))
-  .nullable()
-  .optional();
+const phoneSchema = z.preprocess(
+  (value) => (typeof value === 'string' ? value.trim().replace(/[\s\-().]/g, '') : value),
+  z
+    .string()
+    .max(20)
+    .regex(/^\+?\d{7,15}$/, 'Enter a valid phone number')
+    .or(z.literal(''))
+    .nullable()
+    .optional(),
+);
 
 export const provisionUserSchema = z
   .object({

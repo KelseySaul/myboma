@@ -48,6 +48,6 @@ describe('automated landlord & property manager subscription reminders', () => {
     assert.match(rendered.html, /Property Manager/);
     assert.match(rendered.html, /Renew subscription/);
     assert.doesNotMatch(rendered.html, /gradient/i);
-    assert.match(rendered.text, /Renewal amount: KES/);
+    assert.match(rendered.text, /Renewal amount: KSh/);
   });
 });

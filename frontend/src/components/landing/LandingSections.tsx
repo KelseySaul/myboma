@@ -1,38 +1,96 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowRight,
-  CheckCircle2,
-  ShieldCheck,
-  Smartphone,
+  Building2,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Pause,
+  Play,
+  FileText,
+  Receipt,
+  Search,
+  Sparkles,
+  Users,
+  Wallet,
 } from 'lucide-react';
+import {
+  DEFAULT_SUBSCRIPTION_PLANS,
+  formatPlanLimitSummary,
+  getDynamicPlanAmount,
+  type BillingPeriod,
+  type DynamicSubscriptionPlan,
+} from '../../../../shared/landlordSubscription';
+import { formatDisplayMoney } from '../../lib/currency';
+import { useSubscriptionPlans } from '../../lib/queries';
 import Reveal from './Reveal';
 
 /** Hero backgrounds, pre-blurred and compressed by scripts/build-hero-images.mjs. */
 const HERO_IMAGES = ['/hero/hero-1.webp', '/hero/hero-2.webp', '/hero/hero-3.webp', '/hero/hero-4.webp', '/hero/hero-5.webp'];
-const SLIDE_MS = 6500;
+function useSlideshow(length: number, delay: number) {
+  const [index, setIndex] = useState(0);
+  const [playing, setPlaying] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setPlaying(!preference.matches);
+    preference.addEventListener('change', update);
+    return () => preference.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    if (!playing) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setIndex(current => (current + 1) % length);
+    }, delay);
+    return () => window.clearInterval(timer);
+  }, [playing, length, delay]);
+
+  function move(offset: number) {
+    setPlaying(false);
+    setIndex(current => (current + offset + length) % length);
+  }
+
+  return { index, playing, move, toggle: () => setPlaying(current => !current) };
+}
+
+function SlideControls({ show, label }: { show: ReturnType<typeof useSlideshow>; label: string }) {
+  const style = 'inline-flex size-11 items-center justify-center rounded-full hover:bg-current/10 focus-visible:outline-2';
+  return (
+    <div role="group" aria-label={label} className="inline-flex rounded-full border border-current/25">
+      <button type="button" className={style} aria-label={`Previous ${label}`} onClick={() => show.move(-1)}>
+        <ChevronLeft size={17} />
+      </button>
+      <button type="button" className={style} aria-label={`${show.playing ? 'Pause' : 'Play'} ${label}`} onClick={show.toggle}>
+        {show.playing ? <Pause size={15} /> : <Play size={15} />}
+      </button>
+      <button type="button" className={style} aria-label={`Next ${label}`} onClick={() => show.move(1)}>
+        <ChevronRight size={17} />
+      </button>
+    </div>
+  );
+}
 
 export type ListingType = 'all' | 'residential' | 'commercial' | 'bnb';
 
-/* Hero --------------------------------------------------------------------- */
+/* Hero (Minimal, Clean, Uncluttered) --------------------------------------- */
 
 interface HeroProps {
   onBrowse: () => void;
   onStartLandlord: () => void;
+  onExploreDemo: () => void;
   onSearch?: (query: string) => void;
 }
 
-const QUICK_SEARCH_AREAS = ['Kilimani', 'Westlands', 'Kileleshwa', 'Lavington', '2 Bedroom'] as const;
+const QUICK_SEARCH_AREAS = ['Kilimani', 'Westlands', 'Kileleshwa', 'Lavington', 'Parklands', '2 Bedroom'] as const;
 
-export function LandingHero({ onBrowse, onStartLandlord, onSearch }: HeroProps) {
-  const [slide, setSlide] = useState(0);
-  const [mounted, setMounted] = useState(false);
-
+export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch }: HeroProps) {
+  const [audience, setAudience] = useState<'landlords' | 'renters'>('landlords');
+  const [heroQuery, setHeroQuery] = useState('');
+  const photos = useSlideshow(HERO_IMAGES.length, 6500);
   useEffect(() => {
-    setMounted(true);
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = setInterval(() => setSlide((current) => (current + 1) % HERO_IMAGES.length), SLIDE_MS);
-    return () => clearInterval(timer);
-  }, []);
+    const next = new Image();
+    next.src = HERO_IMAGES[(photos.index + 1) % HERO_IMAGES.length];
+  }, [photos.index]);
 
   const triggerAreaFilter = (area: string) => {
     if (onSearch && area.trim()) {
@@ -42,318 +100,534 @@ export function LandingHero({ onBrowse, onStartLandlord, onSearch }: HeroProps) 
     }
   };
 
+  const handleHeroSearchSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (heroQuery.trim() && onSearch) {
+      onSearch(heroQuery.trim());
+    } else {
+      onBrowse();
+    }
+  };
+
   return (
-    <section className="relative isolate flex min-h-[600px] flex-col justify-between overflow-hidden bg-zinc-950 pt-28 sm:min-h-[84svh] sm:max-h-[860px] sm:pt-32">
-      {/* Load only slide 0 eagerly for fast LCP; reveal subsequent slides after mount */}
-      {HERO_IMAGES.map((src, index) => {
-        if (index > 0 && !mounted) return null;
-        return (
-          <img
-            key={src}
-            src={src}
-            alt=""
-            aria-hidden
-            fetchPriority={index === 0 ? 'high' : 'low'}
-            loading={index === 0 ? 'eager' : 'lazy'}
-            decoding="async"
-            className={`pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover transition-[opacity,transform] duration-[1400ms] ease-out ${
-              index === slide ? 'scale-105 opacity-100' : 'scale-110 opacity-0'
+    <section className="relative isolate flex flex-col justify-center overflow-hidden bg-zinc-950 pb-3 pt-20 sm:min-h-[82svh] sm:pt-28">
+      <img key={photos.index} src={HERO_IMAGES[photos.index]} alt="" fetchPriority="high"
+        className="pointer-events-none absolute inset-0 -z-20 size-full object-cover motion-safe:animate-in motion-safe:fade-in motion-safe:duration-1000" />
+
+      {/* Layered architectural dark scrim for crisp black-and-white legibility */}
+      <div
+        aria-hidden
+        className="absolute inset-0 -z-10 bg-gradient-to-b from-zinc-950/82 via-zinc-950/55 to-zinc-950/90"
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,transparent_25%,rgba(9,9,11,0.58)_100%)]"
+      />
+
+      {/* Focused Centered Hero Composition */}
+      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center px-5 py-8 text-center sm:px-8 sm:py-16">
+        {/* Interactive Audience Toggle Pill */}
+        <div
+          role="tablist"
+          aria-label="Choose your MyBoma view"
+          className="mb-6 inline-flex rounded-full border border-white/20 bg-black/45 p-1 backdrop-blur-xl"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={audience === 'landlords'}
+            onClick={() => setAudience('landlords')}
+            className={`rounded-full px-4 py-2 text-xs font-semibold transition sm:px-5 sm:text-sm ${
+              audience === 'landlords'
+                ? 'bg-white text-zinc-950 shadow-sm'
+                : 'text-zinc-300 hover:text-white'
             }`}
-          />
-        );
-      })}
-
-      {/* Layered architectural dark scrim for crisp editorial legibility */}
-      <div
-        aria-hidden
-        className="absolute inset-0 -z-10 bg-gradient-to-b from-zinc-950/78 via-zinc-950/42 to-zinc-950/88"
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,transparent_25%,rgba(9,9,11,0.52)_100%)]"
-      />
-
-      {/* Main Centered Architectural Focal Composition */}
-      <div className="mx-auto flex w-full max-w-7xl flex-1 items-center px-5 py-14 sm:px-8 sm:py-20">
-        <div className="mx-auto w-full max-w-3xl text-center animate-in fade-in slide-in-from-bottom-5 duration-700">
-          <h1 className="text-[2.6rem] font-extrabold leading-[1.1] tracking-[-0.03em] text-white sm:text-6xl sm:leading-[1.06] lg:text-[4.75rem]">
-            Find your next home.
-            <span className="mt-3 block font-semibold text-zinc-200/90 sm:mt-4">
-              Manage rentals simply.
-            </span>
-          </h1>
-
-          {/* Spacious Dual CTA Row */}
-          <div className="mt-10 flex flex-col justify-center gap-4 sm:mt-12 sm:flex-row sm:gap-5">
-            <button
-              type="button"
-              onClick={onBrowse}
-              className="inline-flex h-13 items-center justify-center rounded-xl bg-white px-8 text-sm font-semibold text-zinc-950 shadow-lg shadow-black/25 transition hover:bg-zinc-100 active:scale-[0.98]"
-            >
-              Browse listings
-            </button>
-            <button
-              type="button"
-              onClick={onStartLandlord}
-              className="group inline-flex h-13 items-center justify-center gap-2.5 rounded-xl border border-white/25 bg-black/30 px-8 text-sm font-semibold text-white backdrop-blur-md transition hover:border-white/45 hover:bg-white/15 active:scale-[0.98]"
-            >
-              List your property free
-              <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
-            </button>
-          </div>
-
-          {/* One-tap Popular Neighbourhood Chips */}
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-2.5">
-            <span className="text-xs font-medium text-zinc-300/80">Popular areas:</span>
-            {QUICK_SEARCH_AREAS.map((area) => (
-              <button
-                key={area}
-                type="button"
-                onClick={() => triggerAreaFilter(area)}
-                className="rounded-full border border-white/15 bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-zinc-100 backdrop-blur-xs transition hover:border-white/35 hover:bg-white/18"
-              >
-                {area}
-              </button>
-            ))}
-          </div>
+          >
+            For Landlords &amp; Agencies
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={audience === 'renters'}
+            onClick={() => setAudience('renters')}
+            className={`rounded-full px-4 py-2 text-xs font-semibold transition sm:px-5 sm:text-sm ${
+              audience === 'renters'
+                ? 'bg-white text-zinc-950 shadow-sm'
+                : 'text-zinc-300 hover:text-white'
+            }`}
+          >
+            Find a Rental
+          </button>
         </div>
-      </div>
 
-      {/* Bottom Architectural Trust & Slide Bar */}
-      <div className="border-t border-white/12 bg-zinc-950/55 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-5 py-4 sm:flex-row sm:px-8">
-          <div className="flex flex-wrap items-center justify-center gap-x-7 gap-y-2.5 text-xs font-medium text-zinc-200/90 sm:justify-start">
-            <span className="inline-flex items-center gap-2">
-              <ShieldCheck className="h-3.5 w-3.5 text-zinc-300" />
-              Direct from landlords &amp; managers
-            </span>
-            <span className="hidden h-3.5 w-px bg-white/15 sm:inline-block" aria-hidden />
-            <span className="inline-flex items-center gap-2">
-              <Smartphone className="h-3.5 w-3.5 text-zinc-300" />
-              M-Pesa &amp; card reconciliation
-            </span>
-            <span className="hidden h-3.5 w-px bg-white/15 sm:inline-block" aria-hidden />
-            <span className="inline-flex items-center gap-2">
-              <CheckCircle2 className="h-3.5 w-3.5 text-zinc-300" />
-              Free forever for up to 2 units
-            </span>
+        {audience === 'landlords' ? (
+          <div className="mx-auto max-w-3xl animate-in fade-in duration-300">
+            <h1 className="text-[2.3rem] font-extrabold leading-[1.08] tracking-[-0.03em] text-white sm:text-6xl lg:text-[4.25rem]">
+              Manage your rentals.
+              <span className="mt-2.5 hidden font-semibold text-zinc-300 sm:block">
+                Track every unit calmly.
+              </span>
+            </h1>
+            <p className="mx-auto mt-5 max-w-xl text-sm leading-6 text-zinc-300 sm:text-base sm:leading-7">
+              Invoice tenants, track repairs, and receive rent directly by M-Pesa or bank transfer.
+            </p>
+
+            <div className="mt-8 flex flex-col justify-center gap-3 sm:mt-10 sm:flex-row sm:gap-4">
+              <button
+                type="button"
+                onClick={onStartLandlord}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-white px-7 text-sm font-semibold text-zinc-950 shadow-lg shadow-black/25 transition hover:bg-zinc-100 active:scale-[0.98]"
+              >
+                Start free — up to 2 units
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onExploreDemo}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-7 text-sm font-semibold text-white backdrop-blur-md transition hover:border-white/45 hover:bg-white/15 active:scale-[0.98]"
+              >
+                View workspace preview
+              </button>
+            </div>
           </div>
+        ) : (
+          <div className="mx-auto w-full max-w-3xl animate-in fade-in duration-300">
+            <h1 className="text-[2.3rem] font-extrabold leading-[1.08] tracking-[-0.03em] text-white sm:text-6xl lg:text-[4.25rem]">
+              Find verified rentals.
+              <span className="mt-2.5 hidden font-semibold text-zinc-300 sm:block">
+                Direct from owners &amp; managers.
+              </span>
+            </h1>
 
-          <div className="flex items-center gap-3">
-            <span className="font-mono text-[11px] font-medium tabular-nums text-zinc-400">
-              0{slide + 1} / 0{HERO_IMAGES.length}
-            </span>
-            <div className="flex gap-1.5" role="tablist" aria-label="Background photos">
-              {HERO_IMAGES.map((src, index) => (
-                <button
-                  key={src}
-                  type="button"
-                  role="tab"
-                  aria-selected={index === slide}
-                  aria-label={`Show photo ${index + 1}`}
-                  onClick={() => setSlide(index)}
-                  className={`h-1.5 rounded-full transition-all ${
-                    index === slide ? 'w-7 bg-white' : 'w-1.5 bg-white/35 hover:bg-white/70'
-                  }`}
+            <form
+              onSubmit={handleHeroSearchSubmit}
+              className="mx-auto mt-6 flex w-full max-w-2xl gap-2 rounded-2xl border border-white/20 bg-white/10 p-2 backdrop-blur-xl sm:flex-row"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl bg-white px-3.5 py-2.5 text-zinc-950">
+                <Search className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden />
+                <input
+                  type="search"
+                  value={heroQuery}
+                  onChange={(event) => setHeroQuery(event.target.value)}
+                  placeholder="Area, bedrooms, or building"
+                  aria-label="Search rental listings"
+                  className="min-w-0 w-full bg-transparent text-base font-medium text-zinc-950 placeholder:text-zinc-400 focus:outline-none"
                 />
+              </div>
+              <button
+                type="submit"
+                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-6 text-sm font-semibold text-zinc-950 transition hover:bg-zinc-100 sm:h-auto"
+              >
+                Search
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
+
+            <div className="mt-5 hidden flex-wrap items-center justify-center gap-2 sm:flex">
+              <span className="text-xs font-medium text-zinc-400">Popular areas:</span>
+              {QUICK_SEARCH_AREAS.map((area) => (
+                <button
+                  key={area}
+                  type="button"
+                  onClick={() => triggerAreaFilter(area)}
+                  className="rounded-full border border-white/15 bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-zinc-100 backdrop-blur-xs transition hover:border-white/40 hover:bg-white/15"
+                >
+                  {area}
+                </button>
               ))}
             </div>
           </div>
-        </div>
+        )}
+      </div>
+      <div className="flex justify-center pb-2 text-white">
+        <SlideControls show={photos} label="background photo" />
       </div>
     </section>
   );
 }
 
-/* Listings ----------------------------------------------------------------- */
-
-const TYPE_TILES: { id: ListingType; label: string; subtitle: string; image: string }[] = [
-  { id: 'residential', label: 'Homes', subtitle: 'Apartments & houses', image: '/categories/homes.webp' },
-  { id: 'commercial', label: 'Commercial', subtitle: 'Offices & retail', image: '/categories/commercial.webp' },
-  { id: 'bnb', label: 'Short stays', subtitle: 'Furnished & nightly', image: '/categories/short-stays.webp' },
-];
+/* Public Listings Section (Clean — Category Image Cards Removed) ----------- */
 
 interface ListingsProps {
-  activeType: string;
-  onTypeChange: (type: ListingType) => void;
   children: ReactNode;
 }
 
-export function ListingsSection({ activeType, onTypeChange, children }: ListingsProps) {
+export function ListingsSection({ children }: ListingsProps) {
   return (
-    <section id="homes" className="scroll-mt-16 bg-white px-2 py-12 sm:px-4 sm:py-20">
+    <section id="homes" className="scroll-mt-20 bg-white px-2 py-12 sm:px-6 sm:py-20">
       <div className="mx-auto max-w-7xl">
-        <div className="flex flex-col gap-6 px-2 lg:flex-row lg:items-end lg:justify-between">
-          <Reveal className="max-w-xl">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">Available now</p>
-            <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-zinc-950 sm:text-4xl">
-              Spaces listed directly on MyBoma
-            </h2>
-            <p className="mt-2.5 text-sm leading-6 text-zinc-600 sm:text-base sm:leading-7">
-              Apartments, offices and short stays published by landlords and property managers. Save houses for later anytime, or sign in to like and track them.
-            </p>
-          </Reveal>
-          <Reveal delay={100} className="grid grid-cols-3 gap-2.5 sm:gap-3 lg:w-[440px]">
-            {TYPE_TILES.map((tile) => {
-              const selected = activeType === tile.id;
-              return (
-                <button
-                  key={tile.id}
-                  type="button"
-                  onClick={() => onTypeChange(selected ? 'all' : tile.id)}
-                  aria-pressed={selected}
-                  className={`group relative aspect-[4/5] overflow-hidden rounded-2xl text-left ring-offset-2 transition ${
-                    selected ? 'ring-2 ring-[#5B21B6] shadow-md' : 'hover:ring-2 hover:ring-zinc-300'
-                  }`}
-                >
-                  <img
-                    src={tile.image}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    width="600"
-                    height="740"
-                    className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-105"
-                  />
-                  <span className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
-                  <span className="absolute bottom-2.5 left-2.5 right-2.5 sm:bottom-3 sm:left-3 sm:right-3">
-                    <span className="block text-xs font-bold text-white sm:text-sm">{tile.label}</span>
-                    <span className="hidden text-[11px] text-zinc-300 sm:block">{tile.subtitle}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </Reveal>
-        </div>
-        <Reveal delay={60} className="mt-7 sm:mt-9">{children}</Reveal>
+        <Reveal className="max-w-2xl px-2 sm:px-0">
+          <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-zinc-950 sm:text-4xl">
+            Find a rental
+          </h2>
+          <p className="mt-2.5 text-sm leading-6 text-zinc-600 sm:text-base sm:leading-7">
+            Homes, offices, and short stays listed directly by landlords and managers.
+          </p>
+        </Reveal>
+        <Reveal delay={60} className="mt-6 sm:mt-8">
+          {children}
+        </Reveal>
       </div>
     </section>
   );
 }
 
-/* Editorial Workspace Overview (Quiet, Architectural, Non-AI-Slop) --------- */
+const PREVIEW_SLIDES = [
+  { phone: 6, desktop: 2, label: 'Portfolio overview' },
+  { phone: 1, desktop: 3, label: 'Rent and payments' },
+  { phone: 7, desktop: 5, label: 'Property workspace' },
+] as const;
 
-export function LandlordFeatures({ onStartLandlord }: { onStartLandlord: () => void }) {
-  const roles = [
-    {
-      number: '01',
-      title: 'Landlords',
-      body: 'Start free with up to 2 units (1 building). Log rent, track arrears, issue receipts, and send reminders without spreadsheets.',
-    },
-    {
-      number: '02',
-      title: 'Property managers & agencies',
-      body: 'Invite landlords under your agency, configure direct or agency-managed rent routing, and oversee multi-building portfolios from one account.',
-    },
-    {
-      number: '03',
-      title: 'Caretakers & tenants',
-      body: 'Caretakers respond to repair tickets and send on-site photo reports. Tenants pay rent via M-Pesa or card and download receipts anytime.',
-    },
-  ];
+export function LandlordFeatures(_props?: { onStartLandlord?: () => void }) {
+  const show = useSlideshow(PREVIEW_SLIDES.length, 4500);
+  const [device, setDevice] = useState<'phone' | 'desktop'>(() =>
+    window.matchMedia('(max-width: 639px)').matches ? 'phone' : 'desktop'
+  );
+  useEffect(() => {
+    const size = window.matchMedia('(max-width: 639px)');
+    const update = () => setDevice(size.matches ? 'phone' : 'desktop');
+    size.addEventListener('change', update);
+    return () => size.removeEventListener('change', update);
+  }, []);
 
   return (
-    <section id="landlords" className="scroll-mt-16 border-y border-zinc-200/80 bg-[#F8F8FA] px-4 py-14 sm:px-6 sm:py-24">
-      <div className="mx-auto grid max-w-7xl items-center gap-10 lg:grid-cols-12 lg:gap-14">
-        <Reveal className="lg:col-span-5">
-          <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-zinc-100">
-            <img
-              src="/hero/hero-3.webp"
-              alt="Modern residential apartment building"
-              loading="lazy"
-              decoding="async"
-              className="aspect-[4/3] w-full object-cover lg:aspect-[4/5]"
-            />
-          </div>
-        </Reveal>
-
-        <Reveal delay={80} className="lg:col-span-7">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">
-            Built for how rentals actually run
-          </p>
-          <h2 className="mt-2.5 text-2xl font-extrabold tracking-tight text-zinc-950 sm:text-4xl">
-            One quiet workspace for landlords, managers, caretakers, and tenants.
-          </h2>
-
-          <div className="mt-8 divide-y divide-zinc-200/80 border-y border-zinc-200/80">
-            {roles.map((item) => (
-              <div key={item.number} className="grid gap-2 py-5 sm:grid-cols-[44px_180px_1fr] sm:items-baseline sm:gap-4">
-                <span className="font-mono text-xs font-semibold text-zinc-400">{item.number}</span>
-                <h3 className="text-sm font-bold text-zinc-950">{item.title}</h3>
-                <p className="text-sm leading-6 text-zinc-600">{item.body}</p>
-              </div>
+    <section id="workspace-demo" aria-label="Workspace preview" className="scroll-mt-20 bg-zinc-50 px-4 py-9 sm:px-6 sm:py-16">
+      <span id="landlords" className="sr-only scroll-mt-20" aria-hidden />
+      <div className="mx-auto max-w-4xl">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl">Workspace preview</h2>
+          <select aria-label="Preview device" value={device} onChange={event => setDevice(event.target.value as typeof device)}
+            className="h-11 rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-800">
+            <option value="phone">Phone</option>
+            <option value="desktop">Desktop</option>
+          </select>
+        </div>
+        <div className={`mx-auto overflow-hidden border-[5px] border-zinc-800 bg-white shadow-lg ${device === 'phone'
+          ? 'w-[min(66vw,25svh,252px)] rounded-[1.5rem]' : 'w-full rounded-xl'}`}>
+          <div className="flex motion-safe:transition-transform motion-safe:duration-500 motion-safe:ease-out"
+            style={{ transform: `translateX(-${show.index * 100}%)` }}>
+            {PREVIEW_SLIDES.map((item, i) => (
+              <img key={item.label} src={`/screenshots/myboma%20(${item[device]}).png`}
+                alt={item.label} aria-hidden={i !== show.index} loading="lazy"
+                className={`block w-full min-w-0 shrink-0 object-contain ${device === 'phone' ? 'aspect-[375/823]' : 'aspect-[1919/908]'}`} />
             ))}
           </div>
+        </div>
+        <div className="mx-auto mt-4 flex max-w-md items-center justify-between gap-3 text-zinc-800">
+          <p aria-live={show.playing ? 'off' : 'polite'} className="text-sm font-medium">
+            {PREVIEW_SLIDES[show.index].label}
+          </p>
+          <SlideControls show={show} label="workspace screenshot" />
+        </div>
+      </div>
+    </section>
+  );
+}
 
-          <div className="mt-7 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={onStartLandlord}
-              className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#5B21B6] px-5 text-sm font-semibold text-white transition hover:bg-[#4C1D95] active:scale-[0.98]"
-            >
-              Create a free account
-              <ArrowRight className="h-4 w-4" />
-            </button>
-            <a
-              href="/about"
-              className="inline-flex h-11 items-center rounded-xl border border-zinc-200 bg-white px-5 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-50"
-            >
-              View plans &amp; pricing
-            </a>
+/* Compact 3-Step "How Rent Collection Works" Strip ------------------------- */
+
+export function RentCollectionStrip() {
+  const steps = [
+    {
+      step: '01',
+      title: 'Auto-Invoice',
+      body: 'Monthly rent, water meters, and recurring service charges generate automatically before every due date.',
+      icon: FileText,
+    },
+    {
+      step: '02',
+      title: 'Direct Payment to Landlord',
+      body: 'Tenants pay you directly via your own M-Pesa Paybill, Till, phone, bank account, or cash — and submit their payment reference in one tap.',
+      icon: Wallet,
+    },
+    {
+      step: '03',
+      title: 'Instant Receipt & Ledger Sync',
+      body: 'Confirm payments in one click (or import your bank/M-Pesa CSV), update balances automatically, and email branded PDF receipts.',
+      icon: Receipt,
+    },
+  ];
+
+  return (
+    <section className="bg-white px-4 py-14 sm:px-6 sm:py-20">
+      <div className="mx-auto max-w-7xl">
+        <Reveal className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">
+              How rent collection works
+            </p>
+            <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-zinc-950 sm:text-3xl">
+              From due date to confirmed receipt in three steps.
+            </h2>
           </div>
+          <p className="max-w-sm text-xs leading-5 text-zinc-500 sm:text-right sm:text-sm">
+            Tenants always pay directly into your account — MyBoma never holds your rent.
+          </p>
+        </Reveal>
+
+        <Reveal delay={70} className="mt-8 grid gap-4 md:grid-cols-3">
+          {steps.map((item, idx) => {
+            const Icon = item.icon;
+            return (
+              <div
+                key={item.step}
+                className="relative flex flex-col rounded-2xl border border-zinc-200 bg-zinc-50/50 p-5 sm:p-6"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-950 shadow-2xs">
+                    <Icon className="h-4 w-4" strokeWidth={2} />
+                  </span>
+                  <span className="font-mono text-xs font-semibold text-zinc-400">STEP {item.step}</span>
+                </div>
+                <h3 className="mt-4 text-base font-bold text-zinc-950">{item.title}</h3>
+                <p className="mt-1.5 text-sm leading-6 text-zinc-600">{item.body}</p>
+                {idx < steps.length - 1 && (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute -right-3 top-1/2 z-10 hidden h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-500 shadow-2xs md:flex"
+                  >
+                    <ArrowRight className="h-3 w-3" />
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </Reveal>
       </div>
     </section>
   );
 }
 
-/* Get started -------------------------------------------------------------- */
+/* Interactive "Free up to 2 units" Pricing Preview Section ----------------- */
+
+const CLEAN_PLAN_AUDIENCE: Record<string, string> = {
+  free: 'Individual landlords starting with 1–2 units.',
+  starter: 'Small residential blocks, courts, or commercial suites.',
+  pro: 'Growing multi-building landlords with caretakers.',
+  proplus: 'Property management agencies & multi-landlord portfolios.',
+};
+
+const CLEAN_PLAN_HIGHLIGHTS: Record<string, string[]> = {
+  free: [
+    'Digital tenant & rent ledger',
+    'Direct payment logging & receipts',
+    'Expense tracking & vacant listings',
+  ],
+  starter: [
+    'Automated email & SMS reminders',
+    'Branded PDF rent receipts',
+    'Maintenance & repair ticket hub',
+  ],
+  pro: [
+    'Bank & M-Pesa CSV reconciliation',
+    'Tenant self-service portal & aging reports',
+    'Caretaker & field staff access',
+  ],
+  proplus: [
+    'Multi-landlord agency portfolios',
+    'Whitelabel branding & owner statements',
+    'Utility meter billing & priority support',
+  ],
+};
+
+export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: () => void }) {
+  const [billing, setBilling] = useState<BillingPeriod>('monthly');
+  const { data: livePlans } = useSubscriptionPlans();
+
+  const plans: DynamicSubscriptionPlan[] = (Array.isArray(livePlans) && livePlans.length ? livePlans : DEFAULT_SUBSCRIPTION_PLANS)
+    .filter((p) => p.isActive !== false)
+    .slice(0, 4);
+
+  return (
+    <section
+      id="pricing"
+      className="scroll-mt-20 border-t border-zinc-200/80 bg-zinc-50 px-4 py-14 sm:px-6 sm:py-24"
+    >
+      <div className="mx-auto max-w-7xl">
+        <Reveal className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+          <div className="max-w-2xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">
+              Transparent prepaid pricing
+            </p>
+            <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-zinc-950 sm:text-4xl">
+              Free up to 2 units. Scale when your portfolio grows.
+            </h2>
+            <p className="mt-2.5 text-sm leading-6 text-zinc-600 sm:text-base">
+              Tenants, caretakers, and house hunters always use MyBoma free. Tenants pay rent directly to you — never through a middleman.
+            </p>
+          </div>
+
+          {/* Billing Period Controls */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              role="tablist"
+              aria-label="Billing interval"
+              className="inline-flex rounded-xl border border-zinc-200 bg-white p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={billing === 'monthly'}
+                onClick={() => setBilling('monthly')}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  billing === 'monthly' ? 'bg-zinc-950 text-white' : 'text-zinc-600 hover:text-zinc-950'
+                }`}
+              >
+                Monthly
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={billing === 'yearly'}
+                onClick={() => setBilling('yearly')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  billing === 'yearly' ? 'bg-zinc-950 text-white' : 'text-zinc-600 hover:text-zinc-950'
+                }`}
+              >
+                Yearly
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                    billing === 'yearly' ? 'bg-white/20 text-white' : 'bg-zinc-100 text-zinc-700'
+                  }`}
+                >
+                  Save 2 mo
+                </span>
+              </button>
+            </div>
+          </div>
+        </Reveal>
+
+        {/* 4 Clean Black-and-White Plan Cards */}
+        <Reveal delay={70} className="mt-9 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {plans.map((plan) => {
+            const isFree = plan.monthlyPriceKes <= 0;
+            const isPopular = plan.id === 'pro' || Boolean(plan.badge);
+            const totalKes = getDynamicPlanAmount(plan, billing);
+            const monthlyEquivalentKes = billing === 'yearly' ? Math.round(totalKes / 12) : totalKes;
+            const summary = formatPlanLimitSummary(plan.maxListings, plan.maxBuildings);
+            const description = CLEAN_PLAN_AUDIENCE[plan.id] || plan.description;
+            const highlights = CLEAN_PLAN_HIGHLIGHTS[plan.id] || plan.highlights.slice(0, 3);
+
+            return (
+              <div
+                key={plan.id}
+                className={`flex flex-col justify-between rounded-2xl border p-5 transition sm:p-6 ${
+                  isPopular
+                    ? 'border-zinc-950 bg-zinc-950 text-white shadow-xl shadow-zinc-950/15'
+                    : 'border-zinc-200 bg-white text-zinc-950 hover:border-zinc-300'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-base font-bold">{plan.label}</h3>
+                    {isPopular && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                        <Sparkles className="h-3 w-3" />
+                        Popular
+                      </span>
+                    )}
+                    {isFree && !isPopular && (
+                      <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-700">
+                        Forever free
+                      </span>
+                    )}
+                  </div>
+
+                  <p className={`mt-1.5 text-xs leading-5 ${isPopular ? 'text-zinc-300' : 'text-zinc-500'}`}>
+                    {description}
+                  </p>
+
+                  <div className="mt-5 flex items-baseline gap-1.5">
+                    <span className="text-3xl font-extrabold tabular-nums tracking-tight">
+                      {isFree ? 'Free' : formatDisplayMoney(monthlyEquivalentKes)}
+                    </span>
+                    {!isFree && (
+                      <span className={`text-xs font-medium ${isPopular ? 'text-zinc-400' : 'text-zinc-500'}`}>
+                        / month
+                      </span>
+                    )}
+                  </div>
+                  <p className={`mt-1 text-[11px] ${isPopular ? 'text-zinc-400' : 'text-zinc-500'}`}>
+                    {isFree
+                      ? 'No card required · Upgrade anytime'
+                      : billing === 'yearly'
+                        ? `Billed ${formatDisplayMoney(totalKes)} yearly`
+                        : 'Prepaid monthly · Cancel anytime'}
+                  </p>
+
+                  <div
+                    className={`mt-4 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                      isPopular ? 'bg-white/10 text-zinc-100' : 'bg-zinc-100 text-zinc-800'
+                    }`}
+                  >
+                    {plan.agencyAccess ? <Users className="h-3.5 w-3.5" /> : <Building2 className="h-3.5 w-3.5" />}
+                    {summary}
+                  </div>
+
+                  <ul className="mt-5 space-y-2.5">
+                    {highlights.map((bullet) => (
+                      <li key={bullet} className="flex items-start gap-2 text-xs leading-5">
+                        <Check
+                          className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                            isPopular ? 'text-emerald-400' : 'text-zinc-950'
+                          }`}
+                        />
+                        <span className={isPopular ? 'text-zinc-200' : 'text-zinc-600'}>{bullet}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onStartLandlord}
+                  className={`mt-6 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition active:scale-[0.98] ${
+                    isPopular
+                      ? 'bg-white text-zinc-950 hover:bg-zinc-100'
+                      : 'bg-zinc-950 text-white hover:bg-zinc-800'
+                  }`}
+                >
+                  {isFree ? 'Start free' : `Choose ${plan.label}`}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            );
+          })}
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
+/* Final Closing CTA Band --------------------------------------------------- */
 
 export function GetStarted({ onStartLandlord, onSignIn }: { onStartLandlord: () => void; onSignIn: () => void }) {
-  const steps = [
-    { title: 'Add your property', body: 'Upload or snap photos from your camera with quick description presets. Free for up to 2 units (1 building).' },
-    { title: 'Invite landlords, tenants & caretakers', body: 'Send secure setup links so tenants pay online, caretakers track repairs, and managed landlords stay in sync.' },
-    { title: 'Collect rent & issue receipts', body: 'Track paid, due, and overdue invoices with push reminders, email notices, and M-Pesa reconciliation.' },
-  ];
   return (
     <section className="bg-white px-4 py-14 sm:px-6 sm:py-20">
-      <Reveal className="mx-auto max-w-7xl rounded-3xl border border-zinc-800 bg-[#14141A] px-5 py-8 text-white shadow-xl sm:px-10 sm:py-12">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-400">Getting started</p>
-            <h2 className="mt-2 max-w-md text-2xl font-extrabold tracking-tight sm:text-4xl">
-              Go live with your rentals in 3 steps
-            </h2>
-          </div>
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:gap-3">
-            <button
-              type="button"
-              onClick={onStartLandlord}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-zinc-950 transition hover:bg-zinc-100 active:scale-[0.98]"
-            >
-              Start free
-              <ArrowRight className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="inline-flex h-11 items-center justify-center rounded-xl border border-white/20 bg-white/[0.06] px-5 text-sm font-semibold text-white transition hover:bg-white/15 active:scale-[0.98]"
-            >
-              Sign in
-            </button>
-          </div>
+      <Reveal className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 rounded-3xl border border-zinc-800 bg-zinc-950 px-6 py-9 text-white shadow-xl sm:flex-row sm:items-center sm:px-10 sm:py-12">
+        <div className="max-w-xl">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-400">Ready in minutes</p>
+          <h2 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-3xl">
+            Add your first 2 units free — keep your existing properties, tenants, and receipts in one ledger.
+          </h2>
         </div>
-        <ol className="mt-8 grid gap-3 sm:grid-cols-3 sm:gap-4">
-          {steps.map((step, index) => (
-            <li key={step.title} className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-6">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-xs font-bold text-zinc-200">
-                0{index + 1}
-              </span>
-              <h3 className="mt-3 text-base font-bold text-white">{step.title}</h3>
-              <p className="mt-1.5 text-xs leading-5 text-zinc-400 sm:text-sm sm:leading-6">{step.body}</p>
-            </li>
-          ))}
-        </ol>
+        <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:gap-3">
+          <button
+            type="button"
+            onClick={onStartLandlord}
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-white px-6 text-sm font-semibold text-zinc-950 transition hover:bg-zinc-100 active:scale-[0.98]"
+          >
+            Start free
+            <ArrowRight className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onSignIn}
+            className="inline-flex h-11 items-center justify-center rounded-xl border border-white/20 bg-white/[0.06] px-6 text-sm font-semibold text-white transition hover:bg-white/15 active:scale-[0.98]"
+          >
+            Sign in
+          </button>
+        </div>
       </Reveal>
     </section>
   );

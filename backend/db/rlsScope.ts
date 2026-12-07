@@ -71,6 +71,9 @@ export const runInRlsScope = (identity: RlsIdentity, res: Response, next: () => 
       });
 
       if (scope.tx === poisonedTx) throw new Error('Request abandoned before responding; rolled back.');
+      // Prevent any accidental post-response microtask from running SQL on this pooled
+      // transaction while or after COMMIT releases the connection back to the pool.
+      scope.tx = poisonedTx;
       // A query error that a handler caught and ignored leaves Postgres in an aborted
       // transaction, where COMMIT silently becomes ROLLBACK. Probe first, so the client gets
       // a 500 instead of a success response for writes that were discarded.

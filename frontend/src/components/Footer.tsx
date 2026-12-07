@@ -18,7 +18,7 @@ export default function Footer({ variant = 'app' }: FooterProps) {
             <img src={tenantConfig.logoUrl} alt={tenantConfig.appName} className="h-5 w-5 object-contain rounded" width="20" height="20" />
             <span className="font-brand text-xl font-semibold leading-none text-slate-900 dark:text-white">{tenantConfig.appName}</span>
             <span>·</span>
-            <span>© {year} All rights reserved.</span>
+            <span>© {year} {tenantConfig.companyName}. All rights reserved.</span>
           </div>
           <nav className="flex items-center gap-4 text-xs" aria-label="Legal">
             <a className="transition-colors hover:text-slate-900 dark:hover:text-white font-medium" href="/contact">Contact</a>
@@ -38,7 +38,8 @@ export default function Footer({ variant = 'app' }: FooterProps) {
       title: 'Explore',
       links: [
         { label: 'Find a house', href: '/#homes' },
-        { label: 'For landlords', href: '/#landlords' },
+        { label: 'For landlords', href: '/#workspace-demo' },
+        { label: 'Pricing', href: '/#pricing' },
         { label: 'About MyBoma', href: '/about' },
         { label: 'Contact us', href: '/contact' },
       ],
@@ -105,7 +106,7 @@ export default function Footer({ variant = 'app' }: FooterProps) {
         </div>
 
         <div className="mt-14 flex flex-col gap-3 border-t border-white/10 pt-6 text-xs text-zinc-500 sm:flex-row sm:items-center sm:justify-between">
-          <p>© {year} {tenantConfig.appName}. All rights reserved.</p>
+          <p>© {year} {tenantConfig.companyName}. All rights reserved.</p>
           <p>
             Designed by{' '}
             <a href="https://kelseysaul.dev" target="_blank" rel="noopener" className="font-medium text-zinc-300 transition hover:text-white">

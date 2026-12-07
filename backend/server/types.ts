@@ -64,6 +64,8 @@ export interface RentPaymentRecord {
   landlordId: string;
   platformId?: string | null;
   amount: number | string;
+  amountPaid?: number | string | null;
+  lineItems?: unknown;
   status: string;
   dueDate?: string;
 }

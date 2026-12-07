@@ -1,6 +1,8 @@
 import type {Response} from 'express';
 import {withSystemAccess} from '../db/requestContext.ts';
-import {eq, ne, and, or, sql} from 'drizzle-orm';
+import {eq, ne, and, or, inArray, notInArray, sql} from 'drizzle-orm';
+import {resolveLivePlanEntitlements} from './services/subscriptionPlans.ts';
+import {cancelOrCloseOpenInvoicesOnMoveOut} from './services/moveOutInvoices.ts';
 import {z} from 'zod';
 import {createAndSendInvite} from './inviteService.ts';
 import {db, schema} from '../db/client.ts';
@@ -24,6 +26,14 @@ export const suspendUserSchema = z
 export const manualRentPaidSchema = z
   .object({
     note: z.string().max(500).optional(),
+    amount: z.coerce.number().positive().max(100_000_000).optional(),
+    method: z.enum(['mpesa', 'bank', 'cash']).optional(),
+  })
+  .strict();
+
+export const rejectManualRentSchema = z
+  .object({
+    reason: z.string().trim().max(300).optional(),
   })
   .strict();
 
@@ -54,7 +64,20 @@ export const syncSuperAdminFromEnv = async (
   return updated as unknown as UserProfileRecord;
 };
 
-export const handleProvisionUser = async (req: AuthenticatedRequest, res: Response, isAgencyAdmin = false) => {
+export type AuditRecorder = (
+  actor: {uid: string; email: string; platformId?: string | null} | null,
+  action: string,
+  resource: string | null,
+  resourceId: string | null,
+  metadata?: Record<string, unknown>,
+) => Promise<void>;
+
+export const handleProvisionUser = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  isAgencyAdmin = false,
+  audit?: AuditRecorder,
+) => {
   const body = req.validatedBody as z.infer<typeof provisionUserSchema>;
   const actor = req.profile!;
   assertCanProvision(actor, body, isAgencyAdmin);
@@ -66,6 +89,18 @@ export const handleProvisionUser = async (req: AuthenticatedRequest, res: Respon
     body.role === 'tenant' || body.role === 'caretaker'
       ? body.landlordId || actor.uid
       : (body.landlordId ?? actor.uid);
+
+  if (body.landlordId && body.landlordId !== actor.uid && !actor.isSuperAdmin) {
+    const owner = await db.query.users.findFirst({where: eq(schema.users.uid, body.landlordId)});
+    if (!actor.isAdmin || !actor.platformId || owner?.platformId !== actor.platformId) {
+      res.status(403).json({error: 'This landlord is outside your platform.'});
+      return;
+    }
+  }
+  if (body.role === 'caretaker' && !actor.isAdmin && !actor.isSuperAdmin && !(await resolveLivePlanEntitlements(actor)).caretakerAccess) {
+    res.status(403).json({error: 'Your plan does not include caretakers.'});
+    return;
+  }
 
   // Provisioning invites NEW people only. Updating an existing user from here let any
   // landlord rewrite someone else's role, admin flags and rent routing.
@@ -103,6 +138,22 @@ export const handleProvisionUser = async (req: AuthenticatedRequest, res: Respon
   // provisioning-specific profile fields travel with the invite and are applied on accept.
   const isManagedLandlord = body.role === 'landlord';
   const isCaretaker = body.role === 'caretaker';
+
+  // Security (CRIT-04): Validate that every caretaker propertyId belongs to landlordId.
+  let validatedPropertyIds: string[] | undefined;
+  if (isCaretaker && body.propertyIds?.length) {
+    const uniqueIds = [...new Set(body.propertyIds)];
+    const ownedRows = await db
+      .select({id: schema.properties.id})
+      .from(schema.properties)
+      .where(and(eq(schema.properties.landlordId, landlordId), inArray(schema.properties.id, uniqueIds)));
+    if (ownedRows.length !== uniqueIds.length) {
+      res.status(403).json({error: 'One or more selected properties do not belong to this landlord.'});
+      return;
+    }
+    validatedPropertyIds = ownedRows.map((row) => row.id);
+  }
+
   const direct = body.rentRouting === 'direct';
   const profile = {
     rentRecipientId: isManagedLandlord && body.rentRouting === 'admin' ? actor.uid : null,
@@ -113,7 +164,7 @@ export const handleProvisionUser = async (req: AuthenticatedRequest, res: Respon
     bankName: direct ? (body.bankName ?? null) : null,
     bankAccountNumber: direct ? (body.bankAccountNumber ?? null) : null,
     bankAccountName: direct ? (body.bankAccountName ?? null) : null,
-    ...(isCaretaker && body.propertyIds?.length ? {propertyIds: body.propertyIds} : {}),
+    ...(validatedPropertyIds?.length ? {propertyIds: validatedPropertyIds} : {}),
     ...(isManagedLandlord
       ? // Super admins can assign any explicit subscription tier; platform admins cover their
         // landlords; Pro Plus agencies pass their own subscription to managed landlords.
@@ -145,9 +196,14 @@ export const handleProvisionUser = async (req: AuthenticatedRequest, res: Respon
     db
       .insert(schema.invitations)
       .values(invitationValues)
-      .onConflictDoUpdate({target: schema.invitations.email, set: invitationValues})
+      .onConflictDoUpdate({target: schema.invitations.email, set: invitationValues, setWhere: eq(schema.invitations.landlordId, landlordId)})
       .returning(),
   );
+
+  if (!invitation) {
+    res.status(409).json({error: 'An invitation is already pending for this email.'});
+    return;
+  }
 
   try {
     await createAndSendInvite({
@@ -168,21 +224,17 @@ export const handleProvisionUser = async (req: AuthenticatedRequest, res: Respon
   }
 
   console.log(`[Provisioning] Invited ${body.role} ${email} (by ${actor.uid})`);
+  await audit?.(actor, 'USER_PROVISION', 'user', email, {role: body.role});
   res.status(201).json({uid: null, email, invitation, invited: true});
 };
 
 const isDedicatedWhiteLabelAdmin = async (actor: {isAdmin?: boolean; isSuperAdmin?: boolean; platformId?: string | null}) => {
-  if (!actor.isAdmin || actor.isSuperAdmin || !actor.platformId) return false;
-  const platform = await withSystemAccess(() =>
-    db.query.platforms.findFirst({
-      where: eq(schema.platforms.id, actor.platformId!),
-      columns: {ownerEmail: true},
-    }),
-  );
-  return Boolean(platform?.ownerEmail);
+  // Security (HIGH-03): Any non-superadmin platform admin attached to a platformId is ALWAYS
+  // scoped to that platform — never silently escalated to global staff_admin if ownerEmail is null.
+  return Boolean(actor.isAdmin && !actor.isSuperAdmin && actor.platformId);
 };
 
-export const handleSuspendUser = async (req: AuthenticatedRequest, res: Response) => {
+export const handleSuspendUser = async (req: AuthenticatedRequest, res: Response, audit?: AuditRecorder) => {
   const {status} = req.validatedBody as z.infer<typeof suspendUserSchema>;
   const targetUid = req.params.uid;
   if (!targetUid) {
@@ -191,14 +243,20 @@ export const handleSuspendUser = async (req: AuthenticatedRequest, res: Response
   }
 
   const actor = req.profile!;
-  if (!actor.isSuperAdmin && !actor.isAdmin) {
+  const isActiveAgency =
+    !actor.isSuperAdmin &&
+    !actor.isAdmin &&
+    actor.role === 'admin' &&
+    actor.subscriptionStatus === 'active' &&
+    Boolean(actor.subscriptionExpiresAt && new Date(actor.subscriptionExpiresAt).getTime() > Date.now());
+  if (!actor.isSuperAdmin && !actor.isAdmin && !isActiveAgency) {
     res.status(403).json({error: 'Forbidden'});
     return;
   }
 
   const target = await db.query.users.findFirst({
     where: eq(schema.users.uid, targetUid),
-    columns: {uid: true, platformId: true, isAdmin: true, isSuperAdmin: true},
+    columns: {uid: true, platformId: true, isAdmin: true, isSuperAdmin: true, managedByAdminId: true, invitedByUserId: true},
   });
 
   if (!target) {
@@ -213,7 +271,12 @@ export const handleSuspendUser = async (req: AuthenticatedRequest, res: Response
     res.status(403).json({error: 'Cannot modify another admin account'});
     return;
   }
-  if (!actor.isSuperAdmin && (await isDedicatedWhiteLabelAdmin(actor)) && target.platformId !== actor.platformId) {
+  if (isActiveAgency) {
+    if (target.managedByAdminId !== actor.uid && target.invitedByUserId !== actor.uid) {
+      res.status(403).json({error: 'You can only suspend users managed by your agency.'});
+      return;
+    }
+  } else if (!actor.isSuperAdmin && (await isDedicatedWhiteLabelAdmin(actor)) && target.platformId !== actor.platformId) {
     res.status(403).json({error: 'User is outside your platform'});
     return;
   }
@@ -221,11 +284,12 @@ export const handleSuspendUser = async (req: AuthenticatedRequest, res: Response
   // Enforced at app.ts's requireAuth (checks profile.status on every request) — there is
   // no separate auth-provider-level ban to set, unlike the old Supabase Auth admin API.
   await db.update(schema.users).set({status}).where(eq(schema.users.uid, targetUid));
+  await audit?.(actor, 'USER_STATUS_CHANGE', 'user', targetUid, {status});
 
   res.json({uid: targetUid, status});
 };
 
-export const handleDeleteUser = async (req: AuthenticatedRequest, res: Response) => {
+export const handleDeleteUser = async (req: AuthenticatedRequest, res: Response, audit?: AuditRecorder) => {
   const targetUid = req.params.uid;
   const actor = req.profile!;
 
@@ -284,13 +348,74 @@ export const handleDeleteUser = async (req: AuthenticatedRequest, res: Response)
       }
     }
 
-    // 2+3 in ONE transaction: delete the auth user (cascades to public.users and Better-Auth
-    // session/account rows), purge invitations, unassign units and cancel unpaid invoices.
-    // A failure part-way used to leave orphaned tenancies and invoices behind.
+    // 2+3 in ONE transaction: if a non-admin landlord/agency tries to delete a tenant who also
+    // rents from OTHER landlords, unlink only this landlord/agency's tenancies instead of wiping
+    // the shared authUser across unrelated landlords (HIGH-10). Always preserve partially paid invoices (CRIT-08).
     const email = targetUser.email.trim().toLowerCase();
-    // System access: authorization was decided above; cleanup must reach every tenancy and
-    // invoice of this account, not just the rows visible to the caller under RLS.
+    let unlinkedOnly = false;
     await withSystemAccess(() => db.transaction(async (tx) => {
+      if (!actor.isSuperAdmin && !actor.isAdmin && targetUser.role === 'tenant') {
+        const managedLandlords = (
+          await tx
+            .select({uid: schema.users.uid})
+            .from(schema.users)
+            .where(eq(schema.users.managedByAdminId, actor.uid))
+        ).map((r) => r.uid);
+        const actorScopeIds = [actor.uid, ...managedLandlords];
+        const foreignTenancy = await tx.query.properties.findFirst({
+          where: and(
+            or(sql`lower(${schema.properties.tenantId}) = ${email}`, eq(schema.properties.tenantId, targetUid)),
+            notInArray(schema.properties.landlordId, actorScopeIds),
+          ),
+          columns: {id: true},
+        });
+        const foreignLease = foreignTenancy
+          ? null
+          : await tx.query.leases.findFirst({
+              where: and(
+                eq(schema.leases.status, 'active'),
+                or(eq(schema.leases.tenantUserId, targetUid), sql`lower(${schema.leases.tenantEmail}) = ${email}`),
+                notInArray(schema.leases.landlordId, actorScopeIds),
+              ),
+              columns: {id: true},
+            });
+
+        if (foreignTenancy || foreignLease) {
+          unlinkedOnly = true;
+          await tx
+            .update(schema.leases)
+            .set({status: 'ended', endDate: new Date().toISOString().slice(0, 10), endedAt: new Date()})
+            .where(
+              and(
+                eq(schema.leases.status, 'active'),
+                inArray(schema.leases.landlordId, actorScopeIds),
+                or(eq(schema.leases.tenantUserId, targetUid), sql`lower(${schema.leases.tenantEmail}) = ${email}`),
+              ),
+            );
+          await tx
+            .delete(schema.invitations)
+            .where(and(sql`lower(${schema.invitations.email}) = ${email}`, inArray(schema.invitations.landlordId, actorScopeIds)));
+          await tx
+            .update(schema.properties)
+            .set({tenantId: null, status: 'available'})
+            .where(
+              and(
+                inArray(schema.properties.landlordId, actorScopeIds),
+                or(sql`lower(${schema.properties.tenantId}) = ${email}`, eq(schema.properties.tenantId, targetUid)),
+              ),
+            );
+          await cancelOrCloseOpenInvoicesOnMoveOut(
+            tx,
+            and(
+              inArray(schema.rentPayments.landlordId, actorScopeIds),
+              or(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, eq(schema.rentPayments.tenantId, targetUid)),
+            ),
+            'tenant_unlinked_shared_account',
+          );
+          return;
+        }
+      }
+
       await tx
         .update(schema.leases)
         .set({status: 'ended', endDate: new Date().toISOString().slice(0, 10), endedAt: new Date()})
@@ -308,18 +433,16 @@ export const handleDeleteUser = async (req: AuthenticatedRequest, res: Response)
         .update(schema.properties)
         .set({tenantId: null, status: 'available'})
         .where(or(sql`lower(${schema.properties.tenantId}) = ${email}`, eq(schema.properties.tenantId, targetUid)));
-      await tx
-        .delete(schema.rentPayments)
-        .where(
-          and(
-            or(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, eq(schema.rentPayments.tenantId, targetUid)),
-            ne(schema.rentPayments.status, 'paid'),
-          ),
-        );
+      await cancelOrCloseOpenInvoicesOnMoveOut(
+        tx,
+        or(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, eq(schema.rentPayments.tenantId, targetUid)),
+        'user_deleted',
+      );
     }));
     invalidatePublicListings();
+    await audit?.(actor, unlinkedOnly ? 'USER_UNLINKED_SHARED' : 'USER_DELETE', 'user', targetUid);
 
-    res.json({deleted: true});
+    res.json({deleted: true, unlinkedOnly});
   } catch (err: any) {
     console.error('Error in handleDeleteUser:', err);
     res.status(500).json({error: 'Failed to delete user'});

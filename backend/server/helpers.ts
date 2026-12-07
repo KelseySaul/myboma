@@ -47,8 +47,10 @@ const safeEqual = (a: string, b: string) => {
  * `?secret=` on the registered CallBackURL (app.ts appends it automatically).
  */
 export const verifyMpesaCallback =
-  (_isProduction?: boolean) => (req: Request, res: Response, next: NextFunction) => {
-    const secret = process.env.MPESA_CALLBACK_SECRET;
+  (_isProduction?: boolean, dedicatedSecretEnv?: 'MPESA_SUBSCRIPTION_CALLBACK_SECRET') =>
+  (req: Request, res: Response, next: NextFunction) => {
+    const secret =
+      (dedicatedSecretEnv ? process.env[dedicatedSecretEnv] : undefined) || process.env.MPESA_CALLBACK_SECRET;
     if (!secret) {
       res.status(503).json({ResultCode: 1, ResultDesc: 'M-Pesa callback secret is not configured'});
       return;

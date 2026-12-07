@@ -1,3 +1,4 @@
+import { invoiceBalance, type InvoiceLine } from '../../../../shared/billing';
 import { downloadReceiptPdf } from '../../lib/receiptPdf';
 
 export interface RentPayment {
@@ -6,6 +7,8 @@ export interface RentPayment {
   propertyId: string;
   landlordId: string;
   amount: number;
+  amountPaid?: number;
+  lineItems?: InvoiceLine[];
   invoiceType?: 'rent' | 'deposit' | 'move_in';
   depositPortion?: number;
   status: 'paid' | 'pending' | 'overdue' | 'verifying';
@@ -23,6 +26,7 @@ export interface MaintenanceRequest {
   description: string;
   status: 'pending' | 'in-progress' | 'resolved';
   priority: 'low' | 'medium' | 'high' | 'urgent';
+  resolutionNotes?: string | null;
   createdAt: string;
 }
 
@@ -32,6 +36,8 @@ export interface TenantProperty {
   title: string;
   location: string;
   unitNumber?: string | null;
+  /** The account number to type on the landlord's Paybill for this unit. */
+  accountRef?: string | null;
 }
 
 export interface TenantLandlord {
@@ -49,6 +55,8 @@ export interface TenantLandlord {
   mpesaPaybillNumber?: string | null;
   mpesaPaybillAccount?: string | null;
   mpesaTillNumber?: string | null;
+  /** Landlord's Paybill payments are matched to units automatically by account number. */
+  paybillMatching?: boolean;
   rentOnlineCheckoutEnabled?: boolean;
   /** Landlord saved their own Daraja keys: an STK prompt pays their Till / Paybill directly. */
   mpesaStkEnabled?: boolean;
@@ -84,7 +92,7 @@ export interface TenantNotification {
   read: boolean;
 }
 
-export const formatMoney = (amount: number | string) => `KES ${Number(amount || 0).toLocaleString('en-KE')}`;
+export const formatMoney = (amount: number | string) => `KSh ${Number(amount || 0).toLocaleString('en-KE')}`;
 
 /** Dates from the API are either YYYY-MM-DD or ISO timestamps. */
 export const parseDate = (value: string) => {
@@ -125,7 +133,7 @@ export function rentState(payments: RentPayment[]): RentState {
     return {
       kind: 'overdue',
       payment: overdue[0],
-      total: overdue.reduce((sum, p) => sum + Number(p.amount || 0), 0),
+      total: overdue.reduce((sum, p) => sum + invoiceBalance(p), 0),
       count: overdue.length,
       days: Math.abs(daysUntil(overdue[0].dueDate)),
     };
@@ -160,9 +168,7 @@ export const REPAIR_STATUS_LABELS: Record<MaintenanceRequest['status'], string> 
 };
 
 const receiptReference = (payment: RentPayment) =>
-  payment.providerReference?.toLowerCase().startsWith('manual-')
-    ? `MANUAL-${payment.providerReference.split('-').pop()}`
-    : payment.providerReference || payment.id;
+  `MB-RENT-${payment.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`;
 
 const PROVIDER_LABELS: Record<string, string> = {
   mpesa: 'M-Pesa prompt',
@@ -204,8 +210,14 @@ export function downloadRentReceipt(payment: RentPayment, tenantName: string, te
   const home = propertyTitle || 'Your home';
   const deposit = Math.max(0, Math.min(Number(payment.depositPortion) || 0, payment.amount));
   const month = new Date(payment.dueDate).toLocaleDateString('en-KE', { month: 'long', year: 'numeric' });
-  const items =
-    payment.invoiceType === 'deposit'
+  const storedLines = Array.isArray(payment.lineItems) && payment.lineItems.length > 0 ? payment.lineItems : null;
+  const items = storedLines
+    ? storedLines.map((line) => ({
+        description: line.description || line.kind,
+        detail: home,
+        amount: Number(line.amount || 0),
+      }))
+    : payment.invoiceType === 'deposit'
       ? [{ description: 'Security deposit', detail: home, amount: payment.amount }]
       : deposit > 0
         ? [

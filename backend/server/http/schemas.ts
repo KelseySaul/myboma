@@ -12,12 +12,16 @@ export const mediaUrlSchema = z
     {message: 'Must be a valid http(s) URL or uploaded file path'},
   );
 export const phoneSchema = z
-  .string()
-  .max(20)
-  .regex(/^\+?\d+$/)
-  .or(z.literal(''))
-  .nullable()
-  .optional();
+  .preprocess(
+    (value) => (typeof value === 'string' ? value.trim().replace(/[\s\-().]/g, '') : value),
+    z
+      .string()
+      .max(20)
+      .regex(/^\+?\d{7,15}$/, 'Enter a valid phone number')
+      .or(z.literal(''))
+      .nullable()
+      .optional(),
+  );
 
 /** Parses a comma-separated (or repeated) query parameter of account UUIDs. Invalid entries are ignored. */
 export const parseAccountIdsParam = (raw: unknown): string[] => {

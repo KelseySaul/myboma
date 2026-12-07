@@ -1,13 +1,30 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Download, Plus, Receipt, Send } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { CheckCircle2, ChevronDown, Download, Plus, Receipt, Send, Wallet, XCircle } from 'lucide-react';
 import { Pagination, usePagination } from '@/components/ui/pagination';
-import type { Booking, Expense, Property, RentPayment } from './types';
+import { invoiceBalance, nonDepositCollected } from '../../../../shared/billing';
+import { getMyMpesaStk } from '../../lib/api';
+import type { UserProfile } from '../../App';
+import type { Booking, Building, Expense, Property, RentPayment } from './types';
 import { ActionButton, EmptyBlock, FilterChips, Panel, SearchInput, StatusPill, daysLate, isLate, kes, shortDate } from './ui';
 import UnitRentBoard from './UnitRentBoard';
+import InvoiceActionsDialog, { InvoiceBreakdown, type InvoiceAction } from './billing/InvoiceActionsDialog';
+import PaybillInbox from './billing/PaybillInbox';
+import MeterReadingsPanel from './billing/MeterReadingsPanel';
+import BillingSetup from './billing/BillingSetup';
+import ReportsPanel from './billing/ReportsPanel';
+import OwnerStatementsPanel from './billing/OwnerStatementsPanel';
 
 type Filter = 'all' | 'unpaid' | 'late' | 'verifying' | 'paid';
+type Section = 'invoices' | 'paybill' | 'meters' | 'reports' | 'owners' | 'setup';
 
 interface PaymentsTabProps {
+  profile: UserProfile;
+  buildings: Building[];
+  /** Super-admin account selection; undefined for a landlord's own view. */
+  accountIds?: string[];
+  onRefresh: () => void;
   properties: Property[];
   payments: RentPayment[];
   expenses: Expense[];
@@ -19,8 +36,10 @@ interface PaymentsTabProps {
   onRemind: (payment: RentPayment) => void;
   onRemindAll: (payments: RentPayment[]) => void;
   onRecordCash: (payment: RentPayment) => void;
+  onRejectCash?: (payment: RentPayment) => void;
   onAssignProperty: (property: Property) => void;
   onRecordExpense: () => void;
+  onOpenSettings?: () => void;
 }
 
 const csvCell = (value: unknown) => {
@@ -30,11 +49,23 @@ const csvCell = (value: unknown) => {
 };
 
 const PROVIDERS: Record<string, string> = { mpesa: 'M-Pesa', pesapal: 'Card', stripe: 'Card', manual: 'Cash' };
+const methodLabelFor = (p: RentPayment) => {
+  const m = String(p.paymentMetadata?.method || p.paymentMetadata?.submittedMethod || '').toLowerCase();
+  if (m === 'bank') return 'Bank transfer';
+  if (m === 'mpesa') return 'M-Pesa';
+  if (m === 'cash') return 'Cash';
+  return p.paymentProvider ? PROVIDERS[p.paymentProvider] ?? p.paymentProvider : '';
+};
 
 export default function PaymentsTab(props: PaymentsTabProps) {
   const { properties, payments, expenses, bookings } = props;
+  const [section, setSection] = useState<Section>('invoices');
+  const [invoiceView, setInvoiceView] = useState<'board' | 'ledger'>('board');
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
+  const [invoiceAction, setInvoiceAction] = useState<InvoiceAction>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const { data: mpesa } = useQuery({ queryKey: ['me', 'mpesa-stk'], queryFn: getMyMpesaStk, enabled: !props.accountIds });
 
   const now = new Date();
   const inThisMonth = (value?: string | null) => {
@@ -46,10 +77,25 @@ export default function PaymentsTab(props: PaymentsTabProps) {
   const summary = useMemo(() => {
     const paidThisMonth = payments.filter((p) => p.status === 'paid' && inThisMonth(p.paidAt || p.dueDate));
     const unpaid = payments.filter((p) => p.status !== 'paid');
+    // Money received this month excluding refundable security deposits (CRIT-09):
+    // part payments on open invoices + net rent on invoices settled this month.
+    const receipts = (p: RentPayment) =>
+      (Array.isArray(p.paymentMetadata?.receipts) ? (p.paymentMetadata!.receipts as Array<{ amount?: number; receivedAt?: string }>) : []);
+    const receivedThisMonth = (p: RentPayment) => {
+      const monthReceipts = receipts(p).filter((r) => inThisMonth(r.receivedAt)).reduce((s, r) => s + Number(r.amount || 0), 0);
+      const raw = monthReceipts > 0 ? monthReceipts : inThisMonth(p.paidAt || p.dueDate) ? Number(p.amountPaid || 0) : 0;
+      return nonDepositCollected({ ...p, amountPaid: raw });
+    };
+    const receivedEarlier = (p: RentPayment) => receipts(p).filter((r) => r.receivedAt && !inThisMonth(r.receivedAt)).reduce((s, r) => s + Number(r.amount || 0), 0);
     return {
-      received: paidThisMonth.reduce((s, p) => s + Number(p.amount || 0), 0),
-      unpaid: unpaid.reduce((s, p) => s + Number(p.amount || 0), 0),
-      late: payments.filter(isLate).reduce((s, p) => s + Number(p.amount || 0), 0),
+      received:
+        paidThisMonth.reduce(
+          (s, p) => s + Math.max(0, nonDepositCollected({ ...p, amountPaid: Number(p.amount || 0) }) - receivedEarlier(p)),
+          0,
+        ) +
+        unpaid.reduce((s, p) => s + receivedThisMonth(p), 0),
+      unpaid: unpaid.reduce((s, p) => s + invoiceBalance(p), 0),
+      late: payments.filter(isLate).reduce((s, p) => s + invoiceBalance(p), 0),
       expenses: expenses.filter((e) => inThisMonth(e.expenseDate)).reduce((s, e) => s + Number(e.amount || 0), 0),
       shortStays: bookings.filter((b) => b.status === 'confirmed' && inThisMonth(b.startDate)).reduce((s, b) => s + Number(b.totalPrice || 0), 0),
     };
@@ -73,9 +119,9 @@ export default function PaymentsTab(props: PaymentsTabProps) {
   const expensePager = usePagination(expenses, 8);
 
   const exportCsv = () => {
-    const header = ['Tenant', 'Property', 'Amount (KES)', 'Due date', 'Status', 'Paid on', 'Paid by'];
+    const header = ['Tenant', 'Property', 'Amount (KSh)', 'Paid (KSh)', 'Balance (KSh)', 'Due date', 'Status', 'Paid on', 'Paid by'];
     const rows = filtered.map((p) => [
-      props.tenantName(p.tenantId), props.propertyName(p.propertyId), p.amount, p.dueDate, p.status,
+      props.tenantName(p.tenantId), props.propertyName(p.propertyId), p.amount, p.amountPaid ?? 0, invoiceBalance(p), p.dueDate, p.status,
       p.paidAt ? new Date(p.paidAt).toISOString().slice(0, 10) : '', p.paymentProvider ? PROVIDERS[p.paymentProvider] ?? p.paymentProvider : '',
     ]);
     const csv = [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
@@ -96,31 +142,155 @@ export default function PaymentsTab(props: PaymentsTabProps) {
     ...(bookings.length ? [{ label: 'Short-stay income', value: summary.shortStays }] : []),
   ];
 
+  const isAgencyOrAdmin = Boolean(
+    props.profile.role === 'admin' || props.profile.isAdmin || props.profile.isSuperAdmin || props.accountIds,
+  );
+  const sectionTabs: Array<{ id: Section; label: string }> = [
+    { id: 'invoices', label: 'Invoices' },
+    { id: 'paybill', label: 'Payment inbox' },
+    { id: 'meters', label: 'Meter readings' },
+    { id: 'reports', label: 'Reports' },
+    ...(isAgencyOrAdmin ? [{ id: 'owners' as const, label: 'Owner statements' }] : []),
+    // Billing rules belong to the signed-in landlord, not to accounts a super admin inspects.
+    ...(!props.accountIds ? [{ id: 'setup' as const, label: 'Billing setup' }] : []),
+  ];
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-xl font-bold tracking-tight text-[#161426] dark:text-white sm:text-2xl">Rent &amp; payments</h1>
-          <p className="text-xs text-[#5D5A73] dark:text-slate-400 sm:text-sm">
-            Monthly invoices run automatically. M-Pesa and card payments reconcile in real time.
+          <p className="hidden text-xs text-[#5D5A73] dark:text-slate-400 sm:block sm:text-sm">
+            Monthly invoices run automatically. Direct M-Pesa &amp; bank payments update balances and receipts in real time.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {payments.length > 0 && <ActionButton size="sm" variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportCsv}>Export CSV</ActionButton>}
-          <ActionButton size="sm" icon={<Plus className="h-4 w-4" />} onClick={props.onRecordExpense}>Record expense</ActionButton>
-        </div>
+        {section === 'invoices' && (
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {payments.length > 0 && (
+              <ActionButton size="sm" variant="secondary" icon={<Download className="h-3.5 w-3.5" />} onClick={exportCsv}>
+                <span className="hidden sm:inline">Export CSV</span>
+                <span className="sm:hidden">CSV</span>
+              </ActionButton>
+            )}
+            <ActionButton size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={props.onRecordExpense}>
+              <span className="hidden sm:inline">Record expense</span>
+              <span className="sm:hidden">Expense</span>
+            </ActionButton>
+          </div>
+        )}
       </div>
 
-      <div className={`grid grid-cols-2 gap-3 sm:gap-4 ${cards.length >= 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
+      <FilterChips value={section} onChange={setSection} options={sectionTabs} />
+
+      {section === 'paybill' && (
+        <PaybillInbox
+          properties={properties}
+          accountIds={props.accountIds}
+          matchingEnabled={Boolean(mpesa?.paybillMatchingSince) || Boolean(props.accountIds)}
+          tenantName={props.tenantName}
+          propertyName={props.propertyName}
+          onChanged={props.onRefresh}
+          onOpenSetup={() => setSection('setup')}
+        />
+      )}
+      {section === 'meters' && (
+        <MeterReadingsPanel
+          properties={properties}
+          buildings={props.buildings}
+          accountIds={props.accountIds}
+          propertyName={props.propertyName}
+          tenantName={props.tenantName}
+          onChanged={props.onRefresh}
+        />
+      )}
+      {section === 'reports' && <ReportsPanel accountIds={props.accountIds} />}
+      {section === 'owners' && <OwnerStatementsPanel accountIds={props.accountIds} currentUid={props.profile.uid} />}
+      {section === 'setup' && (
+        <BillingSetup profile={props.profile} properties={properties} buildings={props.buildings} propertyName={props.propertyName} onChanged={props.onRefresh} onOpenSettings={props.onOpenSettings} />
+      )}
+
+      <InvoiceActionsDialog
+        action={invoiceAction}
+        tenantName={props.tenantName}
+        propertyName={props.propertyName}
+        onClose={() => setInvoiceAction(null)}
+        onDone={(message) => {
+          toast.success(message);
+          props.onRefresh();
+        }}
+      />
+
+      {section === 'invoices' && (
+      <>
+
+      {/* Mobile compact 1-card summary bar (replaces 5 stacked KPI cards on phones) */}
+      <div className="rounded-xl border border-[#221844]/[0.09] bg-white p-3.5 dark:border-white/[0.08] dark:bg-[#181922] sm:hidden">
+        <div className="grid grid-cols-2 divide-x divide-[#221844]/[0.08] dark:divide-white/[0.08]">
+          <div className="pr-3">
+            <p className="text-[11px] font-medium text-[#5D5A73] dark:text-slate-400">Received this month</p>
+            <p className="mt-1 text-lg font-bold tabular-nums text-[#161426] dark:text-white">{kes(summary.received)}</p>
+          </div>
+          <div className="pl-3">
+            <p className="text-[11px] font-medium text-[#5D5A73] dark:text-slate-400">Still unpaid</p>
+            <p className="mt-1 text-lg font-bold tabular-nums text-[#161426] dark:text-white">{kes(summary.unpaid)}</p>
+          </div>
+        </div>
+        {(summary.late > 0 || summary.expenses > 0 || Number(props.depositsHeldTotal || 0) > 0) && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#221844]/[0.06] pt-2 text-[11px] text-[#5D5A73] dark:border-white/[0.06] dark:text-slate-400">
+            {summary.late > 0 && (
+              <span className="font-semibold text-rose-600 dark:text-rose-400">Overdue {kes(summary.late)}</span>
+            )}
+            {summary.expenses > 0 && <span>Expenses {kes(summary.expenses)}</span>}
+            {Number(props.depositsHeldTotal || 0) > 0 && (
+              <span>Deposits {kes(Number(props.depositsHeldTotal || 0))}</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop multi-card KPI strip */}
+      <div className={`hidden gap-4 sm:grid sm:grid-cols-2 ${cards.length >= 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
         {cards.map((card) => (
-          <div key={card.label} className={`rounded-xl border border-[#221844]/[0.09] bg-white p-3.5 dark:border-white/[0.08] dark:bg-[#181922] sm:p-5 ${card.label === 'Received this month' ? 'finance-highlight' : 'stat-tint'}`}>
-            <p className="truncate text-xs text-[#5D5A73] dark:text-slate-400 sm:text-sm">{card.label}</p>
-            <p className="mt-1.5 text-lg font-bold tabular-nums text-[#161426] dark:text-white sm:mt-2 sm:text-xl">{kes(card.value)}</p>
+          <div key={card.label} className={`rounded-xl border border-[#221844]/[0.09] bg-white p-5 dark:border-white/[0.08] dark:bg-[#181922] ${card.label === 'Received this month' ? 'finance-highlight' : 'stat-tint'}`}>
+            <p className="truncate text-sm text-[#5D5A73] dark:text-slate-400">{card.label}</p>
+            <p className="mt-2 text-xl font-bold tabular-nums text-[#161426] dark:text-white">{kes(card.value)}</p>
           </div>
         ))}
       </div>
 
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-900" role="tablist" aria-label="Invoice view mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={invoiceView === 'board'}
+            onClick={() => setInvoiceView('board')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              invoiceView === 'board'
+                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+            }`}
+          >
+            Unit board
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={invoiceView === 'ledger'}
+            onClick={() => setInvoiceView('ledger')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              invoiceView === 'ledger'
+                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+            }`}
+          >
+            Invoice ledger ({payments.length})
+          </button>
+        </div>
+      </div>
+
       {/* Full Unit-by-Unit Rent Status Board with Month Picker + Bulk Reminders */}
+      {invoiceView === 'board' && (
       <UnitRentBoard
         properties={properties}
         payments={payments}
@@ -129,10 +299,14 @@ export default function PaymentsTab(props: PaymentsTabProps) {
         onRemind={props.onRemind}
         onRemindAll={props.onRemindAll}
         onRecordCash={props.onRecordCash}
+        onRejectPayment={props.onRejectCash}
+        onRecordPayment={(payment) => setInvoiceAction({ mode: 'payment', payment })}
         onAssign={props.onAssignProperty}
       />
+      )}
 
       {/* Full Invoice Ledger */}
+      {invoiceView === 'ledger' && (
       <Panel title="All rent invoices">
         <div className="flex flex-col gap-3 border-b border-[#221844]/[0.07] px-4 py-3.5 lg:flex-row lg:items-center lg:justify-between dark:border-white/[0.07] sm:px-5">
           <FilterChips
@@ -161,16 +335,25 @@ export default function PaymentsTab(props: PaymentsTabProps) {
               {pageItems.map((payment) => {
                 const late = isLate(payment);
                 const isVerifying = payment.status === 'verifying';
+                const balance = invoiceBalance(payment);
+                const partPaid = payment.status !== 'paid' && Number(payment.amountPaid || 0) > 0;
+                const itemised = (payment.lineItems?.length ?? 0) > 1;
                 const submittedReceipt =
                   typeof payment.paymentMetadata?.submittedReceipt === 'string'
                     ? payment.paymentMetadata.submittedReceipt
                     : null;
                 return (
-                  <li key={payment.id} className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                  <li key={payment.id} className="px-4 py-4 sm:px-5">
+                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="truncate text-sm font-semibold text-[#161426] dark:text-white">{props.tenantName(payment.tenantId)}</p>
                         <StatusPill status={isVerifying ? 'verifying' : late ? 'overdue' : payment.status} />
+                        {partPaid && (
+                          <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                            Part-paid {kes(payment.amountPaid || 0)}
+                          </span>
+                        )}
                         {payment.invoiceType === 'move_in' && Number(payment.depositPortion || 0) > 0 && (
                           <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
                             Move-in (incl. {kes(payment.depositPortion || 0)} deposit)
@@ -180,7 +363,7 @@ export default function PaymentsTab(props: PaymentsTabProps) {
                       <p className="mt-0.5 truncate text-xs text-[#5D5A73] dark:text-slate-400">
                         {props.propertyName(payment.propertyId)} · due {shortDate(payment.dueDate)}
                         {payment.status === 'paid'
-                          ? ` · paid ${shortDate(payment.paidAt)}${payment.paymentProvider ? ` by ${PROVIDERS[payment.paymentProvider] ?? payment.paymentProvider}` : ''}`
+                          ? ` · paid ${shortDate(payment.paidAt)}${methodLabelFor(payment) ? ` by ${methodLabelFor(payment)}` : ''}`
                           : isVerifying && submittedReceipt
                             ? ` · ${submittedReceipt}`
                             : late
@@ -189,25 +372,50 @@ export default function PaymentsTab(props: PaymentsTabProps) {
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2.5 sm:shrink-0 sm:justify-end">
-                      <span className="text-sm font-semibold tabular-nums text-[#161426] dark:text-white">{kes(payment.amount)}</span>
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 text-right text-sm font-semibold tabular-nums text-[#161426] dark:text-white"
+                        onClick={() => setExpanded(expanded === payment.id ? null : payment.id)}
+                        aria-expanded={expanded === payment.id}
+                        title="Show charges"
+                      >
+                        {payment.status === 'paid' ? kes(payment.amount) : kes(balance)}
+                        {partPaid && <span className="text-xs font-normal text-[#5D5A73]">of {kes(payment.amount)}</span>}
+                        <ChevronDown className={`h-3.5 w-3.5 text-[#8A86A1] transition ${expanded === payment.id ? 'rotate-180' : ''} ${itemised || partPaid ? '' : 'opacity-50'}`} />
+                      </button>
                       {payment.status !== 'paid' && (
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           {!isVerifying && (
                             <ActionButton size="sm" variant="secondary" icon={<Send className="h-3.5 w-3.5" />} loading={props.isBusy(`remind-${payment.id}`)} onClick={() => props.onRemind(payment)}>
                               Remind
                             </ActionButton>
                           )}
-                          <ActionButton
-                            size="sm"
-                            icon={isVerifying ? <CheckCircle2 className="h-3.5 w-3.5" /> : undefined}
-                            loading={props.isBusy(`cash-${payment.id}`)}
-                            onClick={() => props.onRecordCash(payment)}
-                          >
-                            {isVerifying ? 'Confirm paid' : 'Mark paid'}
-                          </ActionButton>
+                          {isVerifying ? (
+                            <>
+                              {props.onRejectCash && (
+                                <ActionButton size="sm" variant="secondary" icon={<XCircle className="h-3.5 w-3.5" />} loading={props.isBusy(`reject-${payment.id}`)} onClick={() => props.onRejectCash!(payment)}>
+                                  Reject
+                                </ActionButton>
+                              )}
+                              <ActionButton size="sm" icon={<CheckCircle2 className="h-3.5 w-3.5" />} loading={props.isBusy(`cash-${payment.id}`)} onClick={() => props.onRecordCash(payment)}>
+                                Confirm paid
+                              </ActionButton>
+                            </>
+                          ) : (
+                            <ActionButton size="sm" icon={<Wallet className="h-3.5 w-3.5" />} onClick={() => setInvoiceAction({ mode: 'payment', payment })}>
+                              Record payment
+                            </ActionButton>
+                          )}
+                          {!props.accountIds && (
+                            <ActionButton size="sm" variant="ghost" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setInvoiceAction({ mode: 'charge', payment })}>
+                              Charge
+                            </ActionButton>
+                          )}
                         </div>
                       )}
                     </div>
+                   </div>
+                   {expanded === payment.id && <div className="mt-3 sm:max-w-md"><InvoiceBreakdown payment={payment} /></div>}
                   </li>
                 );
               })}
@@ -216,31 +424,40 @@ export default function PaymentsTab(props: PaymentsTabProps) {
           </>
         )}
       </Panel>
+      )}
 
+      {expenses.length === 0 ? (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-[#221844]/[0.09] bg-white px-4 py-3 dark:border-white/[0.08] dark:bg-[#181922] sm:px-5 sm:py-3.5">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#161426] dark:text-white">Expenses</p>
+            <p className="truncate text-xs text-[#5D5A73] dark:text-slate-400">Log repairs or utilities to track net profit.</p>
+          </div>
+          <ActionButton size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={props.onRecordExpense}>Add</ActionButton>
+        </div>
+      ) : (
       <Panel title="Expenses" action={<ActionButton size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={props.onRecordExpense}>Add</ActionButton>}>
-        {expenses.length === 0 ? (
-          <p className="p-5 text-sm text-[#5D5A73] dark:text-slate-400">Record repairs, utilities and other costs to see what you really earn.</p>
-        ) : (
-          <>
-            <ul className="divide-y divide-[#221844]/[0.06] dark:divide-white/[0.06]">
-              {expensePager.pageItems.map((expense) => (
-                <li key={expense.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-[#161426] dark:text-white">{expense.description || expense.category}</p>
-                    <p className="truncate text-xs capitalize text-[#5D5A73] dark:text-slate-400">
-                      {expense.category} · {shortDate(expense.expenseDate)}{expense.propertyId ? ` · ${props.propertyName(expense.propertyId)}` : ''}
-                    </p>
-                  </div>
-                  <span className="shrink-0 text-sm font-semibold tabular-nums text-[#161426] dark:text-white">{kes(expense.amount)}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="px-4 pb-4 sm:px-5">
-              <Pagination {...expensePager} onPageChange={expensePager.setPage} label="expenses" />
-            </div>
-          </>
-        )}
+        <>
+          <ul className="divide-y divide-[#221844]/[0.06] dark:divide-white/[0.06]">
+            {expensePager.pageItems.map((expense) => (
+              <li key={expense.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-[#161426] dark:text-white">{expense.description || expense.category}</p>
+                  <p className="truncate text-xs capitalize text-[#5D5A73] dark:text-slate-400">
+                    {expense.category} · {shortDate(expense.expenseDate)}{expense.propertyId ? ` · ${props.propertyName(expense.propertyId)}` : ''}
+                  </p>
+                </div>
+                <span className="shrink-0 text-sm font-semibold tabular-nums text-[#161426] dark:text-white">{kes(expense.amount)}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="px-4 pb-4 sm:px-5">
+            <Pagination {...expensePager} onPageChange={expensePager.setPage} label="expenses" />
+          </div>
+        </>
       </Panel>
+      )}
+      </>
+      )}
     </div>
   );
 }

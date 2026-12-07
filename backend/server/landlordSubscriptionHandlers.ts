@@ -168,14 +168,14 @@ export const activateLandlordSubscription = async (
       })
       .where(eq(schema.users.uid, input.landlordId));
 
-    // Sync the subscription to any landlords managed by this admin
+    // Sync the subscription to managed landlords only (never overwrite caretaker rows — P2 #10)
     await tx
       .update(schema.users)
       .set({
         subscriptionStatus: 'active',
         subscriptionExpiresAt: periodEnd,
       })
-      .where(eq(schema.users.managedByAdminId, input.landlordId));
+      .where(and(eq(schema.users.managedByAdminId, input.landlordId), eq(schema.users.role, 'landlord')));
     return true;
   });
   if (!activated) return {alreadyActive: true, receiptNumber, receiptText: landlordReceipt};

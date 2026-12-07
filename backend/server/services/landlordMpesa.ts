@@ -1,4 +1,5 @@
-import {createCipheriv, createDecipheriv, hkdfSync, randomBytes} from 'node:crypto';
+import {createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes} from 'node:crypto';
+import * as Sentry from '@sentry/node';
 import {eq, sql} from 'drizzle-orm';
 import {rootDb, schema} from '../../db/client.ts';
 
@@ -49,6 +50,21 @@ const ensureTable = () => {
     // Owner-only table: the schema's default privileges would otherwise hand the
     // request-scoped myboma_rls role (and PUBLIC) read access to every secret here.
     // RLS with no policies is a second lock; the owner connection used below bypasses it.
+    // Automatic Paybill matching (C2B): Safaricom calls back on a per-landlord secret URL;
+    // only the SHA-256 of that secret is stored.
+    await rootDb.execute(sql`
+      ALTER TABLE public."landlordMpesaCredentials"
+        ADD COLUMN IF NOT EXISTS "c2bTokenHash" text,
+        ADD COLUMN IF NOT EXISTS "c2bRegisteredAt" timestamptz,
+        ADD COLUMN IF NOT EXISTS "stkTokenHash" text,
+        ADD COLUMN IF NOT EXISTS "stkTokenEnc" text
+    `);
+    await rootDb.execute(sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS landlord_mpesa_c2b_token_uq ON public."landlordMpesaCredentials" ("c2bTokenHash")
+    `);
+    await rootDb.execute(sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS landlord_mpesa_stk_token_uq ON public."landlordMpesaCredentials" ("stkTokenHash")
+    `);
     await rootDb.execute(sql`ALTER TABLE public."landlordMpesaCredentials" ENABLE ROW LEVEL SECURITY`);
     await rootDb.execute(sql`REVOKE ALL ON public."landlordMpesaCredentials" FROM PUBLIC`);
     await rootDb.execute(sql`
@@ -66,8 +82,14 @@ const ensureTable = () => {
   return tableReady;
 };
 
+let warnedMissingDedicatedKey = false;
 const encryptionKey = () => {
-  const secret = process.env.MPESA_CREDENTIALS_KEY || process.env.BETTER_AUTH_SECRET;
+  const dedicated = process.env.MPESA_CREDENTIALS_KEY;
+  if (!dedicated && !warnedMissingDedicatedKey && process.env.NODE_ENV === 'production') {
+    warnedMissingDedicatedKey = true;
+    console.warn('[M-Pesa Vault] MPESA_CREDENTIALS_KEY is not set; falling back to BETTER_AUTH_SECRET. Set a dedicated MPESA_CREDENTIALS_KEY so auth secret rotation never breaks Daraja decryption.');
+  }
+  const secret = dedicated || process.env.BETTER_AUTH_SECRET;
   if (!secret || secret.length < 32) {
     throw new Error('MPESA_CREDENTIALS_KEY must be set (32+ random characters) to store landlord M-Pesa keys.');
   }
@@ -105,12 +127,13 @@ type CredentialRow = {
   passkeyEnc: string;
   verifiedAt: string | null;
   updatedAt: string;
+  c2bRegisteredAt?: string | null;
 };
 
 const fetchRow = async (landlordId: string) => {
   await ensureTable();
   const result = await rootDb.execute(sql`
-    SELECT "landlordId", "shortcode", "consumerKeyEnc", "consumerKeyLast4", "consumerSecretEnc", "passkeyEnc", "verifiedAt", "updatedAt"
+    SELECT "landlordId", "shortcode", "consumerKeyEnc", "consumerKeyLast4", "consumerSecretEnc", "passkeyEnc", "verifiedAt", "updatedAt", "c2bRegisteredAt"
     FROM public."landlordMpesaCredentials" WHERE "landlordId" = ${landlordId} LIMIT 1
   `);
   return ((result as unknown as {rows?: CredentialRow[]}).rows ?? (result as unknown as CredentialRow[]))[0] ?? null;
@@ -125,6 +148,7 @@ export const getLandlordMpesaStatus = async (landlordId: string) => {
     shortcode: row.shortcode,
     consumerKeyHint: `••••${row.consumerKeyLast4}`,
     verifiedAt: row.verifiedAt,
+    paybillMatchingSince: row.c2bRegisteredAt ?? null,
     environment: process.env.MPESA_ENV === 'production' ? 'production' : 'sandbox',
   };
 };
@@ -140,8 +164,10 @@ export const getLandlordMpesaCredentials = async (landlordId: string): Promise<L
       consumerSecret: decrypt(row.consumerSecretEnc, landlordId),
       passkey: decrypt(row.passkeyEnc, landlordId),
     };
-  } catch {
-    // Encryption key rotated: treat as not configured so the tenant falls back to manual Till payment.
+  } catch (error) {
+    // Encryption key rotated: report loudly to Sentry and fall back to direct manual payment.
+    Sentry.captureException(error, {extra: {landlordId, context: 'landlord_mpesa_decrypt_failed'}});
+    console.error(`[M-Pesa Vault] Failed to decrypt Daraja credentials for landlord ${landlordId}`);
     return null;
   }
 };
@@ -222,4 +248,64 @@ export const getDarajaAccessToken = async (consumerKey: string, consumerSecret: 
   const ttlSeconds = Number(data.expires_in) || 3599;
   mpesaTokenCache.set(consumerKey, {token: data.access_token, expiresAt: Date.now() + (ttlSeconds - 60) * 1000});
   return data.access_token;
+};
+
+/** Stores the hash of a landlord's C2B webhook secret after Safaricom accepted the URLs. */
+export const saveC2bRegistration = async (landlordId: string, tokenHash: string) => {
+  await ensureTable();
+  await rootDb.execute(sql`
+    UPDATE public."landlordMpesaCredentials"
+    SET "c2bTokenHash" = ${tokenHash}, "c2bRegisteredAt" = now()
+    WHERE "landlordId" = ${landlordId}
+  `);
+};
+
+/** The landlord a C2B webhook secret belongs to, with the shortcode it was registered for. */
+export const findLandlordByC2bTokenHash = async (tokenHash: string) => {
+  await ensureTable();
+  const result = await rootDb.execute(sql`
+    SELECT "landlordId", "shortcode" FROM public."landlordMpesaCredentials" WHERE "c2bTokenHash" = ${tokenHash} LIMIT 1
+  `);
+  const rows = (result as unknown as {rows?: Array<{landlordId: string; shortcode: string}>}).rows ?? (result as unknown as Array<{landlordId: string; shortcode: string}>);
+  return rows[0] ?? null;
+};
+
+/**
+ * Returns a per-landlord opaque STK callback token (minting one on first use).
+ * Stored encrypted at rest + SHA-256 hash so landlord Daraja apps NEVER receive the global
+ * MPESA_CALLBACK_SECRET and can only ever settle rent invoices belonging to that landlord.
+ */
+export const ensureLandlordStkToken = async (landlordId: string): Promise<string> => {
+  await ensureTable();
+  const existing = await rootDb.execute(sql`
+    SELECT "stkTokenEnc" FROM public."landlordMpesaCredentials" WHERE "landlordId" = ${landlordId} LIMIT 1
+  `);
+  const row = ((existing as unknown as {rows?: Array<{stkTokenEnc?: string | null}>}).rows ??
+    (existing as unknown as Array<{stkTokenEnc?: string | null}>))[0];
+  if (row?.stkTokenEnc) {
+    try {
+      return decrypt(row.stkTokenEnc, landlordId);
+    } catch {
+      // Key rotated — mint a fresh per-landlord callback token below.
+    }
+  }
+  const token = randomBytes(24).toString('base64url');
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const tokenEnc = encrypt(token, landlordId);
+  await rootDb.execute(sql`
+    UPDATE public."landlordMpesaCredentials"
+    SET "stkTokenHash" = ${tokenHash}, "stkTokenEnc" = ${tokenEnc}
+    WHERE "landlordId" = ${landlordId}
+  `);
+  return token;
+};
+
+/** Resolves the landlord who owns a per-landlord rent STK callback token. */
+export const findLandlordByStkTokenHash = async (tokenHash: string) => {
+  await ensureTable();
+  const result = await rootDb.execute(sql`
+    SELECT "landlordId", "shortcode" FROM public."landlordMpesaCredentials" WHERE "stkTokenHash" = ${tokenHash} LIMIT 1
+  `);
+  const rows = (result as unknown as {rows?: Array<{landlordId: string; shortcode: string}>}).rows ?? (result as unknown as Array<{landlordId: string; shortcode: string}>);
+  return rows[0] ?? null;
 };

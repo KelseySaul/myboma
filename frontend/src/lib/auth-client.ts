@@ -62,7 +62,20 @@ export const getLastAuthHints = (): { email?: string; phone?: string } => {
   }
 };
 
+const hasNativeSecureStorage = (): boolean => {
+  if (!IS_NATIVE || typeof window === 'undefined') return false;
+  const headers = (window as any).Capacitor?.PluginHeaders;
+  if (!Array.isArray(headers)) return false;
+  return headers.some(
+    (h: any) =>
+      h?.name === 'SecureStorage' &&
+      Array.isArray(h?.methods) &&
+      h.methods.some((m: any) => m?.name === 'internalGetItem'),
+  );
+};
+
 const loadSecureStorage = async () => {
+  if (!hasNativeSecureStorage()) return { storage: null as any };
   const mod = await import('@aparajita/capacitor-secure-storage');
   // IMPORTANT: Never resolve a Promise directly to a Capacitor plugin Proxy (`mod.SecureStorage`).
   // JS Promise resolution inspects `.then` on resolved objects, which hits Capacitor's Proxy trap
@@ -82,10 +95,22 @@ const withTimeout = <T,>(promise: Promise<T>, ms: number, fallback: T): Promise<
 let persistQueue: Promise<void> = Promise.resolve();
 const persistToken = (token: string | null) => {
   if (!IS_NATIVE) return Promise.resolve();
+  if (!hasNativeSecureStorage()) {
+    if (canUseBrowserStorage()) {
+      try {
+        if (token && getAuthPersistence()) window.localStorage.setItem(TOKEN_KEY, token);
+        else window.localStorage.removeItem(TOKEN_KEY);
+      } catch {
+        /* storage unavailable */
+      }
+    }
+    return Promise.resolve();
+  }
   persistQueue = persistQueue
     .catch(() => undefined)
     .then(async () => {
       const { storage } = await loadSecureStorage();
+      if (!storage) return;
       if (token && getAuthPersistence()) await storage.setItem(TOKEN_KEY, token);
       else await storage.removeItem(TOKEN_KEY);
     });
@@ -97,17 +122,15 @@ export const authStorageReady: Promise<void> = (async () => {
   const legacy = canUseBrowserStorage()
     ? window.localStorage.getItem(TOKEN_KEY) ?? window.sessionStorage.getItem(TOKEN_KEY)
     : null;
+  // Seed synchronously from fallback storage first so boot never blocks if keystore is slow/absent.
+  cachedToken = legacy;
+  if (!hasNativeSecureStorage()) return;
   try {
-    const { storage } = await withTimeout(loadSecureStorage(), 1500, { storage: null as any });
-    if (!storage) {
-      cachedToken = legacy;
-      return;
-    }
-    cachedToken = (await withTimeout(storage.getItem(TOKEN_KEY), 1500, null)) ?? legacy;
+    const { storage } = await withTimeout(loadSecureStorage(), 1000, { storage: null as any });
+    if (!storage) return;
+    cachedToken = (await withTimeout(storage.getItem(TOKEN_KEY), 1000, null)) ?? legacy;
     if (legacy) {
-      await withTimeout(persistToken(cachedToken), 1500, undefined);
-      // Only drop the WebView copy once the keystore write has succeeded (an over-the-air
-      // JS update can reach an older native build that lacks the secure-storage plugin).
+      await withTimeout(persistToken(cachedToken), 1000, undefined);
       window.localStorage.removeItem(TOKEN_KEY);
       window.sessionStorage.removeItem(TOKEN_KEY);
     }
