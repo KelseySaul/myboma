@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { authClient, clearStoredToken } from './lib/auth-client';
-import { getSession, completePasswordReset, bffRequest, setImpersonatedUser, getPlatformBranding, updateMyProfile } from './lib/api';
+import { getSession, completePasswordReset, bffRequest, setImpersonatedUser, getPlatformBranding, updateMyProfile, acceptCoManagerInvite, setActingAs } from './lib/api';
 import LandingPage from './components/LandingPage';
 import AccountMenu from './components/AccountMenu';
 import PublicNavbar from './components/PublicNavbar';
@@ -9,6 +9,8 @@ import Sidebar from './components/Sidebar';
 import CommandPalette from './components/CommandPalette';
 import Footer from './components/Footer';
 import ImpersonationBanner from './components/ImpersonationBanner';
+import AccountModeBanner from './components/AccountModeBanner';
+import DemoGuard from './components/DemoGuard';
 import AuthDialog, { type AuthIntent } from './components/auth/AuthDialog';
 import { tenantConfig } from './config/tenant';
 
@@ -107,6 +109,12 @@ export interface UserProfile {
   subscriptionExpiresAt?: string;
   /** Units bought on top of the plan limit. */
   extraUnits?: number;
+  /** Super Admin: never pays; custom limits (null = plan default, 0 = unlimited). */
+  complimentary?: boolean;
+  customUnitLimit?: number | null;
+  customBuildingLimit?: number | null;
+  /** The shared read-only demo account. */
+  isDemo?: boolean;
   createdAt: string;
   mustChangePassword?: boolean;
   status?: string;
@@ -450,6 +458,43 @@ export default function App() {
   // Polls for profile changes (role/subscription updates made elsewhere, e.g. by an
   // admin) — replaces the old Supabase Realtime `profile-changes-*` channel.
   const { data: sessionData } = useSessionProfile(user?.id);
+  /** Set while this person works in a landlord's account as their co-manager. */
+  const coManager = (sessionData as { coManager?: { displayName?: string | null; email: string } | null } | undefined)?.coManager ?? null;
+
+  // Co-manager invitation links (/?co_manager_invite=<token>): accept once signed in with the
+  // invited email, then open the owner's workspace.
+  useEffect(() => {
+    if (sessionPending) return;
+    const INVITE_KEY = 'myboma_co_manager_invite';
+    const url = new URL(window.location.href);
+    const fromUrl = url.searchParams.get('co_manager_invite');
+    if (fromUrl) {
+      url.searchParams.delete('co_manager_invite');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      try { window.sessionStorage.setItem(INVITE_KEY, fromUrl); } catch { /* storage unavailable */ }
+    }
+    let token = fromUrl;
+    if (!token) {
+      try { token = window.sessionStorage.getItem(INVITE_KEY); } catch { token = null; }
+    }
+    if (!token) return;
+    if (!user) {
+      if (fromUrl) {
+        toast.info('Sign in (or create a free account) with the email address the invitation was sent to.');
+        setPublicAuthIntent({ mode: 'signin' });
+        setIsAuthOpen(true);
+      }
+      return;
+    }
+    try { window.sessionStorage.removeItem(INVITE_KEY); } catch { /* storage unavailable */ }
+    acceptCoManagerInvite(token)
+      .then((result) => {
+        toast.success(`You can now manage ${result.ownerName}'s account.`);
+        setActingAs(result.ownerId);
+        window.location.assign('/');
+      })
+      .catch((error: Error) => toast.error(error.message));
+  }, [sessionPending, user?.id]);
   useEffect(() => {
     if (!sessionData) return;
     const p = normalizeProfile(sessionData.profile);
@@ -940,6 +985,14 @@ export default function App() {
             <ImpersonationBanner target={impersonatedProfile} onExit={handleExitImpersonation} />
           </div>
         )}
+        {!impersonatedProfile && profile && (
+          <AccountModeBanner
+            isDemo={Boolean(profile.isDemo)}
+            ownerName={profile.displayName || profile.email}
+            coManager={coManager}
+          />
+        )}
+        {!impersonatedProfile && profile?.isDemo && <DemoGuard />}
 
         {/* Clear View-As Preview Strip when an Admin/Superadmin previews another role */}
         {!impersonatedProfile && profile?.isAdmin && activeView && activeView !== profile.role && (

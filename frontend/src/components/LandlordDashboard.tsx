@@ -127,15 +127,21 @@ export default function LandlordDashboard({
   const { data: livePlans } = useSubscriptionPlans();
   const features = useMemo(
     () => getSubscriptionFeatures(profile, livePlans),
-    [profile.subscriptionPlan, profile.role, profile.extraUnits, livePlans],
+    [profile.subscriptionPlan, profile.role, profile.extraUnits, profile.customUnitLimit, profile.customBuildingLimit, livePlans],
   );
   // Paid plans with a unit limit can buy extra units instead of upgrading the whole plan.
   const canAddUnits = useMemo(() => {
     const parsed = parseSubscriptionPlan(profile.subscriptionPlan ?? null);
     const current = parsed ? livePlans?.find((p) => p.id === parsed.tier) : undefined;
     const expires = profile.subscriptionExpiresAt ? new Date(profile.subscriptionExpiresAt).getTime() : 0;
-    return Boolean(current && getExtraUnitMonthlyPrice(current) !== null && profile.subscriptionStatus === 'active' && expires > Date.now());
-  }, [profile.subscriptionPlan, profile.subscriptionStatus, profile.subscriptionExpiresAt, livePlans]);
+    return Boolean(
+      !profile.complimentary &&
+        current &&
+        getExtraUnitMonthlyPrice(current) !== null &&
+        profile.subscriptionStatus === 'active' &&
+        expires > Date.now(),
+    );
+  }, [profile.subscriptionPlan, profile.subscriptionStatus, profile.subscriptionExpiresAt, profile.complimentary, livePlans]);
   const isPlatformAdmin = Boolean(profile.isAdmin || profile.isSuperAdmin);
   // Free plan allows up to 2 units and 1 building; paid plans scale up to unlimited.
   const onFreePlan = isFreePlan(profile.subscriptionPlan) && !isPlatformAdmin;
@@ -280,6 +286,10 @@ export default function LandlordDashboard({
 
   const openAddProperty = () => {
     if (remainingUnits === 0) {
+      if (profile.complimentary) {
+        toast.info(`Your account allows ${features.maxListings} ${features.maxListings === 1 ? 'unit' : 'units'}. Contact MyBoma support to raise your limit.`);
+        return;
+      }
       if (canAddUnits) {
         toast.info(`You're using all ${features.maxListings} units. Add more units to keep going.`);
         setAddUnitsOpen(true);

@@ -1,7 +1,7 @@
 import * as Sentry from '@sentry/node';
 import {isRlsEnabled} from '../../db/requestContext.ts';
 import {runInRlsScope} from '../../db/rlsScope.ts';
-import {eq} from 'drizzle-orm';
+import {and, eq} from 'drizzle-orm';
 import {type NextFunction, type Request, type Response} from 'express';
 import {makeLimiter as limiter} from './rateLimits.ts';
 import {fromNodeHeaders} from 'better-auth/node';
@@ -10,7 +10,7 @@ import {auth} from '../auth.ts';
 import {db, schema} from '../../db/client.ts';
 import {isSuperAdminEmail} from '../../config/superAdmin.ts';
 import {syncSuperAdminFromEnv} from '../adminHandlers.ts';
-import {isFreePlan, parseSubscriptionPlan, SUBSCRIPTION_TIERS} from '../../../shared/landlordSubscription.ts';
+import {applyAccountLimits, isFreePlan, parseSubscriptionPlan, SUBSCRIPTION_TIERS} from '../../../shared/landlordSubscription.ts';
 import type {AuthenticatedRequest, UserProfileRecord} from '../types.ts';
 import {uuidSchema} from './schemas.ts';
 
@@ -113,8 +113,8 @@ export const unitLimitFor = (profile: UserProfileRecord): number | null => {
   const parsed = parseSubscriptionPlan(profile.subscriptionPlan);
   if (!parsed || !hasActiveSubscription(profile)) return 0;
   const builtIn = SUBSCRIPTION_TIERS[parsed.tier as keyof typeof SUBSCRIPTION_TIERS];
-  if (!builtIn || builtIn.features.maxListings === null) return null;
-  return builtIn.features.maxListings + Math.max(0, Number(profile.extraUnits) || 0);
+  if (!builtIn) return null;
+  return applyAccountLimits(builtIn.features, profile).maxListings;
 };
 
 /** Building limit for the caller's plan; null = unlimited. Platform admins are unlimited. */
@@ -123,7 +123,7 @@ export const buildingLimitFor = (profile: UserProfileRecord): number | null => {
   const parsed = parseSubscriptionPlan(profile.subscriptionPlan);
   if (!parsed || !hasActiveSubscription(profile)) return 0;
   const builtIn = SUBSCRIPTION_TIERS[parsed.tier as keyof typeof SUBSCRIPTION_TIERS];
-  return builtIn ? builtIn.features.maxBuildings : null;
+  return builtIn ? applyAccountLimits(builtIn.features, profile).maxBuildings : null;
 };
 
 /** Free-plan landlords get up to 2 units and 1 building. Platform admins never are. */
@@ -131,6 +131,11 @@ export const isOnFreePlan = (profile: UserProfileRecord) =>
   !profile.isSuperAdmin && !profile.isAdmin && isFreePlan(profile.subscriptionPlan);
 
 export const FREE_PLAN_BUILDING_ERROR = 'Your current plan building limit has been reached. Upgrade your plan to add more buildings.';
+
+/** Routes a co-manager may not use on the owner's behalf (account-level, not portfolio). */
+const OWNER_ONLY_ROUTE = /^\/(me(\/|$)|landlord\/subscription|landlord\/co-managers|co-managers|platforms\/[^/]+\/branding)/;
+export const isOwnerOnlyRoute = (path: string, ownerUid: string) =>
+  OWNER_ONLY_ROUTE.test(path) || path === `/users/${ownerUid}` || path.startsWith(`/users/${ownerUid}/`);
 
 export const requireAuth = asyncHandler(async (req, res, next) => {
   // Native clients send `Authorization: Bearer <token>` (resolved by the bearer
@@ -195,6 +200,47 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
     }
     req.impersonator = profile;
     profile = target as unknown as UserProfileRecord;
+  }
+
+  // Co-managers: someone a landlord invited (e.g. a spouse) acts as that landlord by sending
+  // X-Act-As: <owner uid>. Everything then runs as the owner (scoping, RLS), except
+  // account-level routes that stay with the owner: profile/password/payout credentials,
+  // billing, branding and the co-manager list itself.
+  const actAsUid = req.headers['x-act-as'];
+  if (typeof actAsUid === 'string' && actAsUid && actAsUid !== profile.uid && !req.impersonator) {
+    if (!uuidSchema.safeParse(actAsUid).success) {
+      res.status(400).json({error: 'Invalid account ID'});
+      return;
+    }
+    const grant = await db.query.coManagers.findFirst({
+      where: and(
+        eq(schema.coManagers.ownerId, actAsUid),
+        eq(schema.coManagers.memberId, profile.uid),
+        eq(schema.coManagers.status, 'active'),
+      ),
+      columns: {id: true},
+    });
+    if (!grant) {
+      res.status(403).json({error: 'You no longer have access to this account.', code: 'co_manager_revoked'});
+      return;
+    }
+    if (req.method !== 'GET' && isOwnerOnlyRoute(req.path, actAsUid)) {
+      res.status(403).json({error: 'Only the account owner can change this.'});
+      return;
+    }
+    const owner = await db.query.users.findFirst({where: eq(schema.users.uid, actAsUid)});
+    if (!owner || owner.status === 'suspended') {
+      res.status(403).json({error: 'This account is not available.'});
+      return;
+    }
+    req.coManager = profile;
+    profile = owner as unknown as UserProfileRecord;
+  }
+
+  // The shared demo account is strictly read-only.
+  if (profile.isDemo && req.method !== 'GET') {
+    res.status(403).json({error: 'This is a read-only demo. Create a free account to make changes.', code: 'demo_read_only'});
+    return;
   }
 
   // Security (HIGH-01): Enforce role boundaries on /landlord/* so tenants and hunters

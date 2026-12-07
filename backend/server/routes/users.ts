@@ -254,6 +254,10 @@ export function registerUserRoutes(bffRouter: Router) {
         email: req.authUser?.email,
       },
       profile,
+      // Set while a co-manager is working in the owner's account (profile is the owner's).
+      coManager: req.coManager
+        ? {uid: req.coManager.uid, displayName: req.coManager.displayName, email: req.coManager.email}
+        : null,
     });
   }));
 

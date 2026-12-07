@@ -86,7 +86,7 @@ export const lookupInvite = async (token: unknown): Promise<LookupResult> => {
 export const applyInvitationToAccount = async (uid: string, payload: InvitePayload, details: {name: string; phone?: string | null}) => {
   await ensureAccountLifecycleColumns();
   const isAdmin = payload.role === 'admin';
-  const {subscriptionExpiresAt, propertyIds, ...profile} = payload.profile ?? {};
+  const {subscriptionExpiresAt, propertyIds, agencyAdmin, ...profile} = payload.profile ?? {};
   const managedByAdminId =
     profile.managedByAdminId !== undefined
       ? profile.managedByAdminId
@@ -96,7 +96,8 @@ export const applyInvitationToAccount = async (uid: string, payload: InvitePaylo
   await db
     .update(schema.users)
     .set({
-      role: payload.role,
+      // A property manager is an agency admin: role 'admin' without platform-admin rights.
+      role: agencyAdmin ? 'admin' : payload.role,
       isAdmin,
       platformId: payload.platformId,
       displayName: details.name || payload.displayName || 'User',

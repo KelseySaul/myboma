@@ -146,6 +146,32 @@ export const parsePlanPurchaseExtraUnits = (key?: string | null): number => {
   return match ? Number(match[1]) : 0;
 };
 
+/** Per-account limit adjustments: Super Admin overrides win; otherwise extra units add on. */
+export type AccountLimitAdjustments = {
+  extraUnits?: number | null;
+  /** null/undefined = plan default, 0 = unlimited, n = exactly n. */
+  customUnitLimit?: number | null;
+  customBuildingLimit?: number | null;
+};
+
+const overrideLimit = (value: number | null | undefined): number | null | undefined =>
+  value === null || value === undefined ? undefined : value === 0 ? null : value;
+
+/** Applies a Super Admin's custom limits (or bought extra units) to a plan's limits. */
+export const applyAccountLimits = <T extends {maxListings: number | null; maxBuildings: number | null}>(
+  base: T,
+  account: AccountLimitAdjustments,
+): T => {
+  const units = overrideLimit(account.customUnitLimit);
+  const buildings = overrideLimit(account.customBuildingLimit);
+  const extra = Math.max(0, Number(account.extraUnits) || 0);
+  return {
+    ...base,
+    maxListings: units !== undefined ? units : base.maxListings === null ? null : base.maxListings + extra,
+    maxBuildings: buildings !== undefined ? buildings : base.maxBuildings,
+  };
+};
+
 export type SubscriptionFeatures = {
   maxListings: number | null;
   maxBuildings: number | null;
@@ -351,13 +377,13 @@ export const getSubscriptionFeatures = (
     role?: string;
     isAdmin?: boolean;
     isSuperAdmin?: boolean;
-    extraUnits?: number | null;
-  },
+  } & AccountLimitAdjustments,
   plans?: DynamicSubscriptionPlan[],
 ): SubscriptionFeatures => {
   const base = getPlanFeatures(profile, plans);
-  const extra = Math.max(0, Number(profile.extraUnits) || 0);
-  return base.maxListings === null || extra === 0 ? base : {...base, maxListings: base.maxListings + extra};
+  // Platform admins are always unlimited.
+  if (profile.isSuperAdmin || profile.isAdmin) return base;
+  return applyAccountLimits(base, profile);
 };
 
 const getPlanFeatures = (

@@ -12,6 +12,7 @@ import type {AuthenticatedRequest, UserProfileRecord} from './types.ts';
 import {
   assertCanProvision,
   provisionUserSchema,
+  COMPLIMENTARY_EXPIRY,
   resolveProvisionedLandlordSubscription,
 } from './provisionPolicy.ts';
 
@@ -71,6 +72,15 @@ export type AuditRecorder = (
   resourceId: string | null,
   metadata?: Record<string, unknown>,
 ) => Promise<void>;
+
+/** Super admin choices for a new landlord / property manager, carried on the invite. */
+const superAdminLandlordOptions = (body: z.infer<typeof provisionUserSchema>) => ({
+  // A super admin's property manager is not managed by the super admin.
+  ...(body.propertyManager ? {agencyAdmin: true, managedByAdminId: null} : {}),
+  ...(body.complimentary ? {complimentary: true} : {}),
+  ...(body.customUnitLimit !== undefined ? {customUnitLimit: body.customUnitLimit} : {}),
+  ...(body.customBuildingLimit !== undefined ? {customBuildingLimit: body.customBuildingLimit} : {}),
+});
 
 export const handleProvisionUser = async (
   req: AuthenticatedRequest,
@@ -165,11 +175,23 @@ export const handleProvisionUser = async (
     bankAccountNumber: direct ? (body.bankAccountNumber ?? null) : null,
     bankAccountName: direct ? (body.bankAccountName ?? null) : null,
     ...(validatedPropertyIds?.length ? {propertyIds: validatedPropertyIds} : {}),
+    ...(isManagedLandlord && actor.isSuperAdmin
+      ? superAdminLandlordOptions(body)
+      : {}),
     ...(isManagedLandlord
       ? // Super admins can assign any explicit subscription tier; platform admins cover their
         // landlords; Pro Plus agencies pass their own subscription to managed landlords.
         actor.isSuperAdmin
-        ? resolveProvisionedLandlordSubscription(body.subscriptionTier, body.subscriptionBilling ?? 'monthly')
+        ? body.complimentary
+          ? {
+              subscriptionPlan: `${body.subscriptionTier || (body.propertyManager ? 'proplus' : 'pro')}:yearly`,
+              subscriptionStatus: 'active' as const,
+              subscriptionExpiresAt: COMPLIMENTARY_EXPIRY,
+            }
+          : resolveProvisionedLandlordSubscription(
+              body.subscriptionTier ?? (body.propertyManager ? 'proplus' : undefined),
+              body.subscriptionBilling ?? 'monthly',
+            )
         : actor.isAdmin
           ? {subscriptionPlan: 'proplus:yearly', subscriptionStatus: 'active' as const, subscriptionExpiresAt: '2099-12-31T23:59:59Z'}
           : {

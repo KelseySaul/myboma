@@ -25,7 +25,28 @@ import {emailSchema, parseAccountIdsParam, uuidSchema} from '../http/schemas.ts'
 import {createAndSendInvite} from '../inviteService.ts';
 import {INVITE_IDENTIFIER_PREFIX, parseInvitePayload, type InvitePayload} from '../invitePolicy.ts';
 import {billingToday, daysUntilDueDate} from '../../../shared/rentInvoices.ts';
-import {isFreePlan, parseSubscriptionPlan} from '../../../shared/landlordSubscription.ts';
+import {
+  encodeSubscriptionPlan,
+  getBillingMonths,
+  isFreePlan,
+  parseSubscriptionPlan,
+  PLAN_SLUG_RE,
+} from '../../../shared/landlordSubscription.ts';
+import {COMPLIMENTARY_EXPIRY} from '../provisionPolicy.ts';
+
+const adminPlanUpdateSchema = z
+  .object({
+    tier: z.string().trim().toLowerCase().regex(PLAN_SLUG_RE),
+    billing: z.enum(['monthly', 'quarterly', 'yearly']).default('monthly'),
+    complimentary: z.boolean().default(false),
+    /** Paid (non-complimentary) plans only; defaults to one billing period from today. */
+    expiresAt: z.string().datetime().optional(),
+    /** null = plan default, 0 = unlimited. */
+    customUnitLimit: z.number().int().min(0).max(100_000).nullable().optional(),
+    customBuildingLimit: z.number().int().min(0).max(50_000).nullable().optional(),
+    extraUnits: z.number().int().min(0).max(100_000).optional(),
+  })
+  .strict();
 import {
   ACCOUNT_LIFECYCLE_META,
   deriveAccountLifecycleState,
@@ -45,6 +66,7 @@ import {
   createSubscriptionPlan,
   createSubscriptionPlanSchema,
   deleteSubscriptionPlan,
+  getSubscriptionPlanById,
   listSubscriptionPlans,
   updateSubscriptionPlan,
   updateSubscriptionPlanSchema,
@@ -660,6 +682,69 @@ export function registerAdminRoutes(bffRouter: Router) {
         limit: 200,
       });
       res.json(rows);
+    }),
+  );
+
+  /**
+   * Super admin: set an existing landlord / property manager's plan, whether they pay, and
+   * custom limits. Complimentary plans never expire; paid ones run for one billing period
+   * from today unless an explicit expiry is given.
+   */
+  bffRouter.patch(
+    '/admin/users/:uid/plan',
+    requireAuth,
+    requireSuperAdmin,
+    validateBody(adminPlanUpdateSchema),
+    asyncHandler(async (req, res) => {
+      const body = getValidatedBody<z.infer<typeof adminPlanUpdateSchema>>(req);
+      const target = await db.query.users.findFirst({where: eq(schema.users.uid, req.params.uid)});
+      if (!target) {
+        res.status(404).json({error: 'Not found'});
+        return;
+      }
+      if (target.isSuperAdmin || target.isDemo) {
+        res.status(403).json({error: "This account's plan cannot be changed."});
+        return;
+      }
+      if (target.role !== 'landlord' && !(target.role === 'admin' && !target.isAdmin)) {
+        res.status(400).json({error: 'Plans apply to landlord and property manager accounts only.'});
+        return;
+      }
+      const plan = await getSubscriptionPlanById(body.tier);
+      if (!plan) {
+        res.status(400).json({error: 'Unknown plan.'});
+        return;
+      }
+      const isFree = plan.monthlyPriceKes <= 0;
+      let expiresAt: Date | null;
+      if (isFree) expiresAt = null;
+      else if (body.complimentary) expiresAt = new Date(COMPLIMENTARY_EXPIRY);
+      else if (body.expiresAt) expiresAt = new Date(body.expiresAt);
+      else {
+        expiresAt = new Date();
+        expiresAt.setMonth(expiresAt.getMonth() + getBillingMonths(body.billing));
+      }
+      const [updated] = await db
+        .update(schema.users)
+        .set({
+          subscriptionPlan: isFree ? 'free' : encodeSubscriptionPlan(plan.id, body.billing),
+          subscriptionStatus: 'active',
+          subscriptionExpiresAt: expiresAt,
+          complimentary: !isFree && body.complimentary,
+          customUnitLimit: body.customUnitLimit ?? null,
+          customBuildingLimit: body.customBuildingLimit ?? null,
+          ...(body.extraUnits !== undefined ? {extraUnits: body.extraUnits} : {}),
+        })
+        .where(eq(schema.users.uid, target.uid))
+        .returning();
+      await recordAudit(req.profile!, 'USER_PLAN_SET', 'user', target.uid, {
+        tier: plan.id,
+        billing: body.billing,
+        complimentary: body.complimentary,
+        customUnitLimit: body.customUnitLimit ?? null,
+        customBuildingLimit: body.customBuildingLimit ?? null,
+      });
+      res.json(updated);
     }),
   );
 

@@ -1,5 +1,5 @@
 import {randomUUID, timingSafeEqual} from 'node:crypto';
-import {desc, eq, inArray} from 'drizzle-orm';
+import {and, desc, eq, inArray, sql} from 'drizzle-orm';
 import {type Express, type Request, type Response} from 'express';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
@@ -83,9 +83,12 @@ const publicImageUrl = (request: Request, value: string) => normalizeStoredFileU
 
 /** Public (unauthenticated) routes and provider webhooks, registered after express.json(). */
 /** Public feed: never expose tenant references or internal fields. */
+/** The shared demo landlord's vacant units are sample data, never public listings. */
+const notDemoLandlord = sql`${schema.properties.landlordId} NOT IN (SELECT uid FROM public.users WHERE "isDemo")`;
+
 const loadAvailableListings = async (limit: number, offset: number) => {
   const rows = await db.query.properties.findMany({
-    where: eq(schema.properties.status, 'available'),
+    where: and(eq(schema.properties.status, 'available'), notDemoLandlord),
     orderBy: desc(schema.properties.createdAt),
     columns: {
       id: true, landlordId: true, platformId: true, buildingId: true, unitNumber: true, title: true,
@@ -149,7 +152,7 @@ export function registerPublicRoutes(app: Express) {
     asyncHandler(async (req, res) => {
       const enquiry = getValidatedBody<z.infer<typeof publicEnquirySchema>>(req);
       const property = await db.query.properties.findFirst({
-        where: eq(schema.properties.id, enquiry.propertyId),
+        where: and(eq(schema.properties.id, enquiry.propertyId), notDemoLandlord),
         columns: {id: true, landlordId: true, title: true, location: true, type: true, price: true, status: true},
       });
       if (!property || property.status !== 'available') {

@@ -255,6 +255,8 @@ export const buildOfficialReceiptAttachment = (input: {
 
 export const sendEmail = async ({to, subject, text, html, template, replyTo, attachments}: SendEmailInput) => {
   if (!to) return;
+  // Reserved .invalid addresses (the demo account's sample tenants) can never receive mail.
+  if ([to].flat().every((address) => String(address).trim().toLowerCase().endsWith('.invalid'))) return;
   if (!resend && !smtpTransport) {
     console.warn(`[email] No email provider configured; skipped "${subject}" to ${to}`);
     return;

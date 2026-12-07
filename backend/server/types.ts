@@ -15,6 +15,8 @@ export interface AuthenticatedRequest extends Request {
   profile?: UserProfileRecord;
   /** Set when a super admin is viewing as `profile` via X-Impersonate-User (read-only). */
   impersonator?: UserProfileRecord;
+  /** Set when a co-manager acts as the owner (req.profile is then the owner). */
+  coManager?: UserProfileRecord;
   validatedBody?: unknown;
 }
 
@@ -42,6 +44,12 @@ export interface UserProfileRecord {
   subscriptionExpiresAt?: string | null;
   /** Units bought on top of the plan limit (shared/landlordSubscription.ts). */
   extraUnits?: number | null;
+  /** Super Admin: never pays; custom limits (null = plan default, 0 = unlimited). */
+  complimentary?: boolean | null;
+  customUnitLimit?: number | null;
+  customBuildingLimit?: number | null;
+  /** The shared read-only demo landlord. */
+  isDemo?: boolean | null;
 }
 
 /** Adapts a requireAuth-loaded profile (uid-keyed) to db/authz.ts's Actor shape (id-keyed). */

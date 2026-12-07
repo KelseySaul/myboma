@@ -36,7 +36,9 @@ import {registerAgencyRoutes} from './server/routes/agency.ts';
 import {registerAdminRoutes} from './server/routes/admin.ts';
 import {registerPaymentRoutes} from './server/routes/payments.ts';
 import {registerCaretakerRoutes} from './server/routes/caretaker.ts';
+import {registerCoManagerRoutes} from './server/routes/coManagers.ts';
 import {registerFirebaseAuthRoutes} from './server/routes/firebaseAuth.ts';
+import {registerDemoRoutes} from './server/routes/demo.ts';
 import {ensureAccountLifecycleColumns} from './server/services/accountLifecycleSchema.ts';
 
 const app = express();
@@ -151,6 +153,8 @@ app.use('/api', apiLimiter);
 // Firebase Phone OTP & Google token exchanges (parse JSON before Better-Auth's wildcard handler).
 app.post(['/api/auth/firebase-phone', '/api/auth/google'], express.json({limit: '32kb'}));
 registerFirebaseAuthRoutes(app);
+// Read-only demo sign-in, and the guard that keeps the demo account's auth details fixed.
+registerDemoRoutes(app);
 
 // Better-Auth parses its own request body, so it's mounted before express.json() too.
 // Sign-in / sign-up endpoints get both a failed-attempt lockout and a total burst ceiling.
@@ -235,6 +239,7 @@ registerAgencyRoutes(bffRouter);
 registerAdminRoutes(bffRouter);
 registerPaymentRoutes(bffRouter);
 registerCaretakerRoutes(bffRouter);
+registerCoManagerRoutes(bffRouter);
 
 app.use('/api/web', bffRouter);
 app.use('/api/mobile', bffRouter);

@@ -10,8 +10,10 @@ import {
   DEFAULT_SUBSCRIPTION_PLANS,
   PLAN_SLUG_RE,
   SUBSCRIPTION_TIERS,
+  applyAccountLimits,
   getDynamicPlanAmount,
   parseSubscriptionPlan,
+  type AccountLimitAdjustments,
   type BillingPeriod,
   type BuiltInSubscriptionTier,
   type DynamicSubscriptionPlan,
@@ -192,8 +194,7 @@ export async function resolveLivePlanEntitlements(profile: {
   subscriptionPlan?: string | null;
   subscriptionStatus?: string | null;
   subscriptionExpiresAt?: Date | string | null;
-  extraUnits?: number | null;
-}): Promise<{
+} & AccountLimitAdjustments): Promise<{
   maxListings: number | null;
   maxBuildings: number | null;
   maintenanceHub: boolean;
@@ -236,10 +237,10 @@ export async function resolveLivePlanEntitlements(profile: {
       planLabel: parsed.tier,
     };
   }
-  const extraUnits = Math.max(0, Number(profile.extraUnits) || 0);
+  const limits = applyAccountLimits({maxListings: plan.maxListings, maxBuildings: plan.maxBuildings}, profile);
   return {
-    maxListings: plan.maxListings === null ? null : plan.maxListings + extraUnits,
-    maxBuildings: plan.maxBuildings,
+    maxListings: limits.maxListings,
+    maxBuildings: limits.maxBuildings,
     maintenanceHub: plan.maintenanceHub,
     caretakerAccess: plan.caretakerAccess,
     agencyAccess: plan.agencyAccess,

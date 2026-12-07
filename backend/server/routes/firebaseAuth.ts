@@ -46,7 +46,7 @@ const firebasePhoneAuthSchema = z
   .strict();
 
 /** Mints a genuine Better-Auth session row + signed Set-Cookie + bearer token header. */
-async function createBetterAuthSessionForUser(
+export async function createBetterAuthSessionForUser(
   userId: string,
   req: {ip?: string; headers: Record<string, string | string[] | undefined>},
   rememberMe: boolean,
@@ -267,10 +267,13 @@ export function registerFirebaseAuthRoutes(app: Express) {
           rentRecipientId: phoneInviteProfile.rentRecipientId ?? null,
           email: candidateEmail,
           displayName,
-          role: resolvedRole,
+          role: phoneInviteProfile.agencyAdmin ? 'admin' : resolvedRole,
           isAdmin: false,
           isSuperAdmin: false,
           phone: verified.phoneNumber,
+          complimentary: phoneInviteProfile.complimentary ?? false,
+          customUnitLimit: phoneInviteProfile.customUnitLimit ?? null,
+          customBuildingLimit: phoneInviteProfile.customBuildingLimit ?? null,
           rentPayoutMethod: phoneInviteProfile.rentPayoutMethod ?? null,
           mpesaSettlementPhone: phoneInviteProfile.mpesaSettlementPhone ?? null,
           mpesaSettlementShortCode: phoneInviteProfile.mpesaSettlementShortCode ?? null,
@@ -491,9 +494,12 @@ export function registerFirebaseAuthRoutes(app: Express) {
           rentRecipientId: inviteProfile.rentRecipientId ?? null,
           email,
           displayName,
-          role: resolvedRole,
+          role: inviteProfile.agencyAdmin && !isEnvSuper ? 'admin' : resolvedRole,
           isAdmin: isAdminFlag,
           isSuperAdmin: isEnvSuper,
+          complimentary: inviteProfile.complimentary ?? false,
+          customUnitLimit: inviteProfile.customUnitLimit ?? null,
+          customBuildingLimit: inviteProfile.customBuildingLimit ?? null,
           phone: pendingInvite?.phone ?? null,
           avatarUrl: verified.picture,
           rentPayoutMethod: inviteProfile.rentPayoutMethod ?? null,
