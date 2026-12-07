@@ -108,7 +108,7 @@ import PhotoCaptureControl from './PhotoCaptureControl';
 import PropertyDescriptionPresets from './PropertyDescriptionPresets';
 
 const formatKes = (amount: number | string | null | undefined) =>
-  `KES ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
+  `KSh ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
 
 const PROPERTY_TYPE_OPTIONS = [
   { id: 'residential', label: 'Home', suffix: '/mo', icon: Home },
@@ -1458,7 +1458,7 @@ export default function AdminDashboard({
                                     {livePlans.map((info) => {
                                       const priceLabel =
                                         info.monthlyPriceKes === 0
-                                          ? `KES 0 (${formatPlanTagline(info.maxListings, info.maxBuildings)})`
+                                          ? `KSh 0 (${formatPlanTagline(info.maxListings, info.maxBuildings)})`
                                           : `${formatPlanPrice(info.monthlyPriceKes)}/mo`;
                                       return (
                                         <option key={info.id} value={info.id}>
@@ -1963,9 +1963,9 @@ export default function AdminDashboard({
                               </Select>
                             </div>
                             <div className="space-y-1.5">
-                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Base rent (KES)</label>
+                              <label className="text-xs font-medium text-[#1C2B33] dark:text-slate-200">Base rent (KSh)</label>
                               <div className="relative">
-                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KES</span>
+                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KSh</span>
                                 <Input type="number" className="pl-11 tabular-nums" value={bulkAddForm.price} onChange={e => setBulkAddForm({...bulkAddForm, price: e.target.value})} placeholder="50,000" />
                               </div>
                             </div>
@@ -2144,7 +2144,7 @@ export default function AdminDashboard({
                                 {propertyForm.type === 'bnb' ? 'Nightly rate' : 'Monthly rent'} <span className="text-rose-500">*</span>
                               </label>
                               <div className="relative">
-                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KES</span>
+                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KSh</span>
                                 <Input
                                   type="number"
                                   className="pl-11 pr-14 tabular-nums"
@@ -3154,7 +3154,7 @@ export default function AdminDashboard({
                     {editingProperty.type === 'bnb' ? 'Nightly rate' : 'Monthly rent'}
                   </label>
                   <div className="relative">
-                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KES</span>
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8A94A6]">KSh</span>
                     <Input
                       type="number"
                       className="pl-11 pr-14 tabular-nums"

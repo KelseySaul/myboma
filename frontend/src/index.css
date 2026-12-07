@@ -1118,7 +1118,31 @@ aside[class*="sticky"] {
   background: var(--meta-surface-subtle);
 }
 
+@keyframes myboma-marquee-rtl {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.myboma-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: myboma-marquee-rtl 40s linear infinite;
+}
+
+.myboma-marquee-shell:hover .myboma-marquee-track,
+.myboma-marquee-track.is-paused {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .myboma-marquee-track {
+    animation: none;
+  }
   .app-shell .stat-card,
   .app-shell main button.group {
     transition: none;

@@ -1,7 +1,7 @@
 {
-  "name": "MyBoma Property Management Software",
-  "short_name": "MyBoma",
-  "description": "A property management software system for Kenyan rentals, tenants, payments, maintenance and listings.",
+  "name": "MY-BOMA CLOUD",
+  "short_name": "MY-BOMA CLOUD",
+  "description": "MY-BOMA CLOUD property management software for Kenyan rentals, tenants, payments, maintenance and listings.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

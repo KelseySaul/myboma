@@ -102,7 +102,7 @@ export default function InvoiceActionsDialog({
       {isPayment ? (
         <>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Amount received (KES)" hint={Number(amount) < balance ? 'Less than the balance: recorded as a part payment.' : Number(amount) > balance ? 'Extra is applied to older or upcoming invoices.' : undefined}>
+            <Field label="Amount received (KSh)" hint={Number(amount) < balance ? 'Less than the balance: recorded as a part payment.' : Number(amount) > balance ? 'Extra is applied to older or upcoming invoices.' : undefined}>
               <input className={inputClass} type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </Field>
             <Field label="How was it paid?">
@@ -125,7 +125,7 @@ export default function InvoiceActionsDialog({
                 {CHARGEABLE.map((option) => <option key={option} value={option}>{CHARGE_LABELS[option]}</option>)}
               </select>
             </Field>
-            <Field label="Amount (KES)">
+            <Field label="Amount (KSh)">
               <input className={inputClass} type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </Field>
           </div>

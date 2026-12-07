@@ -119,7 +119,7 @@ export default function PaymentsTab(props: PaymentsTabProps) {
   const expensePager = usePagination(expenses, 8);
 
   const exportCsv = () => {
-    const header = ['Tenant', 'Property', 'Amount (KES)', 'Paid (KES)', 'Balance (KES)', 'Due date', 'Status', 'Paid on', 'Paid by'];
+    const header = ['Tenant', 'Property', 'Amount (KSh)', 'Paid (KSh)', 'Balance (KSh)', 'Due date', 'Status', 'Paid on', 'Paid by'];
     const rows = filtered.map((p) => [
       props.tenantName(p.tenantId), props.propertyName(p.propertyId), p.amount, p.amountPaid ?? 0, invoiceBalance(p), p.dueDate, p.status,
       p.paidAt ? new Date(p.paidAt).toISOString().slice(0, 10) : '', p.paymentProvider ? PROVIDERS[p.paymentProvider] ?? p.paymentProvider : '',
@@ -156,18 +156,26 @@ export default function PaymentsTab(props: PaymentsTabProps) {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-xl font-bold tracking-tight text-[#161426] dark:text-white sm:text-2xl">Rent &amp; payments</h1>
-          <p className="text-xs text-[#5D5A73] dark:text-slate-400 sm:text-sm">
-            Monthly invoices run automatically. M-Pesa payments reconcile in real time, part payments included.
+          <p className="hidden text-xs text-[#5D5A73] dark:text-slate-400 sm:block sm:text-sm">
+            Monthly invoices run automatically. Direct M-Pesa &amp; bank payments update balances and receipts in real time.
           </p>
         </div>
         {section === 'invoices' && (
-          <div className="flex flex-wrap gap-2">
-            {payments.length > 0 && <ActionButton size="sm" variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportCsv}>Export CSV</ActionButton>}
-            <ActionButton size="sm" icon={<Plus className="h-4 w-4" />} onClick={props.onRecordExpense}>Record expense</ActionButton>
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {payments.length > 0 && (
+              <ActionButton size="sm" variant="secondary" icon={<Download className="h-3.5 w-3.5" />} onClick={exportCsv}>
+                <span className="hidden sm:inline">Export CSV</span>
+                <span className="sm:hidden">CSV</span>
+              </ActionButton>
+            )}
+            <ActionButton size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={props.onRecordExpense}>
+              <span className="hidden sm:inline">Record expense</span>
+              <span className="sm:hidden">Expense</span>
+            </ActionButton>
           </div>
         )}
       </div>
@@ -215,11 +223,37 @@ export default function PaymentsTab(props: PaymentsTabProps) {
       {section === 'invoices' && (
       <>
 
-      <div className={`grid grid-cols-2 gap-3 sm:gap-4 ${cards.length >= 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
+      {/* Mobile compact 1-card summary bar (replaces 5 stacked KPI cards on phones) */}
+      <div className="rounded-xl border border-[#221844]/[0.09] bg-white p-3.5 dark:border-white/[0.08] dark:bg-[#181922] sm:hidden">
+        <div className="grid grid-cols-2 divide-x divide-[#221844]/[0.08] dark:divide-white/[0.08]">
+          <div className="pr-3">
+            <p className="text-[11px] font-medium text-[#5D5A73] dark:text-slate-400">Received this month</p>
+            <p className="mt-1 text-lg font-bold tabular-nums text-[#161426] dark:text-white">{kes(summary.received)}</p>
+          </div>
+          <div className="pl-3">
+            <p className="text-[11px] font-medium text-[#5D5A73] dark:text-slate-400">Still unpaid</p>
+            <p className="mt-1 text-lg font-bold tabular-nums text-[#161426] dark:text-white">{kes(summary.unpaid)}</p>
+          </div>
+        </div>
+        {(summary.late > 0 || summary.expenses > 0 || Number(props.depositsHeldTotal || 0) > 0) && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#221844]/[0.06] pt-2 text-[11px] text-[#5D5A73] dark:border-white/[0.06] dark:text-slate-400">
+            {summary.late > 0 && (
+              <span className="font-semibold text-rose-600 dark:text-rose-400">Overdue {kes(summary.late)}</span>
+            )}
+            {summary.expenses > 0 && <span>Expenses {kes(summary.expenses)}</span>}
+            {Number(props.depositsHeldTotal || 0) > 0 && (
+              <span>Deposits {kes(Number(props.depositsHeldTotal || 0))}</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop multi-card KPI strip */}
+      <div className={`hidden gap-4 sm:grid sm:grid-cols-2 ${cards.length >= 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
         {cards.map((card) => (
-          <div key={card.label} className={`rounded-xl border border-[#221844]/[0.09] bg-white p-3.5 dark:border-white/[0.08] dark:bg-[#181922] sm:p-5 ${card.label === 'Received this month' ? 'finance-highlight' : 'stat-tint'}`}>
-            <p className="truncate text-xs text-[#5D5A73] dark:text-slate-400 sm:text-sm">{card.label}</p>
-            <p className="mt-1.5 text-lg font-bold tabular-nums text-[#161426] dark:text-white sm:mt-2 sm:text-xl">{kes(card.value)}</p>
+          <div key={card.label} className={`rounded-xl border border-[#221844]/[0.09] bg-white p-5 dark:border-white/[0.08] dark:bg-[#181922] ${card.label === 'Received this month' ? 'finance-highlight' : 'stat-tint'}`}>
+            <p className="truncate text-sm text-[#5D5A73] dark:text-slate-400">{card.label}</p>
+            <p className="mt-2 text-xl font-bold tabular-nums text-[#161426] dark:text-white">{kes(card.value)}</p>
           </div>
         ))}
       </div>
@@ -392,30 +426,36 @@ export default function PaymentsTab(props: PaymentsTabProps) {
       </Panel>
       )}
 
+      {expenses.length === 0 ? (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-[#221844]/[0.09] bg-white px-4 py-3 dark:border-white/[0.08] dark:bg-[#181922] sm:px-5 sm:py-3.5">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#161426] dark:text-white">Expenses</p>
+            <p className="truncate text-xs text-[#5D5A73] dark:text-slate-400">Log repairs or utilities to track net profit.</p>
+          </div>
+          <ActionButton size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={props.onRecordExpense}>Add</ActionButton>
+        </div>
+      ) : (
       <Panel title="Expenses" action={<ActionButton size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={props.onRecordExpense}>Add</ActionButton>}>
-        {expenses.length === 0 ? (
-          <p className="p-5 text-sm text-[#5D5A73] dark:text-slate-400">Record repairs, utilities and other costs to see what you really earn.</p>
-        ) : (
-          <>
-            <ul className="divide-y divide-[#221844]/[0.06] dark:divide-white/[0.06]">
-              {expensePager.pageItems.map((expense) => (
-                <li key={expense.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-[#161426] dark:text-white">{expense.description || expense.category}</p>
-                    <p className="truncate text-xs capitalize text-[#5D5A73] dark:text-slate-400">
-                      {expense.category} · {shortDate(expense.expenseDate)}{expense.propertyId ? ` · ${props.propertyName(expense.propertyId)}` : ''}
-                    </p>
-                  </div>
-                  <span className="shrink-0 text-sm font-semibold tabular-nums text-[#161426] dark:text-white">{kes(expense.amount)}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="px-4 pb-4 sm:px-5">
-              <Pagination {...expensePager} onPageChange={expensePager.setPage} label="expenses" />
-            </div>
-          </>
-        )}
+        <>
+          <ul className="divide-y divide-[#221844]/[0.06] dark:divide-white/[0.06]">
+            {expensePager.pageItems.map((expense) => (
+              <li key={expense.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-[#161426] dark:text-white">{expense.description || expense.category}</p>
+                  <p className="truncate text-xs capitalize text-[#5D5A73] dark:text-slate-400">
+                    {expense.category} · {shortDate(expense.expenseDate)}{expense.propertyId ? ` · ${props.propertyName(expense.propertyId)}` : ''}
+                  </p>
+                </div>
+                <span className="shrink-0 text-sm font-semibold tabular-nums text-[#161426] dark:text-white">{kes(expense.amount)}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="px-4 pb-4 sm:px-5">
+            <Pagination {...expensePager} onPageChange={expensePager.setPage} label="expenses" />
+          </div>
+        </>
       </Panel>
+      )}
       </>
       )}
     </div>

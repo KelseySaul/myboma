@@ -39,7 +39,7 @@ import { ACCOUNT_LIFECYCLE_META, type AccountLifecycleState } from '../../../../
 import { downloadReceiptPdf } from '../../lib/receiptPdf';
 
 const formatKes = (value: number | null | undefined) =>
-  `KES ${Math.round(Number(value) || 0).toLocaleString('en-KE')}`;
+  `KSh ${Math.round(Number(value) || 0).toLocaleString('en-KE')}`;
 
 const formatDate = (iso?: string | null) =>
   iso

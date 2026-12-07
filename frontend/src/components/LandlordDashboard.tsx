@@ -337,8 +337,8 @@ export default function LandlordDashboard({
     setConfirm({
       title: isVerifying ? 'Confirm tenant payment' : 'Mark rent as paid',
       body: isVerifying
-        ? `Confirm ${tenantName(payment.tenantId)}'s payment of KES ${invoiceBalance(payment).toLocaleString('en-KE')}${submittedReceipt ? ` (${submittedReceipt})` : ''}? They will receive a receipt immediately.`
-        : `Mark ${tenantName(payment.tenantId)}'s remaining KES ${invoiceBalance(payment).toLocaleString('en-KE')} as paid? They will get a receipt.`,
+        ? `Confirm ${tenantName(payment.tenantId)}'s payment of KSh ${invoiceBalance(payment).toLocaleString('en-KE')}${submittedReceipt ? ` (${submittedReceipt})` : ''}? They will receive a receipt immediately.`
+        : `Mark ${tenantName(payment.tenantId)}'s remaining KSh ${invoiceBalance(payment).toLocaleString('en-KE')} as paid? They will get a receipt.`,
       confirmLabel: isVerifying ? 'Confirm paid' : 'Mark as paid',
       action: async () => {
         await run(`cash-${payment.id}`, async () => {
@@ -511,8 +511,8 @@ export default function LandlordDashboard({
     if (res.summary && res.summary.refundDue > 0) {
       toast.success(
         res.refundStatus === 'refunded'
-          ? `Tenant moved out. KES ${Math.round(res.summary.refundDue).toLocaleString('en-KE')} deposit refund recorded & statement emailed.`
-          : `Tenant moved out. KES ${Math.round(res.summary.refundDue).toLocaleString('en-KE')} deposit refund queued & statement emailed.`,
+          ? `Tenant moved out. KSh ${Math.round(res.summary.refundDue).toLocaleString('en-KE')} deposit refund recorded & statement emailed.`
+          : `Tenant moved out. KSh ${Math.round(res.summary.refundDue).toLocaleString('en-KE')} deposit refund queued & statement emailed.`,
       );
     } else {
       toast.success('Tenant moved out & move-out settlement statement emailed.');
@@ -726,7 +726,7 @@ export default function LandlordDashboard({
   const firstName = profile.displayName?.split(' ')[0] || 'there';
 
   return (
-    <div className="w-full min-w-0 px-4 pb-24 pt-6 sm:px-6 sm:pb-10 lg:px-8 animate-in fade-in duration-300">
+    <div className="w-full min-w-0 px-3.5 pb-24 pt-4 sm:px-6 sm:pb-10 sm:pt-6 lg:px-8 animate-in fade-in duration-300">
       {isSuperAdminScoped && (
         <SuperAdminAccountFilterBar
           profile={profile}

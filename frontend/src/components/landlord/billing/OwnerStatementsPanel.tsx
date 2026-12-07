@@ -230,7 +230,7 @@ function PayoutDialog({ row, onClose, onSaved }: { row: OwnerStatementRow | null
       }}
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Amount (KES)"><input className={inputClass} type="number" inputMode="decimal" value={values.amount} onChange={(e) => setValues({ ...values, amount: e.target.value })} /></Field>
+        <Field label="Amount (KSh)"><input className={inputClass} type="number" inputMode="decimal" value={values.amount} onChange={(e) => setValues({ ...values, amount: e.target.value })} /></Field>
         <Field label="Paid on"><input className={inputClass} type="date" value={values.paidOn} onChange={(e) => setValues({ ...values, paidOn: e.target.value })} /></Field>
         <Field label="Method">
           <select className={inputClass} value={values.method} onChange={(e) => setValues({ ...values, method: e.target.value as OwnerPayout['method'] })}>

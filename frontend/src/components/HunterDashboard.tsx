@@ -68,6 +68,7 @@ export default function HunterDashboard({
   const [_internalSearchTerm, _setInternalSearchTerm] = useState('');
   const searchTerm = externalSearchTerm !== undefined ? externalSearchTerm : _internalSearchTerm;
   const setSearchTerm = onExternalSearchChange !== undefined ? onExternalSearchChange : _setInternalSearchTerm;
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [locationFilter, setLocationFilter] = useState('all');
   const [maxBudgetKes, setMaxBudgetKes] = useState<number>(0);
 
@@ -193,76 +194,22 @@ export default function HunterDashboard({
 
   const listingsPager = usePagination(gridItems, 12);
 
+  const filterCount = Number(locationFilter !== 'all') + Number(maxBudgetKes > 0);
   const segmentedFilterBar = (
     <div
       data-tour="hunter-search"
-      className={`grid grid-cols-2 gap-2 rounded-2xl border border-zinc-200/90 p-2 dark:border-white/10 dark:bg-zinc-900/70 lg:grid-cols-[1fr_1fr_1fr_1.45fr_auto] ${
+      className={`grid grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-2xl border border-zinc-200/90 p-2 dark:border-white/10 dark:bg-zinc-900/70 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)_auto] ${
         variant === 'embedded' ? 'bg-white' : 'bg-zinc-50/70'
       }`}
     >
-      {/* Segment 1: Location */}
-      <label className="flex h-10 items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 text-xs transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950">
-        <MapPin className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
-        <span className="sr-only">Location</span>
-        <select
-          aria-label="Filter by location"
-          value={locationFilter}
-          onChange={(e) => setLocationFilter(e.target.value)}
-          className="h-full w-full cursor-pointer bg-transparent text-xs font-medium text-zinc-900 outline-none dark:text-white [&>option]:bg-white [&>option]:text-zinc-900"
-        >
-          <option value="all">All locations</option>
-          {locationOptions.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
 
-      {/* Segment 2: Category */}
-      <label className="flex h-10 items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 text-xs transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950">
-        <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
-        <span className="sr-only">Category</span>
-        <select
-          aria-label="Filter by category"
-          value={filterType === 'saved' || filterType === 'liked' ? 'all' : filterType}
-          onChange={(e) => setFilterType(e.target.value)}
-          className="h-full w-full cursor-pointer bg-transparent text-xs font-medium text-zinc-900 outline-none dark:text-white [&>option]:bg-white [&>option]:text-zinc-900"
-        >
-          <option value="all">All categories</option>
-          <option value="residential">Homes</option>
-          <option value="commercial">Commercial</option>
-          <option value="bnb">Short stays</option>
-        </select>
-      </label>
-
-      {/* Segment 3: Max Budget (currency-aware) */}
-      <label className="col-span-2 flex h-10 items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 text-xs transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950 sm:col-span-1">
-        <Wallet className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
-        <span className="sr-only">Max budget</span>
-        <select
-          aria-label="Filter by max budget"
-          value={String(maxBudgetKes)}
-          onChange={(e) => setMaxBudgetKes(Number(e.target.value) || 0)}
-          className="h-full w-full cursor-pointer bg-transparent text-xs font-medium text-zinc-900 outline-none dark:text-white [&>option]:bg-white [&>option]:text-zinc-900"
-        >
-          <option value="0">Any budget ({currency})</option>
-          {BUDGET_PRESETS_KES.map((kesAmount) => (
-            <option key={kesAmount} value={String(kesAmount)}>
-              Up to {formatDisplayMoney(kesAmount, currency)}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      {/* Segment 4: Keyword Search */}
-      <div className="relative col-span-2 flex h-10 items-center rounded-xl border border-zinc-200/80 bg-white px-3 transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950 sm:col-span-1">
+      <div className="relative flex min-w-0 h-11 items-center rounded-xl border border-zinc-200/80 bg-white px-3 transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950">
         <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
         <input
           type="search"
           aria-label="Search listings"
           placeholder="Keyword, bedrooms, building…"
-          className="h-full w-full bg-transparent text-xs font-medium text-zinc-950 placeholder:text-zinc-400 focus:outline-none dark:text-white"
+          className="h-full min-w-0 w-full bg-transparent text-base sm:text-sm font-medium text-zinc-950 placeholder:text-zinc-400 focus:outline-none dark:text-white"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
         />
@@ -278,12 +225,55 @@ export default function HunterDashboard({
         )}
       </div>
 
+      <button type="button" aria-expanded={filtersOpen} aria-controls="rental-filter-options"
+        onClick={() => setFiltersOpen(open => !open)}
+        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-sm font-semibold sm:hidden">
+        <SlidersHorizontal size={16} /> Filters{filterCount > 0 && ` (${filterCount})`}
+      </button>
+      <div id="rental-filter-options" className={`col-span-2 grid-cols-2 gap-2 sm:contents ${filtersOpen ? 'grid' : 'hidden'}`}>
+
+        <label className="flex min-w-0 h-11 items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 text-xs transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950">
+          <MapPin className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+          <span className="sr-only">Location</span>
+          <select
+            aria-label="Filter by location"
+            value={locationFilter}
+            onChange={(e) => setLocationFilter(e.target.value)}
+            className="h-full min-w-0 w-full cursor-pointer bg-transparent text-xs font-medium text-zinc-900 outline-none dark:text-white [&>option]:bg-white [&>option]:text-zinc-900"
+          >
+            <option value="all">All locations</option>
+            {locationOptions.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex min-w-0 h-11 items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 text-xs transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950 sm:col-span-1">
+          <Wallet className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+          <span className="sr-only">Max budget</span>
+          <select
+            aria-label="Filter by max budget"
+            value={String(maxBudgetKes)}
+            onChange={(e) => setMaxBudgetKes(Number(e.target.value) || 0)}
+            className="h-full min-w-0 w-full cursor-pointer bg-transparent text-xs font-medium text-zinc-900 outline-none dark:text-white [&>option]:bg-white [&>option]:text-zinc-900"
+          >
+            <option value="0">Any budget ({currency})</option>
+            {BUDGET_PRESETS_KES.map((kesAmount) => (
+              <option key={kesAmount} value={String(kesAmount)}>
+                Up to {formatDisplayMoney(kesAmount, currency)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
       {/* Clear all button when filters active */}
       {hasActiveFilters && (
         <button
           type="button"
           onClick={clearAllFilters}
-          className="col-span-2 inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 text-xs font-semibold text-white transition hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 lg:col-span-1"
+          className="col-span-2 inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 text-xs font-semibold text-white transition hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 sm:col-span-1"
         >
           <X className="h-3.5 w-3.5" />
           Reset
@@ -293,13 +283,13 @@ export default function HunterDashboard({
   );
 
   const filterChips = (
-    <div data-tour="hunter-filters" className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+    <div data-tour="hunter-filters" className="no-scrollbar flex max-w-full gap-1.5 overflow-x-auto pb-0.5">
       {PROPERTY_FILTERS.map((f) => (
         <button
           key={f.id}
           type="button"
           onClick={() => setFilterType(f.id)}
-          className={`flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+          className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
             filterType === f.id
               ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
               : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
@@ -312,7 +302,7 @@ export default function HunterDashboard({
       <button
         type="button"
         onClick={() => setFilterType('saved')}
-        className={`flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+        className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
           filterType === 'saved'
             ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
             : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
@@ -325,7 +315,7 @@ export default function HunterDashboard({
         <button
           type="button"
           onClick={() => setFilterType('liked')}
-          className={`flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+          className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
             filterType === 'liked'
               ? 'bg-rose-600 text-white'
               : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
@@ -379,7 +369,7 @@ export default function HunterDashboard({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-5 sm:gap-y-8 lg:grid-cols-3 xl:grid-cols-4">
+            <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-5 sm:gap-y-8 lg:grid-cols-3 xl:grid-cols-4">
               {listingsPager.pageItems.map((item) => {
                 if (item.kind === 'unit') {
                   return (

@@ -175,7 +175,7 @@ function MoveInPaymentFields({
       <div>
         <p className="text-xs font-semibold text-zinc-900 dark:text-white">Security deposit &amp; move-in rent</p>
         <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">
-          Bill a refundable security deposit + first month rent together (e.g. KES 10,000 + KES 10,000 = KES 20,000) or record what&apos;s already paid.
+          Bill a refundable security deposit + first month rent together (e.g. KSh 10,000 + KSh 10,000 = KSh 20,000) or record what&apos;s already paid.
         </p>
       </div>
 
@@ -204,7 +204,7 @@ function MoveInPaymentFields({
         </div>
 
         {value.depositMode !== 'none' && (
-          <Field label="Security deposit amount (KES)">
+          <Field label="Security deposit amount (KSh)">
             <input
               type="number"
               min={0}
@@ -295,9 +295,9 @@ function MoveInPaymentFields({
       {/* Live Move-in Breakdown Preview */}
       {value.depositMode === 'bill_now' && !value.advanceRentPaid && depositNum > 0 && (
         <p className="rounded-lg border border-violet-200/80 bg-violet-50/70 px-3 py-2 text-[11px] leading-4 text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200">
-          Creates a <strong>Move-in invoice of KES {(rentNum + depositNum).toLocaleString('en-KE')}</strong> due today (
-          <strong>KES {depositNum.toLocaleString('en-KE')}</strong> refundable deposit +{' '}
-          <strong>KES {rentNum.toLocaleString('en-KE')}</strong> 1st month rent). Deposit is marked <strong>Held</strong> automatically once paid.
+          Creates a <strong>Move-in invoice of KSh {(rentNum + depositNum).toLocaleString('en-KE')}</strong> due today (
+          <strong>KSh {depositNum.toLocaleString('en-KE')}</strong> refundable deposit +{' '}
+          <strong>KSh {rentNum.toLocaleString('en-KE')}</strong> 1st month rent). Deposit is marked <strong>Held</strong> automatically once paid.
         </p>
       )}
 
@@ -305,7 +305,7 @@ function MoveInPaymentFields({
         <p className="rounded-lg border border-violet-200/80 bg-violet-50/70 px-3 py-2 text-[11px] leading-4 text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200">
           {value.depositMode === 'paid' && depositNum > 0 && (
             <>
-              <strong>KES {depositNum.toLocaleString('en-KE')}</strong> security deposit (Held) +{' '}
+              <strong>KSh {depositNum.toLocaleString('en-KE')}</strong> security deposit (Held) +{' '}
             </>
           )}
           <strong>{monthsCount} {monthsCount === 1 ? 'month' : 'months'}</strong> of rent will be marked as paid. Next rent invoice will be scheduled for{' '}
@@ -711,7 +711,7 @@ export function BuildingDialog({ open, onClose, building, existingUnits = [], re
         {addUnits && (
           <div className="mt-3 grid gap-3">
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={units.type === 'bnb' ? 'Nightly rate (KES)' : 'Monthly rent (KES)'}><input className={inputClass} type="number" inputMode="numeric" value={units.price} onChange={(e) => setUnits({ ...units, price: e.target.value })} /></Field>
+              <Field label={units.type === 'bnb' ? 'Nightly rate (KSh)' : 'Monthly rent (KSh)'}><input className={inputClass} type="number" inputMode="numeric" value={units.price} onChange={(e) => setUnits({ ...units, price: e.target.value })} /></Field>
               <Field label="Type">
                 <select className={inputClass} value={units.type} onChange={(e) => setUnits({ ...units, type: e.target.value as PropertyType })}>
                   <option value="residential">Home</option>
@@ -841,7 +841,7 @@ export function BulkUnitsDialog({ open, onClose, buildings, remaining, onCreate 
         </select>
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={values.type === 'bnb' ? 'Nightly rate (KES)' : 'Monthly rent (KES)'}><input className={inputClass} type="number" inputMode="numeric" value={values.price} onChange={(e) => setValues({ ...values, price: e.target.value })} /></Field>
+        <Field label={values.type === 'bnb' ? 'Nightly rate (KSh)' : 'Monthly rent (KSh)'}><input className={inputClass} type="number" inputMode="numeric" value={values.price} onChange={(e) => setValues({ ...values, price: e.target.value })} /></Field>
         <Field label="Type">
           <select className={inputClass} value={values.type} onChange={(e) => setValues({ ...values, type: e.target.value as PropertyType })}>
             <option value="residential">Home</option>
@@ -900,7 +900,7 @@ export function ExpenseDialog({ open, onClose, properties, onSave }: {
       }}
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Amount (KES)"><input className={inputClass} type="number" inputMode="numeric" value={values.amount} onChange={(e) => setValues({ ...values, amount: e.target.value })} /></Field>
+        <Field label="Amount (KSh)"><input className={inputClass} type="number" inputMode="numeric" value={values.amount} onChange={(e) => setValues({ ...values, amount: e.target.value })} /></Field>
         <Field label="Date"><input className={inputClass} type="date" value={values.expenseDate} onChange={(e) => setValues({ ...values, expenseDate: e.target.value })} /></Field>
       </div>
       <Field label="What was it for?"><input className={inputClass} value={values.description} onChange={(e) => setValues({ ...values, description: e.target.value })} placeholder="e.g. Plumber fixed kitchen sink" /></Field>

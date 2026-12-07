@@ -60,7 +60,7 @@ export const buildSubscriptionReminderContent = (input: {
   const parsed = parseSubscriptionPlan(input.planKey);
   const label = formatSubscriptionPlanLabel(input.planKey);
   const renewalAmount = parsed ? getSubscriptionAmount(parsed.tier, parsed.billing) : null;
-  const formattedAmount = renewalAmount ? `KES ${renewalAmount.toLocaleString('en-KE')}` : null;
+  const formattedAmount = renewalAmount ? `KSh ${renewalAmount.toLocaleString('en-KE')}` : null;
   const expiryStr = input.expiryDate.toLocaleDateString('en-KE', {
     weekday: 'short',
     day: 'numeric',

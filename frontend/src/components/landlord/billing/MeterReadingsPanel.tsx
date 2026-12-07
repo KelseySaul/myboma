@@ -121,7 +121,7 @@ export default function MeterReadingsPanel({
             inputMode="decimal"
             value={rate}
             onChange={(e) => setRate(e.target.value)}
-            placeholder={utility === 'water' ? 'Rate per unit (blank = building rate)' : 'Rate per kWh (KES)'}
+            placeholder={utility === 'water' ? 'Rate per unit (blank = building rate)' : 'Rate per kWh (KSh)'}
             aria-label="Rate per unit"
           />
         </div>
@@ -252,7 +252,7 @@ export default function MeterReadingsPanel({
                 <div className="min-w-0">
                   <p className="truncate font-medium text-[#161426] dark:text-white">{propertyName(r.propertyId)}</p>
                   <p className="truncate text-xs capitalize text-[#5D5A73] dark:text-slate-400">
-                    {r.utility} · {shortDate(r.readingDate)} · {r.previousReading} → {r.currentReading} ({r.units} units @ KES {r.ratePerUnit})
+                    {r.utility} · {shortDate(r.readingDate)} · {r.previousReading} → {r.currentReading} ({r.units} units @ KSh {r.ratePerUnit})
                   </p>
                 </div>
                 <span className="shrink-0 font-semibold tabular-nums">{kes(r.amount)}</span>

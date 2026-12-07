@@ -129,7 +129,7 @@ export default function PropertyFormDialog({ open, property, buildings, allowBui
           </Field>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={values.type === 'bnb' ? 'Price per night (KES)' : 'Monthly rent (KES)'}>
+            <Field label={values.type === 'bnb' ? 'Price per night (KSh)' : 'Monthly rent (KSh)'}>
               <input className={inputClass} type="number" inputMode="numeric" min={0} value={values.price} onChange={(e) => set('price', e.target.value)} placeholder="e.g. 45000" />
             </Field>
             <Field label="Type">

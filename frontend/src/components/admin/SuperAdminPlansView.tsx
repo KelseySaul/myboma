@@ -404,7 +404,7 @@ export default function SuperAdminPlansView() {
                   <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-800/40">
                     <div className="flex items-baseline justify-between">
                       <span className="text-xl font-extrabold tabular-nums text-zinc-950 dark:text-white">
-                        {plan.monthlyPriceKes === 0 ? 'KES 0 (Free)' : formatPlanPrice(plan.monthlyPriceKes)}
+                        {plan.monthlyPriceKes === 0 ? 'KSh 0 (Free)' : formatPlanPrice(plan.monthlyPriceKes)}
                       </span>
                       {plan.monthlyPriceKes > 0 && <span className="text-xs text-zinc-500">/ month</span>}
                     </div>
@@ -589,11 +589,11 @@ export default function SuperAdminPlansView() {
             {/* Pricing */}
             <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 space-y-3 dark:border-zinc-800 dark:bg-zinc-800/30">
               <p className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
-                Prepaid Pricing (KES)
+                Prepaid Pricing (KSh)
               </p>
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-zinc-600 dark:text-zinc-300">Monthly (KES) *</label>
+                  <label className="text-xs font-medium text-zinc-600 dark:text-zinc-300">Monthly (KSh) *</label>
                   <Input
                     type="number"
                     min={0}

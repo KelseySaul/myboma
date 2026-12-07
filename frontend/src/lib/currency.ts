@@ -1,115 +1,50 @@
-import { useSyncExternalStore } from 'react';
-
-export type DisplayCurrency = 'KES' | 'USD' | 'GBP';
+export type DisplayCurrency = 'KSh';
 
 export const DISPLAY_CURRENCIES: readonly { code: DisplayCurrency; label: string; symbol: string }[] = [
-  { code: 'KES', label: 'KES', symbol: 'KES' },
-  { code: 'USD', label: 'USD', symbol: '$' },
-  { code: 'GBP', label: 'GBP', symbol: '£' },
+  { code: 'KSh', label: 'KSh', symbol: 'KSh' },
 ] as const;
 
-const STORAGE_KEY = 'myboma_display_currency';
-
-/** Indicative FX rates from base KES for public catalog & plan previews. */
-const KES_PER_UNIT: Record<DisplayCurrency, number> = {
-  KES: 1,
-  USD: 129,
-  GBP: 163,
-};
-
-let currentCurrency: DisplayCurrency = readInitialCurrency();
-const listeners = new Set<() => void>();
-
-function readInitialCurrency(): DisplayCurrency {
-  if (typeof window === 'undefined') return 'KES';
-  try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved === 'KES' || saved === 'USD' || saved === 'GBP') return saved;
-  } catch {
-    // storage unavailable
-  }
-  return 'KES';
-}
-
-function emit() {
-  for (const listener of listeners) listener();
-}
-
 export function getDisplayCurrency(): DisplayCurrency {
-  return currentCurrency;
+  return 'KSh';
 }
 
-export function setDisplayCurrency(next: DisplayCurrency) {
-  if (next === currentCurrency) return;
-  currentCurrency = next;
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // storage unavailable
-    }
-  }
-  emit();
+export function setDisplayCurrency(_next: DisplayCurrency) {
+  // All displayed currency is standardized to KSh for now.
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  if (typeof window === 'undefined') return () => { listeners.delete(listener); };
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== STORAGE_KEY) return;
-    const val = event.newValue;
-    if ((val === 'KES' || val === 'USD' || val === 'GBP') && val !== currentCurrency) {
-      currentCurrency = val;
-      emit();
-    }
-  };
-  window.addEventListener('storage', onStorage);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
-  };
-}
-
-/** Reactive currency hook shared across Navbar, Hero, Listings, and Pricing. */
+/** Reactive currency hook locked to Kenyan Shillings (KSh). */
 export function useDisplayCurrency(): [DisplayCurrency, (next: DisplayCurrency) => void] {
-  const currency = useSyncExternalStore<DisplayCurrency>(subscribe, getDisplayCurrency, () => 'KES');
-  return [currency, setDisplayCurrency];
+  return ['KSh', setDisplayCurrency];
 }
 
-/** Converts a base KES amount into the selected display currency. */
-export function convertFromKes(amountKes: number, currency: DisplayCurrency): number {
+/** Converts a base KES/KSh amount into whole KSh. */
+export function convertFromKes(amountKes: number, _currency: DisplayCurrency = 'KSh'): number {
   const safe = Number(amountKes);
   if (!Number.isFinite(safe) || safe <= 0) return 0;
-  if (currency === 'KES') return Math.round(safe);
-  const converted = safe / KES_PER_UNIT[currency];
-  return converted < 10 ? Math.max(1, Math.round(converted)) : Math.round(converted);
+  return Math.round(safe);
 }
 
-/** Converts a user-entered budget in the active display currency back to KES. */
-export function convertToKes(amountInDisplay: number, currency: DisplayCurrency): number {
+/** Identity conversion for KSh amounts. */
+export function convertToKes(amountInDisplay: number, _currency: DisplayCurrency = 'KSh'): number {
   const safe = Number(amountInDisplay);
   if (!Number.isFinite(safe) || safe <= 0) return 0;
-  return Math.round(safe * KES_PER_UNIT[currency]);
+  return Math.round(safe);
 }
 
-/** Formats a base KES amount cleanly in KES, USD, or GBP. */
+/** Formats a base amount cleanly in KSh. */
 export function formatDisplayMoney(
   amountKes: number,
-  currency: DisplayCurrency,
+  _currency: DisplayCurrency = 'KSh',
   options?: { zeroLabel?: string },
 ): string {
   const safe = Number(amountKes);
   if (!Number.isFinite(safe) || safe <= 0) {
     if (options?.zeroLabel) return options.zeroLabel;
-    if (currency === 'USD') return '$0';
-    if (currency === 'GBP') return '£0';
-    return 'KES 0';
+    return 'KSh 0';
   }
 
-  const value = convertFromKes(safe, currency);
-  if (currency === 'USD') return `$${value.toLocaleString('en-US')}`;
-  if (currency === 'GBP') return `£${value.toLocaleString('en-GB')}`;
-  return `KES ${value.toLocaleString('en-KE')}`;
+  const value = Math.round(safe);
+  return `KSh ${value.toLocaleString('en-KE')}`;
 }
 
 /** Minimum threshold to exclude invalid/test listing prices (e.g. KES 0, KES 1, KES 10). */

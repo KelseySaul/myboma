@@ -2,7 +2,7 @@ import type {CapacitorConfig} from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.myboma.app',
-  appName: 'MyBoma',
+  appName: 'MY-BOMA CLOUD',
   webDir: 'dist',
   backgroundColor: '#f8f9fa',
   server: {

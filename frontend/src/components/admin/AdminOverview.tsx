@@ -29,12 +29,12 @@ interface AdminOverviewProps {
   onAddProperty: () => void;
 }
 
-const kes = (amount: number) => `KES ${Math.round(amount).toLocaleString('en-KE')}`;
+const kes = (amount: number) => `KSh ${Math.round(amount).toLocaleString('en-KE')}`;
 const compactKes = (amount: number) =>
   amount >= 1_000_000
-    ? `KES ${(amount / 1_000_000).toFixed(1)}M`
+    ? `KSh ${(amount / 1_000_000).toFixed(1)}M`
     : amount >= 1_000
-      ? `KES ${Math.round(amount / 1_000)}k`
+      ? `KSh ${Math.round(amount / 1_000)}k`
       : kes(amount);
 
 const greeting = () => {

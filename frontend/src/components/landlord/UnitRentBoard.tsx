@@ -390,9 +390,9 @@ export default function UnitRentBoard({
               />
             </div>
 
-            {/* 4 Clickable Summary Tiles (shown in full Rent & payments view; hidden in compact Overview to avoid KPI duplication) */}
+            {/* 4 Clickable Summary Tiles (desktop Rent & payments only; hidden on mobile & compact Overview to prevent KPI clutter) */}
             {!compact && (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="hidden grid-cols-2 gap-2 sm:grid sm:grid-cols-4">
               <SummaryTile
                 active={filter === 'paid'}
                 onClick={() => setFilter(filter === 'paid' ? 'all' : 'paid')}
@@ -439,7 +439,7 @@ export default function UnitRentBoard({
       </div>
 
       {/* Filter Pills + Search */}
-      <div className="flex flex-col gap-2.5 border-b border-[#221844]/[0.06] px-4 py-3 dark:border-white/[0.06] sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div className="flex flex-col gap-2 border-b border-[#221844]/[0.06] px-4 py-2.5 dark:border-white/[0.06] sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3">
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5" role="tablist" aria-label="Filter units by rent status">
           {(
             [
@@ -453,6 +453,8 @@ export default function UnitRentBoard({
             ] as const
           ).map((chip) => {
             const active = filter === chip.id;
+            // On mobile, hide zero-count secondary filters unless currently selected so small portfolios stay clean
+            const hideOnMobile = chip.id !== 'all' && chip.count === 0 && !active;
             return (
               <button
                 key={chip.id}
@@ -460,7 +462,7 @@ export default function UnitRentBoard({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setFilter(chip.id)}
-                className={`h-8 shrink-0 rounded-lg px-2.5 text-xs font-semibold transition ${
+                className={`${hideOnMobile ? 'hidden sm:inline-flex' : 'inline-flex'} h-8 shrink-0 items-center rounded-lg px-2.5 text-xs font-semibold transition ${
                   active
                     ? 'bg-zinc-900 dark:bg-zinc-700 text-white shadow-2xs'
                     : 'border border-[#221844]/[0.09] bg-white text-[#5D5A73] hover:border-violet-300 hover:text-[#161426] dark:border-white/[0.08] dark:bg-[#181922] dark:text-slate-300'
@@ -473,7 +475,9 @@ export default function UnitRentBoard({
           })}
         </div>
 
-        {!compact && <SearchInput value={search} onChange={setSearch} placeholder="Search unit or tenant…" />}
+        {!compact && (rows.length > 4 || search.trim().length > 0) && (
+          <SearchInput value={search} onChange={setSearch} placeholder="Search unit or tenant…" />
+        )}
       </div>
 
       {/* Unit Rows */}
@@ -493,12 +497,21 @@ export default function UnitRentBoard({
             {visibleRows.map((row) => {
               const p = row.payment;
               const isVerifying = row.status === 'verifying';
+              const hasActionButtons = Boolean(
+                (p && (row.status === 'overdue' || row.status === 'due-soon' || isVerifying)) ||
+                (row.status === 'vacant' && onAssign),
+              );
+              const amountText = kes(
+                row.status === 'paid' || row.status === 'vacant' || row.status === 'unbilled'
+                  ? row.amount
+                  : Math.max(0, row.amount - row.paid),
+              );
               return (
                 <li
                   key={row.property.id}
-                  className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-[#F8F7FC] dark:hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                  className="flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-[#F8F7FC] dark:hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-3.5"
                 >
-                  <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
                     <span
                       className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${
                         row.status === 'paid'
@@ -514,16 +527,28 @@ export default function UnitRentBoard({
                     </span>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-semibold text-[#161426] dark:text-white">
-                          {row.property.title}
-                          {row.property.unitNumber ? ` · Unit ${row.property.unitNumber}` : ''}
-                        </p>
-                        <StatusPill status={row.status === 'unbilled' ? 'pending' : row.status} />
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <p className="truncate text-sm font-semibold text-[#161426] dark:text-white">
+                            {row.property.title}
+                            {row.property.unitNumber && !row.property.title.includes(row.property.unitNumber)
+                              ? ` · Unit ${row.property.unitNumber}`
+                              : ''}
+                          </p>
+                          <StatusPill status={row.status === 'unbilled' ? 'pending' : row.status} />
+                        </div>
+                        {/* Mobile inline right-aligned amount: eliminates extra divider row on paid/vacant rows */}
+                        <span className="shrink-0 text-right text-sm font-bold tabular-nums text-[#161426] dark:text-white sm:hidden">
+                          {amountText}
+                          {row.status === 'vacant' && <span className="text-[11px] font-normal text-[#8A86A1]">/mo</span>}
+                        </span>
                       </div>
 
                       <p className="mt-0.5 truncate text-xs text-[#5D5A73] dark:text-slate-400">
                         <span className="font-medium text-[#161426] dark:text-slate-200">{row.tenantLabel}</span>
+                        {row.paid > 0 && row.status !== 'paid' && (
+                          <span className="sm:hidden"> · of {kes(row.amount)}</span>
+                        )}
                         {row.status === 'paid' && p && (
                           <>
                             {' · '}Paid {shortDate(p.paidAt || p.dueDate)}
@@ -567,9 +592,13 @@ export default function UnitRentBoard({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#221844]/[0.05] pt-2.5 dark:border-white/[0.05] sm:shrink-0 sm:justify-end sm:border-0 sm:pt-0">
-                    <span className="text-sm font-bold tabular-nums text-[#161426] dark:text-white">
-                      {kes(row.status === 'paid' || row.status === 'vacant' || row.status === 'unbilled' ? row.amount : Math.max(0, row.amount - row.paid))}
+                  <div
+                    className={`${
+                      hasActionButtons ? 'flex pl-12 sm:pl-0' : 'hidden sm:flex'
+                    } flex-wrap items-center justify-end gap-2 sm:shrink-0`}
+                  >
+                    <span className="hidden text-sm font-bold tabular-nums text-[#161426] dark:text-white sm:inline">
+                      {amountText}
                       {row.paid > 0 && row.status !== 'paid' && <span className="ml-1 text-xs font-normal text-[#8A86A1]">of {kes(row.amount)}</span>}
                       {row.status === 'vacant' && <span className="text-xs font-normal text-[#8A86A1]">/mo</span>}
                     </span>

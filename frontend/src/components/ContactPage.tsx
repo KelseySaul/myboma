@@ -1,4 +1,4 @@
-import { useReducer, type FormEvent } from 'react';
+import { useReducer, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -158,7 +158,7 @@ const TOPIC_OPTIONS: OptionItem[] = [
 
 const DETAIL_OPTIONS_BY_TOPIC: Record<string, { label: string; description: string }[]> = {
   plans: [
-    { label: '1–2 units (Free plan)', description: 'Getting started with 1 building at KES 0' },
+    { label: '1–2 units (Free plan)', description: 'Getting started with 1 building at KSh 0' },
     { label: '3–10 units (Starter)', description: 'Small plot or residential court' },
     { label: '11–20 units (Pro)', description: 'Apartment block with caretaker access' },
     { label: '20+ units or Agency / Enterprise', description: 'Large portfolio, whitelabeling, or custom tier' },
@@ -206,6 +206,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export default function ContactPage() {
   const [state, dispatch] = useReducer(contactFlowReducer, INITIAL_FLOW_STATE);
 
+  const [stepsOpen, setStepsOpen] = useState(false);
   const stepIndex = PHASE_ORDER.indexOf(state.phase);
   const stepNumber = Math.min(stepIndex + 1, 5);
   const detailOptions = DETAIL_OPTIONS_BY_TOPIC[state.topicId] ?? DETAIL_OPTIONS_BY_TOPIC.other;
@@ -268,7 +269,7 @@ export default function ContactPage() {
   return (
     <div className="min-h-screen bg-[#F6F6F9] selection:bg-violet-200 selection:text-zinc-950">
       {/* Architectural Editorial Contact Hero */}
-      <section className="relative isolate overflow-hidden bg-zinc-950 px-4 pb-14 pt-28 text-white sm:px-6 sm:pb-16 sm:pt-36">
+      <section className="relative isolate overflow-hidden bg-zinc-950 px-4 pb-7 pt-24 text-white sm:px-6 sm:pb-16 sm:pt-36">
         <img
           src="/hero/hero-4.webp"
           alt=""
@@ -289,18 +290,17 @@ export default function ContactPage() {
                 How can we help you?
               </h1>
               <p className="mt-4 max-w-xl text-sm leading-7 text-zinc-300 sm:text-base sm:leading-7">
-                Tap through four quick prompts — no long forms to fill out. Our team at{' '}
+                Send an enquiry or email{' '}
                 <a
                   href={`mailto:${tenantConfig.supportEmail}`}
                   className="font-semibold text-white underline decoration-violet-400 underline-offset-4 hover:text-violet-200"
                 >
                   {tenantConfig.supportEmail}
-                </a>{' '}
-                receives your enquiry immediately and emails you a confirmation.
+                </a>.
               </p>
             </div>
 
-            <div className="flex flex-wrap gap-3 lg:justify-end">
+            <div className="hidden flex-wrap gap-3 sm:flex lg:justify-end">
               <a
                 href={`mailto:${tenantConfig.supportEmail}`}
                 className="inline-flex items-center gap-2.5 rounded-2xl border border-white/15 bg-zinc-950/55 px-4 py-3 text-left backdrop-blur-md transition hover:border-white/30 hover:bg-zinc-900/70"
@@ -319,11 +319,16 @@ export default function ContactPage() {
       </section>
 
       {/* Two-Column Architectural Support Studio */}
-      <section className="relative z-10 px-4 py-10 sm:px-6 sm:py-14">
-        <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-12 lg:items-start">
+      <section className="relative z-10 px-4 py-5 sm:px-6 sm:py-14">
+        <div className="mx-auto grid max-w-6xl gap-3 lg:gap-6 lg:grid-cols-12 lg:items-start">
           {/* Left Sticky Journey Rail */}
           <aside className="lg:sticky lg:top-24 lg:col-span-4 space-y-4">
-            <div className="rounded-3xl border border-zinc-200/90 bg-white p-6 shadow-[0_18px_45px_-22px_rgba(15,23,42,0.14)]">
+            <button type="button" aria-controls="enquiry-steps" aria-expanded={stepsOpen}
+              onClick={() => setStepsOpen(open => !open)}
+              className="min-h-11 rounded-xl px-3 text-sm font-semibold text-zinc-700 underline underline-offset-4 lg:hidden">
+              {stepsOpen ? 'Hide steps' : 'View enquiry steps'}
+            </button>
+            <div id="enquiry-steps" className={`rounded-3xl border border-zinc-200/90 bg-white p-6 lg:block ${stepsOpen ? 'block' : 'hidden'}`}>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-[0.14em] text-zinc-500">Your enquiry</span>
                 <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-zinc-700 tabular-nums">
@@ -342,7 +347,10 @@ export default function ContactPage() {
                       <button
                         type="button"
                         disabled={!canJump}
-                        onClick={() => canJump && dispatch({ type: 'JUMP_PHASE', phase: item.phase })}
+                        onClick={() => {
+                          dispatch({ type: 'JUMP_PHASE', phase: item.phase });
+                          setStepsOpen(false);
+                        }}
                         className={`flex w-full items-start gap-3 rounded-2xl px-3 py-2.5 text-left transition ${
                           isCurrent
                             ? 'bg-zinc-950 text-white'

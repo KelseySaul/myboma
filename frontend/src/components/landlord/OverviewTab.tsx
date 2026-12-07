@@ -151,25 +151,26 @@ export default function OverviewTab(props: OverviewTabProps) {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white sm:text-3xl">
+          <h1 className="text-xl font-bold tracking-tight text-zinc-950 dark:text-white sm:text-3xl">
             {greeting}, {props.firstName}
           </h1>
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Here is how your rentals are doing in {now.toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}.
+          <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400 sm:mt-1 sm:text-sm">
+            <span className="sm:hidden">{now.toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}</span>
+            <span className="hidden sm:inline">Here is how your rentals are doing in {now.toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}.</span>
           </p>
         </div>
-        <div data-tour="landlord-quick-actions" className="flex flex-wrap gap-2">
+        <div data-tour="landlord-quick-actions" className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible">
           {(props.pendingInvitesCount ?? 0) > 0 && (
-            <ActionButton size="sm" variant="secondary" icon={<Mail className="h-4 w-4" />} onClick={() => props.onOpenTab('pending')}>
-              {props.pendingInvitesCount} pending {props.pendingInvitesCount === 1 ? 'invite' : 'invites'}
+            <ActionButton size="sm" variant="secondary" className="shrink-0" icon={<Mail className="h-4 w-4" />} onClick={() => props.onOpenTab('pending')}>
+              {props.pendingInvitesCount} pending
             </ActionButton>
           )}
-          <ActionButton size="sm" icon={<Plus className="h-4 w-4" />} onClick={props.onAddProperty}>Add property</ActionButton>
-          <ActionButton size="sm" variant="secondary" icon={<UserPlus className="h-4 w-4" />} onClick={props.onInviteTenant}>Invite tenant</ActionButton>
-          <ActionButton size="sm" variant="secondary" icon={<Banknote className="h-4 w-4" />} onClick={() => props.onOpenTab('finances')}>Record payment</ActionButton>
+          <ActionButton size="sm" className="shrink-0" icon={<Plus className="h-4 w-4" />} onClick={props.onAddProperty}>Add property</ActionButton>
+          <ActionButton size="sm" variant="secondary" className="shrink-0" icon={<UserPlus className="h-4 w-4" />} onClick={props.onInviteTenant}>Invite tenant</ActionButton>
+          <ActionButton size="sm" variant="secondary" className="shrink-0" icon={<Banknote className="h-4 w-4" />} onClick={() => props.onOpenTab('finances')}>Record payment</ActionButton>
         </div>
       </div>
 

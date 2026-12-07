@@ -92,7 +92,7 @@ export interface TenantNotification {
   read: boolean;
 }
 
-export const formatMoney = (amount: number | string) => `KES ${Number(amount || 0).toLocaleString('en-KE')}`;
+export const formatMoney = (amount: number | string) => `KSh ${Number(amount || 0).toLocaleString('en-KE')}`;
 
 /** Dates from the API are either YYYY-MM-DD or ISO timestamps. */
 export const parseDate = (value: string) => {

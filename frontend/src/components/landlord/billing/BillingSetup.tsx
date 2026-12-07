@@ -206,11 +206,11 @@ export default function BillingSetup({
           <Field label="Late fee">
             <select className={inputClass} value={policy.lateFeeType} onChange={(e) => setPolicy({ ...policy, lateFeeType: e.target.value as typeof policy.lateFeeType })}>
               <option value="none">No late fee</option>
-              <option value="flat">Fixed amount (KES)</option>
+              <option value="flat">Fixed amount (KSh)</option>
               <option value="percent">Percent of unpaid balance</option>
             </select>
           </Field>
-          <Field label={policy.lateFeeType === 'percent' ? 'Percent' : 'Amount (KES)'}>
+          <Field label={policy.lateFeeType === 'percent' ? 'Percent' : 'Amount (KSh)'}>
             <input className={inputClass} type="number" inputMode="decimal" disabled={policy.lateFeeType === 'none'} value={policy.lateFeeValue} onChange={(e) => setPolicy({ ...policy, lateFeeValue: e.target.value })} />
           </Field>
           <Field label="Grace period (days)" hint="Charged once, this many days after the due date.">
@@ -234,7 +234,7 @@ export default function BillingSetup({
                     className={`${inputClass} h-9 w-36`}
                     type="number"
                     inputMode="decimal"
-                    placeholder="KES per unit"
+                    placeholder="KSh per unit"
                     value={rates[building.id] ?? ''}
                     onChange={(e) => setRates({ ...rates, [building.id]: e.target.value })}
                     aria-label={`Water rate for ${building.name}`}

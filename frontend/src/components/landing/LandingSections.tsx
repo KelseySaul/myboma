@@ -5,11 +5,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Pause,
+  Play,
   FileText,
-  Laptop,
   Receipt,
   Search,
-  Smartphone,
   Sparkles,
   Users,
   Wallet,
@@ -21,13 +21,54 @@ import {
   type BillingPeriod,
   type DynamicSubscriptionPlan,
 } from '../../../../shared/landlordSubscription';
-import { formatDisplayMoney, useDisplayCurrency } from '../../lib/currency';
+import { formatDisplayMoney } from '../../lib/currency';
 import { useSubscriptionPlans } from '../../lib/queries';
 import Reveal from './Reveal';
 
 /** Hero backgrounds, pre-blurred and compressed by scripts/build-hero-images.mjs. */
 const HERO_IMAGES = ['/hero/hero-1.webp', '/hero/hero-2.webp', '/hero/hero-3.webp', '/hero/hero-4.webp', '/hero/hero-5.webp'];
-const SLIDE_MS = 6500;
+function useSlideshow(length: number, delay: number) {
+  const [index, setIndex] = useState(0);
+  const [playing, setPlaying] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setPlaying(!preference.matches);
+    preference.addEventListener('change', update);
+    return () => preference.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    if (!playing) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setIndex(current => (current + 1) % length);
+    }, delay);
+    return () => window.clearInterval(timer);
+  }, [playing, length, delay]);
+
+  function move(offset: number) {
+    setPlaying(false);
+    setIndex(current => (current + offset + length) % length);
+  }
+
+  return { index, playing, move, toggle: () => setPlaying(current => !current) };
+}
+
+function SlideControls({ show, label }: { show: ReturnType<typeof useSlideshow>; label: string }) {
+  const style = 'inline-flex size-11 items-center justify-center rounded-full hover:bg-current/10 focus-visible:outline-2';
+  return (
+    <div role="group" aria-label={label} className="inline-flex rounded-full border border-current/25">
+      <button type="button" className={style} aria-label={`Previous ${label}`} onClick={() => show.move(-1)}>
+        <ChevronLeft size={17} />
+      </button>
+      <button type="button" className={style} aria-label={`${show.playing ? 'Pause' : 'Play'} ${label}`} onClick={show.toggle}>
+        {show.playing ? <Pause size={15} /> : <Play size={15} />}
+      </button>
+      <button type="button" className={style} aria-label={`Next ${label}`} onClick={() => show.move(1)}>
+        <ChevronRight size={17} />
+      </button>
+    </div>
+  );
+}
 
 export type ListingType = 'all' | 'residential' | 'commercial' | 'bnb';
 
@@ -45,15 +86,11 @@ const QUICK_SEARCH_AREAS = ['Kilimani', 'Westlands', 'Kileleshwa', 'Lavington', 
 export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch }: HeroProps) {
   const [audience, setAudience] = useState<'landlords' | 'renters'>('landlords');
   const [heroQuery, setHeroQuery] = useState('');
-  const [slide, setSlide] = useState(0);
-  const [mounted, setMounted] = useState(false);
-
+  const photos = useSlideshow(HERO_IMAGES.length, 6500);
   useEffect(() => {
-    setMounted(true);
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = setInterval(() => setSlide((current) => (current + 1) % HERO_IMAGES.length), SLIDE_MS);
-    return () => clearInterval(timer);
-  }, []);
+    const next = new Image();
+    next.src = HERO_IMAGES[(photos.index + 1) % HERO_IMAGES.length];
+  }, [photos.index]);
 
   const triggerAreaFilter = (area: string) => {
     if (onSearch && area.trim()) {
@@ -73,25 +110,9 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
   };
 
   return (
-    <section className="relative isolate flex min-h-[580px] flex-col justify-between overflow-hidden bg-zinc-950 pt-24 sm:min-h-[82svh] sm:max-h-[840px] sm:pt-28">
-      {/* Load only slide 0 eagerly for fast LCP; reveal subsequent slides after mount */}
-      {HERO_IMAGES.map((src, index) => {
-        if (index > 0 && !mounted) return null;
-        return (
-          <img
-            key={src}
-            src={src}
-            alt=""
-            aria-hidden
-            fetchPriority={index === 0 ? 'high' : 'low'}
-            loading={index === 0 ? 'eager' : 'lazy'}
-            decoding="async"
-            className={`pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover transition-[opacity,transform] duration-[1400ms] ease-out ${
-              index === slide ? 'scale-105 opacity-100' : 'scale-110 opacity-0'
-            }`}
-          />
-        );
-      })}
+    <section className="relative isolate flex flex-col justify-center overflow-hidden bg-zinc-950 pb-3 pt-20 sm:min-h-[82svh] sm:pt-28">
+      <img key={photos.index} src={HERO_IMAGES[photos.index]} alt="" fetchPriority="high"
+        className="pointer-events-none absolute inset-0 -z-20 size-full object-cover motion-safe:animate-in motion-safe:fade-in motion-safe:duration-1000" />
 
       {/* Layered architectural dark scrim for crisp black-and-white legibility */}
       <div
@@ -104,12 +125,12 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
       />
 
       {/* Focused Centered Hero Composition */}
-      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center px-5 py-12 text-center sm:px-8 sm:py-16">
+      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center px-5 py-8 text-center sm:px-8 sm:py-16">
         {/* Interactive Audience Toggle Pill */}
         <div
           role="tablist"
           aria-label="Choose your MyBoma view"
-          className="mb-8 inline-flex rounded-full border border-white/20 bg-black/45 p-1 backdrop-blur-xl"
+          className="mb-6 inline-flex rounded-full border border-white/20 bg-black/45 p-1 backdrop-blur-xl"
         >
           <button
             type="button"
@@ -143,12 +164,12 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
           <div className="mx-auto max-w-3xl animate-in fade-in duration-300">
             <h1 className="text-[2.3rem] font-extrabold leading-[1.08] tracking-[-0.03em] text-white sm:text-6xl lg:text-[4.25rem]">
               Manage your rentals.
-              <span className="mt-2.5 block font-semibold text-zinc-300">
+              <span className="mt-2.5 hidden font-semibold text-zinc-300 sm:block">
                 Track every unit calmly.
               </span>
             </h1>
             <p className="mx-auto mt-5 max-w-xl text-sm leading-6 text-zinc-300 sm:text-base sm:leading-7">
-              Automate monthly rent invoices, let tenants pay you directly via M-Pesa or bank transfer, and keep receipts, leases, and repairs in one quiet workspace.
+              Invoice tenants, track repairs, and receive rent directly by M-Pesa or bank transfer.
             </p>
 
             <div className="mt-8 flex flex-col justify-center gap-3 sm:mt-10 sm:flex-row sm:gap-4">
@@ -165,7 +186,7 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
                 onClick={onExploreDemo}
                 className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-7 text-sm font-semibold text-white backdrop-blur-md transition hover:border-white/45 hover:bg-white/15 active:scale-[0.98]"
               >
-                Explore live demo
+                View workspace preview
               </button>
             </div>
           </div>
@@ -173,24 +194,24 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
           <div className="mx-auto w-full max-w-3xl animate-in fade-in duration-300">
             <h1 className="text-[2.3rem] font-extrabold leading-[1.08] tracking-[-0.03em] text-white sm:text-6xl lg:text-[4.25rem]">
               Find verified rentals.
-              <span className="mt-2.5 block font-semibold text-zinc-300">
+              <span className="mt-2.5 hidden font-semibold text-zinc-300 sm:block">
                 Direct from owners &amp; managers.
               </span>
             </h1>
 
             <form
               onSubmit={handleHeroSearchSubmit}
-              className="mx-auto mt-8 flex w-full max-w-2xl flex-col gap-2 rounded-2xl border border-white/20 bg-white/10 p-2 backdrop-blur-xl sm:flex-row"
+              className="mx-auto mt-6 flex w-full max-w-2xl gap-2 rounded-2xl border border-white/20 bg-white/10 p-2 backdrop-blur-xl sm:flex-row"
             >
-              <div className="flex flex-1 items-center gap-2.5 rounded-xl bg-white px-3.5 py-2.5 text-zinc-950">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl bg-white px-3.5 py-2.5 text-zinc-950">
                 <Search className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden />
                 <input
                   type="search"
                   value={heroQuery}
                   onChange={(event) => setHeroQuery(event.target.value)}
-                  placeholder="Search area, bedrooms, or building (e.g. Kilimani 2BR)..."
+                  placeholder="Area, bedrooms, or building"
                   aria-label="Search rental listings"
-                  className="w-full bg-transparent text-sm font-medium text-zinc-950 placeholder:text-zinc-400 focus:outline-none"
+                  className="min-w-0 w-full bg-transparent text-base font-medium text-zinc-950 placeholder:text-zinc-400 focus:outline-none"
                 />
               </div>
               <button
@@ -202,7 +223,7 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
               </button>
             </form>
 
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            <div className="mt-5 hidden flex-wrap items-center justify-center gap-2 sm:flex">
               <span className="text-xs font-medium text-zinc-400">Popular areas:</span>
               {QUICK_SEARCH_AREAS.map((area) => (
                 <button
@@ -218,29 +239,8 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
           </div>
         )}
       </div>
-
-      {/* Minimal Slide Indicator Strip */}
-      <div className="mx-auto flex w-full max-w-7xl items-center justify-end px-5 py-4 sm:px-8">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-[11px] font-medium tabular-nums text-zinc-400">
-            0{slide + 1} / 0{HERO_IMAGES.length}
-          </span>
-          <div className="flex gap-1.5" role="tablist" aria-label="Background photos">
-            {HERO_IMAGES.map((src, index) => (
-              <button
-                key={src}
-                type="button"
-                role="tab"
-                aria-selected={index === slide}
-                aria-label={`Show photo ${index + 1}`}
-                onClick={() => setSlide(index)}
-                className={`h-1.5 rounded-full transition-all ${
-                  index === slide ? 'w-7 bg-white' : 'w-1.5 bg-white/35 hover:bg-white/70'
-                }`}
-              />
-            ))}
-          </div>
-        </div>
+      <div className="flex justify-center pb-2 text-white">
+        <SlideControls show={photos} label="background photo" />
       </div>
     </section>
   );
@@ -257,12 +257,11 @@ export function ListingsSection({ children }: ListingsProps) {
     <section id="homes" className="scroll-mt-20 bg-white px-2 py-12 sm:px-6 sm:py-20">
       <div className="mx-auto max-w-7xl">
         <Reveal className="max-w-2xl px-2 sm:px-0">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">Available now</p>
           <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-zinc-950 sm:text-4xl">
-            Spaces listed directly on MyBoma
+            Find a rental
           </h2>
           <p className="mt-2.5 text-sm leading-6 text-zinc-600 sm:text-base sm:leading-7">
-            Apartments, commercial offices, and short stays published directly by landlords and property managers — filter by location, category, or budget.
+            Homes, offices, and short stays listed directly by landlords and managers.
           </p>
         </Reveal>
         <Reveal delay={60} className="mt-6 sm:mt-8">
@@ -273,358 +272,53 @@ export function ListingsSection({ children }: ListingsProps) {
   );
 }
 
-/* Studio Real-Life Hardware Mockups (Mockups-Design style, zero text) ------ */
-
-function StudioPhoneMockup({
-  src,
-  alt,
-  compact = false,
-  onClick,
-}: {
-  src: string;
-  alt: string;
-  compact?: boolean;
-  onClick?: () => void;
-}) {
-  return (
-    <div
-      onClick={onClick}
-      role={onClick ? 'button' : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
-      aria-label={onClick ? alt : undefined}
-      className={`group relative flex flex-col items-center select-none ${onClick ? 'cursor-pointer' : ''}`}
-    >
-      {/* Natural/Black Titanium Chassis with milled chamfer highlights & side hardware buttons */}
-      <div
-        className={`relative transition-transform duration-500 ease-out group-hover:-translate-y-1.5 ${
-          compact ? 'w-[186px] sm:w-[216px] lg:w-[238px]' : 'w-[252px] sm:w-[292px]'
-        }`}
-      >
-        {/* Left Action + Volume hardware buttons */}
-        <span aria-hidden className="absolute -left-[2.5px] top-[15%] h-[5%] w-[2.5px] rounded-l-xs bg-gradient-to-b from-zinc-500 via-zinc-700 to-zinc-600 shadow-xs" />
-        <span aria-hidden className="absolute -left-[2.5px] top-[23%] h-[10%] w-[2.5px] rounded-l-xs bg-gradient-to-b from-zinc-500 via-zinc-700 to-zinc-600 shadow-xs" />
-        <span aria-hidden className="absolute -left-[2.5px] top-[35%] h-[10%] w-[2.5px] rounded-l-xs bg-gradient-to-b from-zinc-500 via-zinc-700 to-zinc-600 shadow-xs" />
-        {/* Right Power button */}
-        <span aria-hidden className="absolute -right-[2.5px] top-[26%] h-[13%] w-[2.5px] rounded-r-xs bg-gradient-to-b from-zinc-500 via-zinc-700 to-zinc-600 shadow-xs" />
-
-        {/* Milled titanium rim + realistic studio shadow */}
-        <div className="rounded-[2.85rem] bg-gradient-to-br from-zinc-400 via-zinc-800 to-zinc-600 p-[2.5px] shadow-[0_38px_70px_-20px_rgba(9,9,11,0.38),0_12px_24px_-10px_rgba(9,9,11,0.22)] ring-1 ring-black/10">
-          {/* Inner glossy black glass bezel */}
-          <div className="overflow-hidden rounded-[2.68rem] bg-[#09090b] p-[8px] sm:p-[9px]">
-            {/* OLED display glass */}
-            <div className="relative overflow-hidden rounded-[2.15rem] bg-white">
-              {/* Hardware Dynamic Island pill overlaid on display */}
-              <span
-                aria-hidden
-                className="pointer-events-none absolute left-1/2 top-2.5 z-20 flex h-[16px] w-[62px] -translate-x-1/2 items-center justify-end rounded-full bg-zinc-950 px-1.5 shadow-inner sm:h-[18px] sm:w-[70px]"
-              >
-                <span className="h-2 w-2 rounded-full bg-zinc-800 ring-1 ring-zinc-700/80" />
-              </span>
-
-              {/* Subtle diagonal studio glass reflection */}
-              <span
-                aria-hidden
-                className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-tr from-transparent via-white/[0.04] to-white/[0.16]"
-              />
-
-              {/* Crisp App Screenshot */}
-              <div className="aspect-[375/812] w-full overflow-hidden bg-white pt-6">
-                <img
-                  src={src}
-                  alt={alt}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-full w-full object-cover object-top"
-                />
-              </div>
-
-              {/* Bottom home gesture indicator */}
-              <span
-                aria-hidden
-                className="pointer-events-none absolute bottom-1.5 left-1/2 z-20 h-[3.5px] w-20 -translate-x-1/2 rounded-full bg-zinc-900/75"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Layered realistic studio floor contact shadow */}
-      <div aria-hidden className="mt-4 h-3 w-[72%] rounded-full bg-zinc-950/18 blur-lg" />
-    </div>
-  );
-}
-
-function StudioLaptopMockup({
-  src,
-  alt,
-  onClick,
-}: {
-  src: string;
-  alt: string;
-  onClick?: () => void;
-}) {
-  return (
-    <div
-      onClick={onClick}
-      role={onClick ? 'button' : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
-      aria-label={onClick ? alt : undefined}
-      className={`group relative mx-auto flex w-full max-w-[820px] flex-col items-center select-none ${onClick ? 'cursor-pointer' : ''}`}
-    >
-      <div className="w-full transition-transform duration-500 ease-out group-hover:-translate-y-1">
-        {/* Precision Aluminum Display Lid */}
-        <div className="mx-auto w-[88%] rounded-t-[1.25rem] bg-gradient-to-b from-zinc-300 via-zinc-500 to-zinc-700 p-[2px] shadow-[0_34px_75px_-22px_rgba(9,9,11,0.34)] ring-1 ring-black/10">
-          <div className="relative overflow-hidden rounded-t-[1.15rem] bg-[#0a0a0c] px-[8px] pb-[10px] pt-[12px] sm:px-[12px] sm:pb-[13px] sm:pt-[16px]">
-            {/* Studio camera notch */}
-            <div
-              aria-hidden
-              className="absolute left-1/2 top-0 z-20 flex h-[12px] w-[52px] -translate-x-1/2 items-center justify-center rounded-b-md bg-[#0a0a0c] sm:h-[14px] sm:w-[64px]"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-zinc-800 ring-1 ring-zinc-700" />
-            </div>
-
-            {/* Subtle studio display glass sheen */}
-            <div className="relative overflow-hidden rounded-[0.35rem] bg-white ring-1 ring-white/10">
-              <span
-                aria-hidden
-                className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-tr from-transparent via-white/[0.03] to-white/[0.12]"
-              />
-              <img
-                src={src}
-                alt={alt}
-                loading="lazy"
-                decoding="async"
-                className="block aspect-[16/9] w-full object-cover object-top"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Dark anodized hinge gap */}
-        <div aria-hidden className="mx-auto h-[3px] w-[88%] bg-gradient-to-r from-zinc-700 via-zinc-950 to-zinc-700" />
-
-        {/* Unibody Silver-Aluminum Keyboard Deck / Base */}
-        <div className="relative w-full">
-          <div className="relative h-3.5 w-full rounded-b-[1.15rem] rounded-t-[2px] border-t border-white/80 bg-gradient-to-r from-zinc-300 via-zinc-100 to-zinc-300 shadow-[0_14px_28px_-8px_rgba(9,9,11,0.28)] sm:h-4.5">
-            {/* Machined thumb indent */}
-            <span
-              aria-hidden
-              className="absolute left-1/2 top-0 h-[5px] w-16 -translate-x-1/2 rounded-b-lg bg-gradient-to-b from-zinc-400/90 to-zinc-300/80 shadow-inner sm:h-[6px] sm:w-24"
-            />
-          </div>
-          {/* Bottom metallic taper + rubber feet */}
-          <div aria-hidden className="mx-auto h-[3px] w-[95%] rounded-b-full bg-gradient-to-r from-zinc-400 via-zinc-500 to-zinc-400" />
-          <div aria-hidden className="mx-auto flex w-[84%] justify-between">
-            <span className="h-[2.5px] w-7 rounded-b-full bg-zinc-700/80" />
-            <span className="h-[2.5px] w-7 rounded-b-full bg-zinc-700/80" />
-          </div>
-        </div>
-      </div>
-
-      {/* Layered realistic studio floor shadow */}
-      <div aria-hidden className="mt-2 h-4 w-[86%] rounded-full bg-zinc-950/16 blur-xl" />
-    </div>
-  );
-}
-
-/* Wordless Interactive Real-Life Mockup Showcase --------------------------- */
-
-interface MockupScene {
-  id: string;
-  laptop: { src: string; alt: string };
-  phone: { src: string; alt: string };
-}
-
-const STUDIO_SCENES: MockupScene[] = [
-  {
-    id: 'rent-ledger',
-    laptop: {
-      src: '/screenshots/myboma%20(3).png',
-      alt: 'MyBoma desktop rent and payments screen',
-    },
-    phone: {
-      src: '/screenshots/myboma%20(1).png',
-      alt: 'MyBoma mobile rent and payments screen',
-    },
-  },
-  {
-    id: 'workspaces-properties',
-    laptop: {
-      src: '/screenshots/myboma%20(5).png',
-      alt: 'MyBoma desktop workspaces and platforms screen',
-    },
-    phone: {
-      src: '/screenshots/myboma%20(7).png',
-      alt: 'MyBoma mobile properties and buildings screen',
-    },
-  },
-];
+const PREVIEW_SLIDES = [
+  { phone: 6, desktop: 2, label: 'Portfolio overview' },
+  { phone: 1, desktop: 3, label: 'Rent and payments' },
+  { phone: 7, desktop: 5, label: 'Property workspace' },
+] as const;
 
 export function LandlordFeatures(_props?: { onStartLandlord?: () => void }) {
-  const [sceneIndex, setSceneIndex] = useState(0);
-  const [viewMode, setViewMode] = useState<'both' | 'laptop' | 'phone'>('both');
-  const scene = STUDIO_SCENES[sceneIndex];
-
-  const prevScene = () => setSceneIndex((i) => (i - 1 + STUDIO_SCENES.length) % STUDIO_SCENES.length);
-  const nextScene = () => setSceneIndex((i) => (i + 1) % STUDIO_SCENES.length);
+  const show = useSlideshow(PREVIEW_SLIDES.length, 4500);
+  const [device, setDevice] = useState<'phone' | 'desktop'>(() =>
+    window.matchMedia('(max-width: 639px)').matches ? 'phone' : 'desktop'
+  );
+  useEffect(() => {
+    const size = window.matchMedia('(max-width: 639px)');
+    const update = () => setDevice(size.matches ? 'phone' : 'desktop');
+    size.addEventListener('change', update);
+    return () => size.removeEventListener('change', update);
+  }, []);
 
   return (
-    <section
-      id="workspace-demo"
-      aria-label="Interactive product screenshots"
-      className="scroll-mt-20 bg-white px-4 py-12 sm:px-6 sm:py-20"
-    >
+    <section id="workspace-demo" aria-label="Workspace preview" className="scroll-mt-20 bg-zinc-50 px-4 py-9 sm:px-6 sm:py-16">
       <span id="landlords" className="sr-only scroll-mt-20" aria-hidden />
-      <div className="mx-auto max-w-6xl">
-        <Reveal>
-          <div className="relative flex flex-col items-center">
-            {/* Minimal icon-only device view selector (zero visible words) */}
-            <div
-              className="mb-8 inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white p-1 shadow-2xs"
-              role="tablist"
-              aria-label="Choose device preview"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'both'}
-                aria-label="Show laptop and phone mockups"
-                onClick={() => setViewMode('both')}
-                className={`inline-flex h-8 items-center gap-1 rounded-full px-3 transition ${
-                  viewMode === 'both' ? 'bg-zinc-950 text-white' : 'text-zinc-500 hover:text-zinc-950'
-                }`}
-              >
-                <Laptop className="h-3.5 w-3.5" />
-                <Smartphone className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'laptop'}
-                aria-label="Show laptop mockup"
-                onClick={() => setViewMode('laptop')}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition ${
-                  viewMode === 'laptop' ? 'bg-zinc-950 text-white' : 'text-zinc-500 hover:text-zinc-950'
-                }`}
-              >
-                <Laptop className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'phone'}
-                aria-label="Show phone mockup"
-                onClick={() => setViewMode('phone')}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition ${
-                  viewMode === 'phone' ? 'bg-zinc-950 text-white' : 'text-zinc-500 hover:text-zinc-950'
-                }`}
-              >
-                <Smartphone className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            {/* Interactive Studio Stage — pure white canvas, zero text */}
-            <div className="relative flex w-full items-center justify-center">
-              <button
-                type="button"
-                onClick={prevScene}
-                aria-label="Previous screenshot"
-                className="absolute left-0 top-1/2 z-30 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-zinc-200 bg-white/95 text-zinc-900 shadow-sm backdrop-blur-xs transition hover:border-zinc-400 hover:bg-zinc-50 md:inline-flex"
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-
-              <div
-                key={`${scene.id}-${viewMode}`}
-                className="w-full animate-in fade-in duration-300 md:px-14"
-              >
-                {viewMode === 'both' ? (
-                  <div className="relative mx-auto flex flex-col items-center justify-center gap-8 md:block md:max-w-[940px] md:pb-6 md:pt-2">
-                    <div className="w-full md:w-[84%]">
-                      <StudioLaptopMockup
-                        src={scene.laptop.src}
-                        alt={scene.laptop.alt}
-                        onClick={nextScene}
-                      />
-                    </div>
-                    <div className="md:absolute md:bottom-0 md:right-2 md:z-20">
-                      <StudioPhoneMockup
-                        src={scene.phone.src}
-                        alt={scene.phone.alt}
-                        compact
-                        onClick={nextScene}
-                      />
-                    </div>
-                  </div>
-                ) : viewMode === 'laptop' ? (
-                  <div className="mx-auto w-full max-w-[860px] py-2">
-                    <StudioLaptopMockup
-                      src={scene.laptop.src}
-                      alt={scene.laptop.alt}
-                      onClick={nextScene}
-                    />
-                  </div>
-                ) : (
-                  <div className="mx-auto flex justify-center py-2">
-                    <StudioPhoneMockup
-                      src={scene.phone.src}
-                      alt={scene.phone.alt}
-                      onClick={nextScene}
-                    />
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={nextScene}
-                aria-label="Next screenshot"
-                className="absolute right-0 top-1/2 z-30 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-zinc-200 bg-white/95 text-zinc-900 shadow-sm backdrop-blur-xs transition hover:border-zinc-400 hover:bg-zinc-50 md:inline-flex"
-              >
-                <ChevronRight className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Minimal dot switcher + mobile chevrons (zero visible words) */}
-            <div className="mt-6 flex items-center justify-center gap-4">
-              <button
-                type="button"
-                onClick={prevScene}
-                aria-label="Previous screenshot"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-900 transition hover:bg-zinc-50 md:hidden"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-
-              <div className="flex items-center gap-2" role="tablist" aria-label="Choose screenshot">
-                {STUDIO_SCENES.map((item, idx) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={sceneIndex === idx}
-                    aria-label={`View screenshot ${idx + 1}`}
-                    onClick={() => setSceneIndex(idx)}
-                    className={`h-2 rounded-full transition-all ${
-                      sceneIndex === idx ? 'w-8 bg-zinc-950' : 'w-2 bg-zinc-300 hover:bg-zinc-500'
-                    }`}
-                  />
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={nextScene}
-                aria-label="Next screenshot"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-900 transition hover:bg-zinc-50 md:hidden"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
+      <div className="mx-auto max-w-4xl">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl">Workspace preview</h2>
+          <select aria-label="Preview device" value={device} onChange={event => setDevice(event.target.value as typeof device)}
+            className="h-11 rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-800">
+            <option value="phone">Phone</option>
+            <option value="desktop">Desktop</option>
+          </select>
+        </div>
+        <div className={`mx-auto overflow-hidden border-[5px] border-zinc-800 bg-white shadow-lg ${device === 'phone'
+          ? 'w-[min(66vw,25svh,252px)] rounded-[1.5rem]' : 'w-full rounded-xl'}`}>
+          <div className="flex motion-safe:transition-transform motion-safe:duration-500 motion-safe:ease-out"
+            style={{ transform: `translateX(-${show.index * 100}%)` }}>
+            {PREVIEW_SLIDES.map((item, i) => (
+              <img key={item.label} src={`/screenshots/myboma%20(${item[device]}).png`}
+                alt={item.label} aria-hidden={i !== show.index} loading="lazy"
+                className={`block w-full min-w-0 shrink-0 object-contain ${device === 'phone' ? 'aspect-[375/823]' : 'aspect-[1919/908]'}`} />
+            ))}
           </div>
-        </Reveal>
+        </div>
+        <div className="mx-auto mt-4 flex max-w-md items-center justify-between gap-3 text-zinc-800">
+          <p aria-live={show.playing ? 'off' : 'polite'} className="text-sm font-medium">
+            {PREVIEW_SLIDES[show.index].label}
+          </p>
+          <SlideControls show={show} label="workspace screenshot" />
+        </div>
       </div>
     </section>
   );
@@ -738,7 +432,6 @@ const CLEAN_PLAN_HIGHLIGHTS: Record<string, string[]> = {
 
 export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: () => void }) {
   const [billing, setBilling] = useState<BillingPeriod>('monthly');
-  const [currency, setCurrency] = useDisplayCurrency();
   const { data: livePlans } = useSubscriptionPlans();
 
   const plans: DynamicSubscriptionPlan[] = (Array.isArray(livePlans) && livePlans.length ? livePlans : DEFAULT_SUBSCRIPTION_PLANS)
@@ -764,7 +457,7 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
             </p>
           </div>
 
-          {/* Billing Period + Currency Controls */}
+          {/* Billing Period Controls */}
           <div className="flex flex-wrap items-center gap-2.5">
             <div
               role="tablist"
@@ -800,21 +493,6 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
                   Save 2 mo
                 </span>
               </button>
-            </div>
-
-            <div className="inline-flex rounded-xl border border-zinc-200 bg-white p-1" role="group" aria-label="Pricing currency">
-              {(['KES', 'USD', 'GBP'] as const).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setCurrency(code)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                    currency === code ? 'bg-zinc-950 text-white' : 'text-zinc-500 hover:text-zinc-950'
-                  }`}
-                >
-                  {code}
-                </button>
-              ))}
             </div>
           </div>
         </Reveal>
@@ -861,7 +539,7 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
 
                   <div className="mt-5 flex items-baseline gap-1.5">
                     <span className="text-3xl font-extrabold tabular-nums tracking-tight">
-                      {isFree ? 'Free' : formatDisplayMoney(monthlyEquivalentKes, currency)}
+                      {isFree ? 'Free' : formatDisplayMoney(monthlyEquivalentKes)}
                     </span>
                     {!isFree && (
                       <span className={`text-xs font-medium ${isPopular ? 'text-zinc-400' : 'text-zinc-500'}`}>
@@ -873,7 +551,7 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
                     {isFree
                       ? 'No card required · Upgrade anytime'
                       : billing === 'yearly'
-                        ? `Billed ${formatDisplayMoney(totalKes, currency)} yearly`
+                        ? `Billed ${formatDisplayMoney(totalKes)} yearly`
                         : 'Prepaid monthly · Cancel anytime'}
                   </p>
 
@@ -916,12 +594,6 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
             );
           })}
         </Reveal>
-
-        {currency !== 'KES' && (
-          <p className="mt-4 text-center text-[11px] text-zinc-500">
-            Displayed {currency} amounts are indicative equivalents converted from base KES pricing.
-          </p>
-        )}
       </div>
     </section>
   );

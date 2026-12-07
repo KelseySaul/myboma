@@ -1325,7 +1325,7 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
               <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
                 <div className="min-w-0">
                   <p className="truncate font-semibold text-zinc-950 dark:text-white">
-                    {r.planLabel} · <span className="tabular-nums">KES {Math.round(r.amount).toLocaleString('en-KE')}</span>
+                    {r.planLabel} · <span className="tabular-nums">KSh {Math.round(r.amount).toLocaleString('en-KE')}</span>
                   </p>
                   <p className="truncate text-xs text-zinc-500">
                     {r.receiptNumber} · {new Date(r.createdAt).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })}
