@@ -47,6 +47,8 @@ interface AuthDialogProps {
 
 type View = AuthMode | 'forgot' | 'forgot-sent' | 'terms' | 'privacy';
 type AuthMethod = 'email' | 'phone';
+/** Phone SMS OTP sign-in is switched off; email/password and Google remain. Flip to bring it back. */
+const PHONE_SIGN_IN_ENABLED = false;
 type Errors = Partial<Record<'name' | 'phone' | 'email' | 'password' | 'confirm' | 'otp' | 'terms' | 'payout' | 'form', string>>;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -87,7 +89,7 @@ const recordTermsAcceptance = () => {
 export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogProps) {
   const [view, setView] = useState<View>(intent.mode);
   const [lastAuthMethod, setLastAuthMethodState] = useState<LastAuthMethod | null>(() => getLastAuthMethod());
-  const [method, setMethod] = useState<AuthMethod>(() => (getLastAuthMethod() === 'phone' ? 'phone' : 'email'));
+  const [method, setMethod] = useState<AuthMethod>(() => (PHONE_SIGN_IN_ENABLED && getLastAuthMethod() === 'phone' ? 'phone' : 'email'));
   const [role, setRole] = useState<SignupRole>(intent.role ?? 'hunter');
   const [accountTrack, setAccountTrack] = useState<'landlord' | 'agency' | 'hunter'>(intent.role === 'landlord' ? 'landlord' : 'hunter');
   const [landlord, setLandlord] = useState<PendingLandlordSubscription>(defaultLandlordSignupState);
@@ -134,7 +136,7 @@ export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogPro
         setMethod('email');
         setEmail(intent.emailHint.trim().toLowerCase());
       } else {
-        setMethod(savedMethod === 'phone' ? 'phone' : 'email');
+        setMethod(PHONE_SIGN_IN_ENABLED && savedMethod === 'phone' ? 'phone' : 'email');
         if (savedMethod === 'email' && hints.email && !email) setEmail(hints.email);
         if (savedMethod === 'phone' && hints.phone && !phone) setPhone(hints.phone);
       }
@@ -494,7 +496,7 @@ export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogPro
               </div>
               <DialogTitle className="mt-5 text-2xl">{isSignup ? 'Create your account' : 'Sign in to your account'}</DialogTitle>
               <DialogDescription className="mt-1">
-                {isSignup ? 'Sign up with email, Google, or a free SMS OTP code.' : 'Welcome back. Sign in with email, Google, or Phone OTP.'}
+                {isSignup ? 'Sign up with email or Google.' : 'Welcome back. Sign in with email or Google.'}
               </DialogDescription>
 
               {intent.notice && !isSignup && (
@@ -570,6 +572,7 @@ export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogPro
               )}
 
               {/* Method Switcher: Email vs Phone OTP */}
+              {PHONE_SIGN_IN_ENABLED && (
               <div className="mt-5 grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -598,6 +601,7 @@ export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogPro
                   {!isSignup && lastAuthMethod === 'phone' && <LastUsedTag />}
                 </button>
               </div>
+              )}
 
               {method === 'phone' ? (
                 <div className="mt-5 space-y-4">
