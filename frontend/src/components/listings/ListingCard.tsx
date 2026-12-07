@@ -63,7 +63,7 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
 
         {isBuilding && (
           <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs sm:bottom-3 sm:left-3 sm:px-2.5 sm:py-1 sm:text-[11px]">
-            <Building2 className="h-3 w-3" /> {unitCount} units available
+            <Building2 className="h-3 w-3" /> {unitCount} units<span className="hidden sm:inline"> available</span>
           </span>
         )}
 
@@ -76,7 +76,7 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
             aria-pressed={saved}
             onClick={(event) => onToggleSave(event, listing.id)}
             onKeyDown={(event) => event.stopPropagation()}
-            className={`flex h-8 w-8 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition ${
+            className={`flex size-8 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition ${
               saved
                 ? 'bg-white text-zinc-950'
                 : 'bg-black/35 text-white hover:bg-white hover:text-zinc-950'
@@ -92,7 +92,7 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
             aria-pressed={liked}
             onClick={(event) => onToggleLike(event, listing.id)}
             onKeyDown={(event) => event.stopPropagation()}
-            className={`flex h-8 w-8 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition ${
+            className={`flex size-8 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition ${
               liked
                 ? 'bg-white text-rose-600'
                 : 'bg-black/35 text-white hover:bg-white hover:text-rose-600'
@@ -105,12 +105,12 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
 
       <div className="px-0.5 pt-2.5 sm:pt-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-          <p className="text-sm font-bold tabular-nums text-zinc-950 dark:text-white sm:text-base">
+          <p className="text-[13px] font-bold tabular-nums text-zinc-950 dark:text-white sm:text-base">
             {isBuilding && <span className="mr-1 text-xs font-normal text-zinc-500">From</span>}
             {formattedPrice}
-            <span className="ml-1 text-xs font-normal text-zinc-500">/{listing.type === 'bnb' ? 'night' : 'mo'}</span>
+            <span className="ml-0.5 text-[11px] font-normal text-zinc-500 sm:ml-1 sm:text-xs">/{listing.type === 'bnb' ? 'night' : 'mo'}</span>
           </p>
-          <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300">
+          <span className="hidden items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-1.5 sm:inline-flex py-0.5 text-[10px] font-medium text-zinc-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300">
             <BadgeCheck className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <span>Verified Direct</span>
           </span>

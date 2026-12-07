@@ -369,7 +369,7 @@ export default function HunterDashboard({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-5 sm:gap-y-8 lg:grid-cols-3 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-x-2.5 gap-y-5 sm:gap-x-5 sm:gap-y-8 lg:grid-cols-3 xl:grid-cols-4">
               {listingsPager.pageItems.map((item) => {
                 if (item.kind === 'unit') {
                   return (
