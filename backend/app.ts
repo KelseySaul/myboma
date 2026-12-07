@@ -142,7 +142,7 @@ app.use(
       callback(null, false);
     },
     credentials: true,
-    allowedHeaders: ['Authorization', 'Content-Type', 'Stripe-Signature', 'sentry-trace', 'baggage', 'X-Impersonate-User'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'Stripe-Signature', 'sentry-trace', 'baggage', 'X-Impersonate-User', 'X-Act-As'],
   }),
 );
 
