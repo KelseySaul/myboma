@@ -23,6 +23,9 @@ import {
 import { toast } from 'sonner';
 import { submitPublicContact } from '../lib/api';
 import { tenantConfig } from '../config/tenant';
+import { HeroBackdrop } from './landing/LandingSections';
+
+const CONTACT_HERO_IMAGES = ['/hero/hero-4.webp', '/hero/hero-3.webp', '/hero/hero-5.webp'] as const;
 
 /* Explicit Contact Flow Finite State Machine ------------------------------- */
 
@@ -268,58 +271,30 @@ export default function ContactPage() {
 
   return (
     <div className="min-h-screen bg-[#F6F6F9] selection:bg-violet-200 selection:text-zinc-950">
-      {/* Architectural Editorial Contact Hero */}
-      <section className="relative isolate overflow-hidden bg-zinc-950 px-4 pb-7 pt-24 text-white sm:px-6 sm:pb-16 sm:pt-36">
-        <img
-          src="/hero/hero-4.webp"
-          alt=""
-          aria-hidden
-          fetchPriority="high"
-          decoding="async"
-          className="pointer-events-none absolute inset-0 -z-20 h-full w-full scale-105 object-cover"
-        />
-        <div
-          aria-hidden
-          className="absolute inset-0 -z-10 bg-gradient-to-br from-zinc-950/90 via-zinc-950/72 to-zinc-950/92"
-        />
+      {/* Contact hero: full-bleed photo carousel, copy anchored bottom-left (matches Home and About) */}
+      <section className="relative isolate flex min-h-[100svh] flex-col justify-end overflow-hidden bg-zinc-950 text-white sm:min-h-[70svh]">
+        <HeroBackdrop images={CONTACT_HERO_IMAGES} />
+        <div aria-hidden className="absolute inset-0 -z-10 bg-gradient-to-b from-zinc-950/55 via-zinc-950/30 to-zinc-950/95" />
+        <div aria-hidden className="absolute inset-0 -z-10 hidden bg-gradient-to-r from-zinc-950/70 via-zinc-950/25 to-transparent sm:block" />
 
-        <div className="mx-auto max-w-6xl animate-in fade-in slide-in-from-bottom-4 duration-700">
-          <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
-            <div className="max-w-2xl">
-              <h1 className="text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] sm:text-5xl lg:text-[3.5rem]">
-                How can we help you?
-              </h1>
-              <p className="mt-4 max-w-xl text-sm leading-7 text-zinc-300 sm:text-base sm:leading-7">
-                Send an enquiry or email{' '}
-                <a
-                  href={`mailto:${tenantConfig.supportEmail}`}
-                  className="font-semibold text-white underline decoration-violet-400 underline-offset-4 hover:text-violet-200"
-                >
-                  {tenantConfig.supportEmail}
-                </a>.
-              </p>
-            </div>
-
-            <div className="hidden flex-wrap gap-3 sm:flex lg:justify-end">
-              <a
-                href={`mailto:${tenantConfig.supportEmail}`}
-                className="inline-flex items-center gap-2.5 rounded-2xl border border-white/15 bg-zinc-950/55 px-4 py-3 text-left backdrop-blur-md transition hover:border-white/30 hover:bg-zinc-900/70"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white">
-                  <Mail className="h-4 w-4" />
-                </span>
-                <span>
-                  <span className="block text-[11px] font-medium text-zinc-400">Support desk</span>
-                  <span className="block text-xs font-semibold text-white">{tenantConfig.supportEmail}</span>
-                </span>
-              </a>
-            </div>
-          </div>
+        <div className="mx-auto w-full max-w-6xl px-5 pb-10 pt-28 sm:px-8 sm:pb-14 animate-in fade-in slide-in-from-bottom-4 duration-700">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-zinc-300">Contact MyBoma</p>
+          <h1 className="mt-4 max-w-3xl text-[2.4rem] font-extrabold leading-[1.04] tracking-[-0.035em] sm:text-6xl lg:text-[4.25rem]">
+            How can we
+            <span className="block text-zinc-300">help you?</span>
+          </h1>
+          <a
+            href="#enquiry"
+            className="mt-7 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-white px-6 text-sm font-semibold text-zinc-950 shadow-lg shadow-black/25 transition hover:bg-zinc-100 active:scale-[0.98] sm:w-auto"
+          >
+            Start your enquiry
+            <ArrowRight className="h-4 w-4" />
+          </a>
         </div>
       </section>
 
       {/* Two-Column Architectural Support Studio */}
-      <section className="relative z-10 px-4 py-5 sm:px-6 sm:py-14">
+      <section id="enquiry" className="relative z-10 scroll-mt-20 px-4 py-5 sm:px-6 sm:py-14">
         <div className="mx-auto grid max-w-6xl gap-3 lg:gap-6 lg:grid-cols-12 lg:items-start">
           {/* Left Sticky Journey Rail */}
           <aside className="lg:sticky lg:top-24 lg:col-span-4 space-y-4">

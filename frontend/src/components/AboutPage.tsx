@@ -175,6 +175,36 @@ export default function AboutPage({ onSignUp }: { onSignUp: () => void }) {
         </div>
       </section>
 
+      {/* Who we are: the company behind MyBoma */}
+      <section aria-labelledby="who-we-are" className="border-b border-zinc-200/80 px-4 py-14 sm:px-6 sm:py-20">
+        <div className="mx-auto grid max-w-6xl gap-8 lg:grid-cols-12 lg:gap-12">
+          <Reveal className="lg:col-span-5">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-zinc-500">Who we are</p>
+            <h2 id="who-we-are" className="mt-3 text-3xl font-extrabold tracking-tight text-zinc-950 sm:text-4xl">
+              Meet MyBoma Cloud
+            </h2>
+            <p className="mt-4 text-sm leading-7 text-zinc-600 sm:text-base">
+              MyBoma Cloud is the company that builds and runs MyBoma. We make software for Kenya&rsquo;s rental market, so landlords, agencies, caretakers and tenants can run a tenancy from one place instead of notebooks, spreadsheets and scattered SMS.
+            </p>
+          </Reveal>
+
+          <Reveal delay={80} className="lg:col-span-7">
+            <dl className="grid gap-px overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-200 sm:grid-cols-3">
+              {[
+                { title: 'Software, not a middleman', body: 'Tenants pay rent straight to their landlord. MyBoma Cloud never holds your rent money.' },
+                { title: 'Built for Kenya', body: 'M-Pesa, bank and cash payments, KSh pricing and local renting practice.' },
+                { title: 'People you can reach', body: `Questions about your account, billing or a listing go straight to our team at ${tenantConfig.supportEmail}.` },
+              ].map(({ title, body }) => (
+                <div key={title} className="bg-white p-5 sm:p-6">
+                  <dt className="text-sm font-bold text-zinc-950">{title}</dt>
+                  <dd className="mt-2 text-xs leading-5 text-zinc-600 sm:text-sm sm:leading-6">{body}</dd>
+                </div>
+              ))}
+            </dl>
+          </Reveal>
+        </div>
+      </section>
+
       {/* Three Pillars */}
       <section className="px-4 py-14 sm:px-6 sm:py-20">
         <div className="mx-auto grid max-w-6xl gap-4 sm:gap-6 md:grid-cols-3">
