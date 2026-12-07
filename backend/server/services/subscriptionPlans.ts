@@ -40,6 +40,8 @@ const toDynamicPlan = (row: typeof schema.subscriptionPlans.$inferSelect): Dynam
   yearlyPriceKes: row.yearlyPriceKes === null || row.yearlyPriceKes === undefined ? null : Number(row.yearlyPriceKes),
   maxListings: row.maxListings === null || row.maxListings === undefined ? null : Number(row.maxListings),
   maxBuildings: row.maxBuildings === null || row.maxBuildings === undefined ? null : Number(row.maxBuildings),
+  extraUnitPriceKes:
+    row.extraUnitPriceKes === null || row.extraUnitPriceKes === undefined ? null : Number(row.extraUnitPriceKes),
   maintenanceHub: Boolean(row.maintenanceHub),
   caretakerAccess: Boolean(row.caretakerAccess),
   agencyAccess: Boolean(row.agencyAccess),
@@ -66,6 +68,7 @@ async function ensureSeededPlans() {
         "yearlyPriceKes" integer,
         "maxListings" integer,
         "maxBuildings" integer,
+        "extraUnitPriceKes" integer,
         "maintenanceHub" boolean NOT NULL DEFAULT true,
         "caretakerAccess" boolean NOT NULL DEFAULT false,
         "agencyAccess" boolean NOT NULL DEFAULT false,
@@ -77,6 +80,7 @@ async function ensureSeededPlans() {
         "updatedAt" timestamptz NOT NULL DEFAULT now()
       )
     `);
+    await db.execute(sql`ALTER TABLE subscription_plans ADD COLUMN IF NOT EXISTS "extraUnitPriceKes" integer`);
     await db
       .execute(sql`
         DO $$
@@ -188,6 +192,7 @@ export async function resolveLivePlanEntitlements(profile: {
   subscriptionPlan?: string | null;
   subscriptionStatus?: string | null;
   subscriptionExpiresAt?: Date | string | null;
+  extraUnits?: number | null;
 }): Promise<{
   maxListings: number | null;
   maxBuildings: number | null;
@@ -231,8 +236,9 @@ export async function resolveLivePlanEntitlements(profile: {
       planLabel: parsed.tier,
     };
   }
+  const extraUnits = Math.max(0, Number(profile.extraUnits) || 0);
   return {
-    maxListings: plan.maxListings,
+    maxListings: plan.maxListings === null ? null : plan.maxListings + extraUnits,
     maxBuildings: plan.maxBuildings,
     maintenanceHub: plan.maintenanceHub,
     caretakerAccess: plan.caretakerAccess,
@@ -261,6 +267,7 @@ export const createSubscriptionPlanSchema = z
     yearlyPriceKes: z.number().int().min(0).max(500_000_000).nullable().optional(),
     maxListings: z.number().int().min(1).max(100_000).nullable(),
     maxBuildings: z.number().int().min(1).max(50_000).nullable(),
+    extraUnitPriceKes: z.number().int().min(1).max(1_000_000).nullable().optional(),
     maintenanceHub: z.boolean().default(true),
     caretakerAccess: z.boolean().default(false),
     agencyAccess: z.boolean().default(false),
@@ -321,6 +328,7 @@ export async function createSubscriptionPlan(
             : Math.round(input.monthlyPriceKes * 10),
       maxListings: input.maxListings,
       maxBuildings: input.maxBuildings,
+      extraUnitPriceKes: input.extraUnitPriceKes ?? null,
       maintenanceHub: input.maintenanceHub,
       caretakerAccess: input.caretakerAccess,
       agencyAccess: input.agencyAccess,
@@ -366,6 +374,7 @@ export async function updateSubscriptionPlan(
       ...(input.yearlyPriceKes !== undefined ? {yearlyPriceKes: input.yearlyPriceKes} : {}),
       ...(input.maxListings !== undefined ? {maxListings: input.maxListings} : {}),
       ...(input.maxBuildings !== undefined ? {maxBuildings: input.maxBuildings} : {}),
+      ...(input.extraUnitPriceKes !== undefined ? {extraUnitPriceKes: input.extraUnitPriceKes} : {}),
       ...(input.maintenanceHub !== undefined ? {maintenanceHub: input.maintenanceHub} : {}),
       ...(input.caretakerAccess !== undefined ? {caretakerAccess: input.caretakerAccess} : {}),
       ...(input.agencyAccess !== undefined ? {agencyAccess: input.agencyAccess} : {}),

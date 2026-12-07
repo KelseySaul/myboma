@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {PLAN_SLUG_RE, type RentPayoutMethod} from '../../shared/landlordSubscription.ts';
+import {MAX_EXTRA_UNITS, PLAN_SLUG_RE, type RentPayoutMethod} from '../../shared/landlordSubscription.ts';
 
 const tierSchema = z
   .string()
@@ -74,6 +74,8 @@ export const landlordSubscriptionCheckoutSchema = z
     tier: tierSchema,
     billing: billingSchema,
     paymentMethod: paymentMethodSchema,
+    /** Extra units to keep for the new period; defaults to the account's current extra units. */
+    extraUnits: z.number().int().min(0).max(MAX_EXTRA_UNITS).optional(),
     phone: z.string().max(20).optional(),
     successUrl: z.string().url().optional(),
     cancelUrl: z.string().url().optional(),
@@ -86,6 +88,17 @@ export const landlordSubscriptionCheckoutSchema = z
     cashPayoutNotes: z.string().max(280).optional(),
   })
   .superRefine(refineRentPayout);
+
+/** Buy extra units mid-period on the current paid plan. */
+export const extraUnitsCheckoutSchema = z
+  .object({
+    units: z.number().int().min(1).max(MAX_EXTRA_UNITS),
+    paymentMethod: paymentMethodSchema,
+    phone: z.string().max(20).optional(),
+    successUrl: z.string().url().optional(),
+    cancelUrl: z.string().url().optional(),
+  })
+  .strict();
 
 /** The free plan only records how the landlord receives rent; there is nothing to pay. */
 export const landlordFreePlanSchema = z.object(rentPayoutFields).superRefine(refineRentPayout);

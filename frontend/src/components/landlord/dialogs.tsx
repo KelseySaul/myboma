@@ -635,7 +635,7 @@ export function BuildingDialog({ open, onClose, building, existingUnits = [], re
           if (!Number(units.price)) return setError('Enter the monthly rent for the new units.');
           if (count < 1 || count > 100) return setError('Add between 1 and 100 units at a time.');
           if (remainingUnits !== null && count > remainingUnits) {
-            return setError(`Your plan allows ${remainingUnits} more ${remainingUnits === 1 ? 'unit' : 'units'}. Upgrade to add more.`);
+            return setError(`Your plan allows ${remainingUnits} more ${remainingUnits === 1 ? 'unit' : 'units'}. Add extra units or upgrade your plan to add more.`);
           }
         }
         if (photoUrl && photoTarget === 'choose' && chosen.length === 0) return setError('Choose at least one unit for the photo, or use it for all units.');
@@ -831,7 +831,7 @@ export function BulkUnitsDialog({ open, onClose, buildings, remaining, onCreate 
         if (!values.buildingId) return setError('Choose a building.');
         if (!Number(values.price)) return setError('Enter the rent for these units.');
         if (count < 1 || count > 100) return setError('Create between 1 and 100 units at a time.');
-        if (remaining !== null && count > remaining) return setError(`Your plan allows ${remaining} more ${remaining === 1 ? 'unit' : 'units'}. Upgrade to add more.`);
+        if (remaining !== null && count > remaining) return setError(`Your plan allows ${remaining} more ${remaining === 1 ? 'unit' : 'units'}. Add extra units or upgrade your plan to add more.`);
         submit(() => onCreate({ buildingId: values.buildingId, type: values.type, price: Number(values.price), prefix: values.prefix.trim(), start, count }));
       }}
     >

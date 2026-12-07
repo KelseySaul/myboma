@@ -28,6 +28,8 @@ interface OverviewTabProps {
   onAddProperty: () => void;
   onInviteTenant: () => void;
   onUpgrade: () => void;
+  /** Set when the plan can take extra units (paid plan with a unit limit). */
+  onAddUnits?: () => void;
 }
 
 const monthKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}`;
@@ -264,9 +266,14 @@ export default function OverviewTab(props: OverviewTabProps) {
                   {props.onFreePlan && ' · up to 1 building'}
                 </p>
               </div>
-              {(props.onFreePlan || (props.unitLimit !== null && properties.length >= props.unitLimit)) && (
-                <ActionButton size="sm" onClick={props.onUpgrade}>Upgrade plan</ActionButton>
-              )}
+              <div className="flex flex-wrap gap-2">
+                {props.onAddUnits && (
+                  <ActionButton size="sm" onClick={props.onAddUnits}>Add units</ActionButton>
+                )}
+                {(props.onFreePlan || (props.unitLimit !== null && properties.length >= props.unitLimit)) && (
+                  <ActionButton size="sm" onClick={props.onUpgrade}>Upgrade plan</ActionButton>
+                )}
+              </div>
             </div>
           </Panel>
         </div>

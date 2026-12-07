@@ -579,9 +579,30 @@ export const whitelabelClientUser = (
     body,
   });
 
+/** Pay for extra units on top of the current plan (charged for the rest of this period). */
+export const startExtraUnitsCheckout = (body: {
+  units: number;
+  paymentMethod: 'stripe' | 'mpesa' | 'pesapal';
+  phone?: string;
+  successUrl?: string;
+  cancelUrl?: string;
+}) =>
+  bffRequest<{
+    status: string;
+    checkoutUrl?: string | null;
+    subscriptionPaymentId?: string;
+    checkoutRequestId?: string;
+    customerMessage?: string;
+  }>('/landlord/subscription/extra-units/checkout', {
+    method: 'POST',
+    body,
+  });
+
 export const startLandlordSubscriptionCheckout = (body: {
   tier: string;
   billing: 'monthly' | 'quarterly' | 'yearly';
+  /** Extra units to keep for the new period (defaults to the account's current extra units). */
+  extraUnits?: number;
   paymentMethod: 'stripe' | 'mpesa' | 'pesapal';
   phone?: string;
   successUrl?: string;
@@ -912,6 +933,7 @@ export interface SubscriptionPlanWritePayload {
   yearlyPriceKes?: number | null;
   maxListings: number | null;
   maxBuildings: number | null;
+  extraUnitPriceKes?: number | null;
   maintenanceHub: boolean;
   caretakerAccess: boolean;
   agencyAccess: boolean;

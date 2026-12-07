@@ -113,7 +113,8 @@ export const unitLimitFor = (profile: UserProfileRecord): number | null => {
   const parsed = parseSubscriptionPlan(profile.subscriptionPlan);
   if (!parsed || !hasActiveSubscription(profile)) return 0;
   const builtIn = SUBSCRIPTION_TIERS[parsed.tier as keyof typeof SUBSCRIPTION_TIERS];
-  return builtIn ? builtIn.features.maxListings : null;
+  if (!builtIn || builtIn.features.maxListings === null) return null;
+  return builtIn.features.maxListings + Math.max(0, Number(profile.extraUnits) || 0);
 };
 
 /** Building limit for the caller's plan; null = unlimited. Platform admins are unlimited. */

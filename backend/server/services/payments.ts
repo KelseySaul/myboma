@@ -1,25 +1,31 @@
 import {createHash} from 'node:crypto';
 import * as Sentry from '@sentry/node';
 import {and, eq, isNull, ne, or, sql} from 'drizzle-orm';
-import {type Request} from 'express';
+import {type Request, type Response} from 'express';
 import Stripe from 'stripe';
 import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
 import {assertAllowedRedirectUrl} from '../helpers.ts';
 import {
-  activateLandlordSubscription,
+  activateSubscriptionPayment,
   createPendingSubscriptionPayment,
+  extraUnitsCheckoutSchema,
   landlordSubscriptionCheckoutSchema,
   saveLandlordPayoutProfile,
 } from '../landlordSubscriptionHandlers.ts';
 import {
+  encodeExtraUnitsPurchase,
+  encodePlanPurchase,
   getDynamicPlanAmount,
+  getExtraUnitMonthlyPrice,
+  getExtraUnitsAmount,
+  parseExtraUnitsPurchase,
   parseSubscriptionPlan,
+  prorateForRemainingPeriod,
   type BillingPeriod,
-  type SubscriptionTier,
 } from '../../../shared/landlordSubscription.ts';
 import {getSubscriptionPlanById} from './subscriptionPlans.ts';
-import type {RentPaymentRecord, UserProfileRecord} from '../types.ts';
+import type {AuthenticatedRequest, RentPaymentRecord, UserProfileRecord} from '../types.ts';
 import {allowedRedirectOrigins, appBaseUrl, canonicalCallbackUrl} from '../http/config.ts';
 import {asyncHandler, getValidatedBody, recordAudit, sanitizeString} from '../http/middleware.ts';
 import {absoluteUrlSchema, phoneSchema, uuidSchema} from '../http/schemas.ts';
@@ -422,9 +428,6 @@ export const fulfillStripeCheckout = async (sessionId: string) => {
       return;
     }
 
-    const parsed = parseSubscriptionPlan(subRow.plan);
-    if (!parsed) throw new Error(`Invalid subscription plan key: ${subRow.plan}`);
-
     const landlord = await db.query.users.findFirst({
       where: eq(schema.users.uid, subRow.landlordId),
       columns: {uid: true, email: true, displayName: true},
@@ -432,15 +435,14 @@ export const fulfillStripeCheckout = async (sessionId: string) => {
 
     if (!landlord) throw new Error('Landlord profile not found for subscription payment');
 
-    await activateLandlordSubscription(
+    await activateSubscriptionPayment(
       {sendEmail, insertNotification},
       {
         subscriptionPaymentId: subRow.id,
+        planKey: subRow.plan,
         landlordId: subRow.landlordId,
         landlordEmail: landlord.email,
         landlordName: landlord.displayName || landlord.email,
-        tier: parsed.tier,
-        billing: parsed.billing,
         amount: Number(subRow.amount),
         paymentChannel: 'Card (Stripe)',
         paymentReference:
@@ -805,24 +807,20 @@ export const processPesapalTransaction = async (orderTrackingId: string, _untrus
         return {kind: 'subscription' as const, completed: false, rejected: false, status};
       }
 
-      const parsed = parseSubscriptionPlan(subPayment.plan);
-      if (!parsed) throw new Error(`Invalid subscription plan key: ${subPayment.plan}`);
-
       const landlord = await db.query.users.findFirst({
         where: eq(schema.users.uid, subPayment.landlordId),
         columns: {uid: true, email: true, displayName: true},
       });
       if (!landlord) throw new Error('Landlord profile not found for subscription payment');
 
-      await activateLandlordSubscription(
+      await activateSubscriptionPayment(
         {sendEmail, insertNotification},
         {
           subscriptionPaymentId: subPayment.id,
+          planKey: subPayment.plan,
           landlordId: subPayment.landlordId,
           landlordEmail: landlord.email,
           landlordName: landlord.displayName || landlord.email,
-          tier: parsed.tier,
-          billing: parsed.billing,
           amount: Number(subPayment.amount),
           paymentChannel: 'Pesapal',
           paymentReference: providerReference,
@@ -1380,23 +1378,23 @@ export const handleMpesaCallback = asyncHandler(async (req, res) => {
     if (callback.ResultCode === 0 && subPayment.status !== 'confirmed' && !subscriptionCovered) {
       Sentry.captureMessage(`M-Pesa subscription amount ${paidAmount} below ${subPayment.amount} for ${subPayment.id}`);
     } else if (callback.ResultCode === 0 && subPayment.status !== 'confirmed') {
-      const parsedPlan = parseSubscriptionPlan(subPayment.plan);
-      if (parsedPlan) {
+      const knownKey =
+        parseSubscriptionPlan(subPayment.plan) !== null || parseExtraUnitsPurchase(subPayment.plan) !== null;
+      if (knownKey) {
         const landlord = await db.query.users.findFirst({
           where: eq(schema.users.uid, subPayment.landlordId),
           columns: {uid: true, email: true, displayName: true},
         });
 
         if (landlord) {
-          await activateLandlordSubscription(
+          await activateSubscriptionPayment(
             {sendEmail, insertNotification},
             {
               subscriptionPaymentId: subPayment.id,
+              planKey: subPayment.plan,
               landlordId: subPayment.landlordId,
               landlordEmail: landlord.email,
               landlordName: landlord.displayName || landlord.email,
-              tier: parsedPlan.tier,
-              billing: parsedPlan.billing,
               amount: Number(subPayment.amount),
               paymentChannel: 'M-Pesa',
               paymentReference: receiptNumber ? String(receiptNumber) : checkoutRequestId,
@@ -1576,6 +1574,13 @@ export const stripeWebhookHandler = asyncHandler(async (req, res) => {
   res.json({received: true});
 });
 
+type SubscriptionCheckoutBody = {
+  paymentMethod: 'stripe' | 'mpesa' | 'pesapal';
+  phone?: string;
+  successUrl?: string;
+  cancelUrl?: string;
+};
+
 export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res) => {
   const body = getValidatedBody<z.infer<typeof landlordSubscriptionCheckoutSchema>>(req);
   const actor = req.profile!;
@@ -1584,7 +1589,11 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
     res.status(400).json({error: 'This subscription plan is not available for paid checkout.'});
     return;
   }
-  const amount = getDynamicPlanAmount(plan, body.billing as BillingPeriod);
+  const billing = body.billing as BillingPeriod;
+  // A renewal or plan change keeps the account's extra units (unless the landlord picks a new
+  // number), billed for the same cycle as the plan. Plans without a unit limit drop them.
+  const extraUnits = getExtraUnitMonthlyPrice(plan) === null ? 0 : (body.extraUnits ?? actor.extraUnits ?? 0);
+  const amount = getDynamicPlanAmount(plan, billing) + getExtraUnitsAmount(plan, billing, extraUnits);
   if (amount <= 0) {
     res.status(400).json({error: 'Selected billing cycle has no payable amount.'});
     return;
@@ -1594,11 +1603,85 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
 
   const pending = await createPendingSubscriptionPayment({
     landlordId: actor.uid,
-    tier: plan.id as SubscriptionTier,
-    billing: body.billing as BillingPeriod,
+    planKey: encodePlanPurchase(plan.id, billing, extraUnits),
     amount,
     paymentChannel: body.paymentMethod,
   });
+
+  const unitsNote = extraUnits > 0 ? ` + ${extraUnits} extra ${extraUnits === 1 ? 'unit' : 'units'}` : '';
+  await startSubscriptionProviderCheckout(req, res, {
+    body,
+    pendingId: pending.id,
+    amount,
+    productName: `MyBoma ${plan.label} plan${unitsNote}`,
+    description: `Landlord subscription (${billing})${unitsNote}`,
+    metadata: {tier: body.tier, billing: body.billing, extraUnits: String(extraUnits)},
+  });
+});
+
+/**
+ * Pay for extra units mid-period. Only the days left in the current billing period are
+ * charged; from the next renewal the units are billed with the plan for the chosen cycle.
+ */
+export const initiateExtraUnitsCheckout = asyncHandler(async (req, res) => {
+  const body = getValidatedBody<z.infer<typeof extraUnitsCheckoutSchema>>(req);
+  const actor = req.profile!;
+  const parsed = parseSubscriptionPlan(actor.subscriptionPlan ?? null);
+  const expiresAt = actor.subscriptionExpiresAt ? new Date(actor.subscriptionExpiresAt) : null;
+  if (!parsed || actor.subscriptionStatus !== 'active' || !expiresAt || expiresAt.getTime() <= Date.now()) {
+    res.status(400).json({error: 'You need an active paid plan to add extra units. Renew or upgrade your plan first.'});
+    return;
+  }
+  const plan = await getSubscriptionPlanById(parsed.tier);
+  if (!plan || getExtraUnitMonthlyPrice(plan) === null) {
+    res.status(400).json({
+      error:
+        plan && plan.maxListings === null
+          ? 'Your plan already includes unlimited units.'
+          : 'Extra units are available on paid plans. Upgrade to a paid plan first.',
+    });
+    return;
+  }
+  const amount = prorateForRemainingPeriod(getExtraUnitsAmount(plan, parsed.billing, body.units), parsed.billing, expiresAt);
+  if (amount <= 0) {
+    res.status(400).json({error: 'Your current period has ended. Renew your plan to add units.'});
+    return;
+  }
+
+  const pending = await createPendingSubscriptionPayment({
+    landlordId: actor.uid,
+    planKey: encodeExtraUnitsPurchase(body.units),
+    amount,
+    paymentChannel: body.paymentMethod,
+  });
+
+  const unitsLabel = `${body.units} extra ${body.units === 1 ? 'unit' : 'units'}`;
+  await startSubscriptionProviderCheckout(req, res, {
+    body,
+    pendingId: pending.id,
+    amount,
+    productName: `MyBoma ${unitsLabel}`,
+    description: `${unitsLabel} until ${expiresAt.toLocaleDateString('en-KE')}`,
+    metadata: {extraUnits: String(body.units)},
+  });
+});
+
+/** Sends a pending subscription payment to the chosen provider (Stripe, Pesapal or M-Pesa STK). */
+async function startSubscriptionProviderCheckout(
+  req: AuthenticatedRequest,
+  res: Response,
+  input: {
+    body: SubscriptionCheckoutBody;
+    pendingId: string;
+    amount: number;
+    productName: string;
+    description: string;
+    metadata: Record<string, string>;
+  },
+) {
+  const {body, amount} = input;
+  const actor = req.profile!;
+  const pending = {id: input.pendingId};
 
   if (body.paymentMethod === 'stripe') {
     if (!stripe) {
@@ -1609,7 +1692,6 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
     assertAllowedRedirectUrl(body.successUrl, allowedRedirectOrigins);
     assertAllowedRedirectUrl(body.cancelUrl, allowedRedirectOrigins);
 
-    const label = `${plan.label} plan`;
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       success_url:
@@ -1624,8 +1706,8 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
             currency: (process.env.STRIPE_CURRENCY || 'kes').toLowerCase(),
             unit_amount: amountInMinorUnits(amount, process.env.STRIPE_CURRENCY || 'kes'),
             product_data: {
-              name: `MyBoma ${label}`,
-              description: `Landlord subscription (${body.billing})`,
+              name: input.productName,
+              description: input.description,
             },
           },
         },
@@ -1633,8 +1715,7 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
       metadata: {
         subscriptionPaymentId: pending.id,
         landlordUserId: actor.uid,
-        tier: body.tier,
-        billing: body.billing,
+        ...input.metadata,
         clientKind: req.clientKind || 'web',
       },
     });
@@ -1663,7 +1744,7 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
     const order = await submitPesapalOrder({
       merchantReference,
       amount,
-      description: `MyBoma ${body.tier} subscription`,
+      description: input.productName.slice(0, 100),
       customer: actor,
       cancellationUrl: body.cancelUrl || `${trimTrailingSlash(appBaseUrl)}/?subscription_payment=cancelled&provider=pesapal`,
     }).catch(err => {
@@ -1728,7 +1809,7 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
       PhoneNumber: payerPhone,
       CallBackURL: mpesaCallbackUrlWithSecret(callbackUrl, subscriptionSecret),
       AccountReference: `SUB-${pending.id.slice(0, 8)}`,
-      TransactionDesc: `MyBoma ${body.tier} subscription`,
+      TransactionDesc: 'MyBoma subscription',
     }),
   });
 
@@ -1762,4 +1843,4 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
     checkoutRequestId: stkBody.CheckoutRequestID,
     customerMessage: stkBody.CustomerMessage,
   });
-});
+}

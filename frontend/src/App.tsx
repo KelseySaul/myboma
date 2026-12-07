@@ -105,6 +105,8 @@ export interface UserProfile {
   subscriptionPlan?: 'monthly' | 'quarterly' | 'yearly';
   subscriptionStatus?: string;
   subscriptionExpiresAt?: string;
+  /** Units bought on top of the plan limit. */
+  extraUnits?: number;
   createdAt: string;
   mustChangePassword?: boolean;
   status?: string;
