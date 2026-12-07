@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { UserProfile, UserRole } from '../App';
+import { setActingAs } from '../lib/api';
 import { authClient } from '../lib/auth-client';
 import { clearQueryCache } from '../lib/queryClient';
 
@@ -36,6 +37,7 @@ export const roleLabel = (profile: UserProfile | null, activeView?: UserRole | n
 };
 
 export const signOut = async () => {
+  setActingAs(null);
   clearQueryCache();
   await authClient.signOut({});
   clearQueryCache();

@@ -183,7 +183,7 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
                 onClick={onExploreDemo}
                 className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-7 text-sm font-semibold text-white backdrop-blur-md transition hover:border-white/45 hover:bg-white/15 active:scale-[0.98]"
               >
-                View workspace preview
+                Try the live demo
               </button>
             </div>
           </div>

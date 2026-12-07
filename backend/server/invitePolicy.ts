@@ -51,6 +51,11 @@ export type InviteProfileOverrides = Partial<{
   subscriptionStatus: 'none' | 'pending' | 'active' | 'expired' | 'suspended';
   subscriptionExpiresAt: string | null;
   propertyIds: string[];
+  /** Super admin: becomes a property manager (role 'admin', not a platform admin). */
+  agencyAdmin: boolean;
+  complimentary: boolean;
+  customUnitLimit: number | null;
+  customBuildingLimit: number | null;
 }>;
 
 export type InvitePayload = {

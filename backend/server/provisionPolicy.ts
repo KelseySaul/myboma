@@ -42,6 +42,13 @@ export const provisionUserSchema = z
       .regex(PLAN_SLUG_RE, 'Invalid subscription plan ID')
       .optional(),
     subscriptionBilling: z.enum(['monthly', 'quarterly', 'yearly']).optional(),
+    /** Super admin: create a property manager (agency admin, role 'admin' without platform-admin rights). */
+    propertyManager: z.boolean().optional(),
+    /** Super admin: the account never pays; its plan never expires. */
+    complimentary: z.boolean().optional(),
+    /** Super admin: unit / building limits instead of the plan's (0 = unlimited). */
+    customUnitLimit: z.number().int().min(0).max(100_000).nullable().optional(),
+    customBuildingLimit: z.number().int().min(0).max(50_000).nullable().optional(),
     /** Optional units assigned to a caretaker upon invitation acceptance. */
     propertyIds: z.array(z.string().uuid()).max(200).optional(),
   })
@@ -90,6 +97,9 @@ export const assertCanProvision = (
 
   throw forbidden('You are not allowed to provision this user type.');
 };
+
+/** A complimentary plan never expires (same far-future date the platform already uses for comp plans). */
+export const COMPLIMENTARY_EXPIRY = '2099-12-31T23:59:59Z';
 
 /** Computes subscription profile fields when a super admin picks a plan for a newly invited landlord. */
 export const resolveProvisionedLandlordSubscription = (

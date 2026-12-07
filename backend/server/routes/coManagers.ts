@@ -1,0 +1,211 @@
+import {createHash, randomBytes} from 'node:crypto';
+import {and, desc, eq, sql} from 'drizzle-orm';
+import {type Router} from 'express';
+import {z} from 'zod';
+import {rootDb as db, schema} from '../../db/client.ts';
+import {appBaseUrl} from '../http/config.ts';
+import {asyncHandler, getValidatedBody, recordAudit, requireAuth, validateBody} from '../http/middleware.ts';
+import {emailSchema} from '../http/schemas.ts';
+import {sendEmail} from '../services/notify.ts';
+
+/**
+ * Landlord co-managers: people a landlord or property manager trusts with their whole
+ * portfolio (e.g. a spouse). The owner invites by email; the invitee signs in with their own
+ * account and accepts the link; from then on the app can switch into the owner's workspace
+ * (requireAuth swaps in the owner's profile for requests carrying X-Act-As).
+ *
+ * co_managers is read and written with the root connection: access is decided here and in
+ * requireAuth, never by RLS.
+ */
+
+const MAX_CO_MANAGERS = 10;
+const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
+
+const inviteSchema = z.object({email: emailSchema, displayName: z.string().trim().max(120).optional()}).strict();
+const acceptSchema = z.object({token: z.string().min(20).max(200)}).strict();
+
+const canHaveCoManagers = (profile: {role?: string; isDemo?: boolean | null}) =>
+  (profile.role === 'landlord' || profile.role === 'admin') && !profile.isDemo;
+
+async function sendCoManagerInvite(owner: {displayName?: string | null; email: string}, email: string, token: string) {
+  const ownerName = owner.displayName || owner.email;
+  const url = `${appBaseUrl.replace(/\/$/, '')}/?co_manager_invite=${encodeURIComponent(token)}`;
+  await sendEmail({
+    to: email,
+    subject: `${ownerName} invited you to help manage their rentals on MyBoma`,
+    text: `${ownerName} invited you to help manage their properties on MyBoma. Accept: ${url}`,
+    template: {
+      preheader: `${ownerName} wants you to help manage their rentals.`,
+      heading: 'You have been invited to co-manage a portfolio',
+      paragraphs: [
+        `${ownerName} invited you to help manage their properties, tenants and rent on MyBoma.`,
+        'Sign in (or create a free account) with this email address, then accept the invitation. You can switch between your own account and theirs at any time.',
+      ],
+      button: {label: 'Accept invitation', url},
+      footerNote: 'If you were not expecting this, you can ignore this email.',
+    },
+  });
+}
+
+export function registerCoManagerRoutes(bffRouter: Router) {
+  /** Owner: people who can manage this portfolio. */
+  bffRouter.get(
+    '/landlord/co-managers',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const owner = req.profile!;
+      const rows = await db
+        .select({
+          id: schema.coManagers.id,
+          email: schema.coManagers.email,
+          displayName: schema.coManagers.displayName,
+          status: schema.coManagers.status,
+          createdAt: schema.coManagers.createdAt,
+          acceptedAt: schema.coManagers.acceptedAt,
+          memberName: schema.users.displayName,
+        })
+        .from(schema.coManagers)
+        .leftJoin(schema.users, eq(schema.users.uid, schema.coManagers.memberId))
+        .where(eq(schema.coManagers.ownerId, owner.uid))
+        .orderBy(desc(schema.coManagers.createdAt));
+      res.json(rows);
+    }),
+  );
+
+  /** Owner: invite (or re-invite) someone to co-manage. */
+  bffRouter.post(
+    '/landlord/co-managers',
+    requireAuth,
+    validateBody(inviteSchema),
+    asyncHandler(async (req, res) => {
+      const owner = req.profile!;
+      if (!canHaveCoManagers(owner)) {
+        res.status(403).json({error: 'Only landlord and property manager accounts can add co-managers.'});
+        return;
+      }
+      const body = getValidatedBody<z.infer<typeof inviteSchema>>(req);
+      const email = body.email.trim().toLowerCase();
+      if (email === owner.email.toLowerCase()) {
+        res.status(400).json({error: 'You already manage your own account.'});
+        return;
+      }
+      const [{count}] = await db
+        .select({count: sql<number>`count(*)::int`})
+        .from(schema.coManagers)
+        .where(eq(schema.coManagers.ownerId, owner.uid));
+      if (count >= MAX_CO_MANAGERS) {
+        res.status(400).json({error: `You can have up to ${MAX_CO_MANAGERS} co-managers.`});
+        return;
+      }
+
+      const token = randomBytes(24).toString('base64url');
+      const existing = await db.query.coManagers.findFirst({
+        where: and(eq(schema.coManagers.ownerId, owner.uid), sql`lower(${schema.coManagers.email}) = ${email}`),
+      });
+      if (existing?.status === 'active') {
+        res.status(409).json({error: 'This person can already manage your account.'});
+        return;
+      }
+      const [row] = existing
+        ? await db
+            .update(schema.coManagers)
+            .set({inviteTokenHash: hashToken(token), displayName: body.displayName || existing.displayName})
+            .where(eq(schema.coManagers.id, existing.id))
+            .returning()
+        : await db
+            .insert(schema.coManagers)
+            .values({ownerId: owner.uid, email, displayName: body.displayName || null, inviteTokenHash: hashToken(token)})
+            .returning();
+
+      try {
+        await sendCoManagerInvite(owner, email, token);
+      } catch (err) {
+        console.error('[CoManagers] Invite email failed:', err);
+        res.status(502).json({error: 'The invitation was saved but the email could not be sent. Try again shortly.'});
+        return;
+      }
+      await recordAudit(owner, 'CO_MANAGER_INVITED', 'co_manager', row.id, {email});
+      res.status(201).json({id: row.id, email: row.email, status: row.status});
+    }),
+  );
+
+  /** Owner: remove a co-manager (or cancel a pending invite). Access ends immediately. */
+  bffRouter.delete(
+    '/landlord/co-managers/:id',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const owner = req.profile!;
+      const removed = await db
+        .delete(schema.coManagers)
+        .where(and(eq(schema.coManagers.id, req.params.id), eq(schema.coManagers.ownerId, owner.uid)))
+        .returning({id: schema.coManagers.id, email: schema.coManagers.email});
+      if (removed.length === 0) {
+        res.status(404).json({error: 'Not found'});
+        return;
+      }
+      await recordAudit(owner, 'CO_MANAGER_REMOVED', 'co_manager', removed[0].id, {email: removed[0].email});
+      res.json({ok: true});
+    }),
+  );
+
+  /** Invitee: accept an invitation while signed in with the invited email address. */
+  bffRouter.post(
+    '/co-managers/accept',
+    requireAuth,
+    validateBody(acceptSchema),
+    asyncHandler(async (req, res) => {
+      const me = req.profile!;
+      if (me.isDemo) {
+        res.status(403).json({error: 'The demo account cannot accept invitations.'});
+        return;
+      }
+      const {token} = getValidatedBody<z.infer<typeof acceptSchema>>(req);
+      const invite = await db.query.coManagers.findFirst({where: eq(schema.coManagers.inviteTokenHash, hashToken(token))});
+      if (!invite) {
+        res.status(404).json({error: 'This invitation link is no longer valid. Ask for a new one.'});
+        return;
+      }
+      if (invite.email.toLowerCase() !== me.email.toLowerCase()) {
+        res.status(403).json({
+          error: `This invitation was sent to ${invite.email}. Sign in with that email address to accept it.`,
+        });
+        return;
+      }
+      if (invite.ownerId === me.uid) {
+        res.status(400).json({error: 'You cannot co-manage your own account.'});
+        return;
+      }
+      await db
+        .update(schema.coManagers)
+        .set({memberId: me.uid, status: 'active', acceptedAt: new Date(), inviteTokenHash: null})
+        .where(eq(schema.coManagers.id, invite.id));
+      const owner = await db.query.users.findFirst({
+        where: eq(schema.users.uid, invite.ownerId),
+        columns: {uid: true, displayName: true, email: true},
+      });
+      await recordAudit(me, 'CO_MANAGER_ACCEPTED', 'co_manager', invite.id, {ownerId: invite.ownerId});
+      res.json({ownerId: invite.ownerId, ownerName: owner?.displayName || owner?.email || 'Landlord'});
+    }),
+  );
+
+  /** Invitee: the portfolios this account can switch into. */
+  bffRouter.get(
+    '/co-managers/accounts',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      // Always the signed-in person, even while acting as an owner.
+      const me = req.coManager ?? req.profile!;
+      const rows = await db
+        .select({
+          ownerId: schema.coManagers.ownerId,
+          displayName: schema.users.displayName,
+          email: schema.users.email,
+          role: schema.users.role,
+        })
+        .from(schema.coManagers)
+        .innerJoin(schema.users, eq(schema.users.uid, schema.coManagers.ownerId))
+        .where(and(eq(schema.coManagers.memberId, me.uid), eq(schema.coManagers.status, 'active')));
+      res.json(rows);
+    }),
+  );
+}

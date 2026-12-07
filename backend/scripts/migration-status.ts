@@ -29,6 +29,7 @@ const PROBES: Array<[string, string]> = [
   ['17-billing-engine', table('paybill_transactions')],
   ['18-agency-commission-payouts', table('owner_payouts')],
   ['19-extra-units', column('users', 'extraUnits')],
+  ['20-complimentary-comanagers-demo', table('co_managers')],
   ['waitlist-signups', table('waitlistSignups')],
   ['landlord-subscription', table('landlordSubscriptionPayments')],
 ];

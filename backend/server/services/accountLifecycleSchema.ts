@@ -23,7 +23,31 @@ export async function ensureAccountLifecycleColumns(): Promise<void> {
         ADD COLUMN IF NOT EXISTS "mpesaPaybillAccount" text,
         ADD COLUMN IF NOT EXISTS "mpesaTillNumber" text,
         ADD COLUMN IF NOT EXISTS "rentOnlineCheckoutEnabled" boolean NOT NULL DEFAULT false,
-        ADD COLUMN IF NOT EXISTS "extraUnits" integer NOT NULL DEFAULT 0
+        ADD COLUMN IF NOT EXISTS "extraUnits" integer NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS "complimentary" boolean NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS "customUnitLimit" integer,
+        ADD COLUMN IF NOT EXISTS "customBuildingLimit" integer,
+        ADD COLUMN IF NOT EXISTS "isDemo" boolean NOT NULL DEFAULT false
+    `);
+    // Landlord co-managers (backend/migrations/20-complimentary-comanagers-demo.sql).
+    await rootDb.execute(sql`
+      CREATE TABLE IF NOT EXISTS public.co_managers (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        "ownerId" uuid NOT NULL REFERENCES public.users(uid) ON DELETE CASCADE,
+        email text NOT NULL,
+        "displayName" text,
+        "memberId" uuid REFERENCES public.users(uid) ON DELETE CASCADE,
+        "inviteTokenHash" text,
+        status text NOT NULL DEFAULT 'pending',
+        "createdAt" timestamptz NOT NULL DEFAULT now(),
+        "acceptedAt" timestamptz
+      )
+    `);
+    await rootDb.execute(sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS co_managers_owner_email_uq ON public.co_managers ("ownerId", lower(email))
+    `);
+    await rootDb.execute(sql`
+      CREATE INDEX IF NOT EXISTS co_managers_member_idx ON public.co_managers ("memberId")
     `);
     // Extra units (backend/migrations/19-extra-units.sql).
     await rootDb.execute(sql`

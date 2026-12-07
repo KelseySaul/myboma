@@ -99,6 +99,7 @@ import { useAdminDashboard, useAdminPendingInvites, useAuditLogs, useSubscriptio
 import AdminOverview from './admin/AdminOverview';
 import SuperAdminRevenueView from './admin/SuperAdminRevenueView';
 import SuperAdminPlansView from './admin/SuperAdminPlansView';
+import UserPlanDialog, { type PlanTargetUser } from './admin/UserPlanDialog';
 import SuperAdminWhitelabelDialog, {
   type WhitelabelTargetClient,
   type WhitelabelTargetPlatform,
@@ -257,6 +258,7 @@ export default function AdminDashboard({
 
   // Admin capabilities states
   const [isInviteUserOpen, setIsInviteUserOpen] = useState(false);
+  const [planTarget, setPlanTarget] = useState<PlanTargetUser | null>(null);
   const [inviteForm, setInviteForm] = useState<{ 
     email: string; 
     displayName: string; 
@@ -267,6 +269,12 @@ export default function AdminDashboard({
     mpesaSettlementPhone?: string;
     subscriptionTier?: SubscriptionTier;
     subscriptionBilling?: 'monthly' | 'quarterly' | 'yearly';
+    /** Super admin: property manager (agency) account. */
+    propertyManager?: boolean;
+    complimentary?: boolean;
+    /** "" = plan default, "0" = unlimited. */
+    unitLimit?: string;
+    buildingLimit?: string;
   }>({ 
     email: '', 
     displayName: '', 
@@ -545,10 +553,19 @@ export default function AdminDashboard({
         platformId: targetPlatformId,
         landlordId: profile.uid,
         mustChangePassword: true,
-        rentRouting: inviteForm.role === 'landlord' ? inviteForm.rentRouting : undefined,
+        // A property manager collects their own rent.
+        rentRouting: inviteForm.role === 'landlord' ? (inviteForm.propertyManager ? 'direct' : inviteForm.rentRouting) : undefined,
         rentPayoutMethod: inviteForm.role === 'landlord' && inviteForm.rentRouting === 'direct' ? inviteForm.rentPayoutMethod : undefined,
         mpesaSettlementPhone: inviteForm.role === 'landlord' && inviteForm.rentRouting === 'direct' ? inviteForm.mpesaSettlementPhone : undefined,
         subscriptionTier: profile.isSuperAdmin && inviteForm.role === 'landlord' ? inviteForm.subscriptionTier : undefined,
+        ...(profile.isSuperAdmin && inviteForm.role === 'landlord'
+          ? {
+              propertyManager: Boolean(inviteForm.propertyManager),
+              complimentary: Boolean(inviteForm.complimentary),
+              customUnitLimit: inviteForm.unitLimit?.trim() ? Math.max(0, Math.floor(Number(inviteForm.unitLimit) || 0)) : undefined,
+              customBuildingLimit: inviteForm.buildingLimit?.trim() ? Math.max(0, Math.floor(Number(inviteForm.buildingLimit) || 0)) : undefined,
+            }
+          : {}),
         subscriptionBilling:
           profile.isSuperAdmin && inviteForm.role === 'landlord' && inviteForm.subscriptionTier && inviteForm.subscriptionTier !== 'free'
             ? inviteForm.subscriptionBilling
@@ -571,6 +588,10 @@ export default function AdminDashboard({
       toast.success(`Invitation sent to ${result.email}`);
       setIsInviteUserOpen(false);
       setInviteForm({
+        propertyManager: false,
+        complimentary: false,
+        unitLimit: '',
+        buildingLimit: '',
         email: '',
         displayName: '',
         password: '',
@@ -1435,8 +1456,9 @@ export default function AdminDashboard({
                           </div>
                           <div className="space-y-1.5">
                             <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Assigned Role</label>
-                            <select className="h-10 w-full rounded-xl border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-slate-900/10" value={inviteForm.role} onChange={e => setInviteForm({...inviteForm, role: e.target.value as UserRole})}>
+                            <select className="h-10 w-full rounded-xl border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-slate-900/10" value={inviteForm.propertyManager ? 'property_manager' : inviteForm.role} onChange={e => setInviteForm(e.target.value === 'property_manager' ? {...inviteForm, role: 'landlord', propertyManager: true, subscriptionTier: 'proplus'} : {...inviteForm, role: e.target.value as UserRole, propertyManager: false})}>
                               <option value="landlord">Landlord</option>
+                              {profile.isSuperAdmin && <option value="property_manager">Property Manager / Agency</option>}
                               <option value="caretaker">Caretaker</option>
                               <option value="tenant">Tenant</option>
                               <option value="hunter">Hunter</option>
@@ -1446,7 +1468,25 @@ export default function AdminDashboard({
 
                           {inviteForm.role === 'landlord' && profile.isSuperAdmin && (
                             <div className="rounded-xl border border-violet-200/80 dark:border-violet-500/25 p-3.5 space-y-3 bg-violet-50/40 dark:bg-violet-950/20">
-                              <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">Landlord Subscription Plan</h4>
+                              <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">{inviteForm.propertyManager ? 'Property Manager' : 'Landlord'} Subscription Plan</h4>
+                              <label className="flex cursor-pointer items-start gap-2.5">
+                                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-violet-600" checked={Boolean(inviteForm.complimentary)} onChange={(e) => setInviteForm({ ...inviteForm, complimentary: e.target.checked })} />
+                                <span className="text-xs">
+                                  <span className="block font-semibold text-slate-900 dark:text-white">Complimentary (no payment)</span>
+                                  <span className="block text-slate-500">Never pays, never expires, never asked to renew.</span>
+                                </span>
+                              </label>
+                              <div className="grid grid-cols-2 gap-3">
+                                <div className="space-y-1.5">
+                                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Max units</label>
+                                  <input type="number" min={0} placeholder="Plan default" className="h-9 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-xs outline-none" value={inviteForm.unitLimit ?? ''} onChange={(e) => setInviteForm({ ...inviteForm, unitLimit: e.target.value })} />
+                                </div>
+                                <div className="space-y-1.5">
+                                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Max buildings</label>
+                                  <input type="number" min={0} placeholder="Plan default" className="h-9 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-xs outline-none" value={inviteForm.buildingLimit ?? ''} onChange={(e) => setInviteForm({ ...inviteForm, buildingLimit: e.target.value })} />
+                                </div>
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">Leave limits blank to use the plan's. Enter 0 for unlimited.</p>
                               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <div className="space-y-1.5">
                                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Plan Tier</label>
@@ -1468,7 +1508,7 @@ export default function AdminDashboard({
                                     })}
                                   </select>
                                 </div>
-                                {inviteForm.subscriptionTier !== 'free' && (
+                                {inviteForm.subscriptionTier !== 'free' && !inviteForm.complimentary && (
                                   <div className="space-y-1.5">
                                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Duration</label>
                                     <select
@@ -1492,7 +1532,7 @@ export default function AdminDashboard({
                             </div>
                           )}
 
-                          {inviteForm.role === 'landlord' && (profile.isAdmin || profile.role === 'admin') && (
+                          {inviteForm.role === 'landlord' && !inviteForm.propertyManager && (profile.isAdmin || profile.role === 'admin') && (
                             <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-3 bg-slate-50 dark:bg-slate-800/40">
                               <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">Rent Payment Routing</h4>
                               <div className="space-y-1.5">
@@ -1539,6 +1579,12 @@ export default function AdminDashboard({
                       </DialogContent>
                     </Dialog>
 
+                    <UserPlanDialog
+                      user={planTarget}
+                      plans={livePlans}
+                      onOpenChange={(open) => { if (!open) setPlanTarget(null); }}
+                      onSaved={(updated) => setUsers(prev => prev.map(u => u.uid === (updated as { uid?: string }).uid ? ({ ...u, ...updated } as UserProfile) : u))}
+                    />
                     <Dialog open={isUpdateRoleOpen} onOpenChange={setIsUpdateRoleOpen}>
                       <DialogContent className="sm:max-w-md p-0 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
                         <div className="px-6 pt-6 pb-4 border-b border-slate-100 dark:border-slate-800">
@@ -1681,6 +1727,11 @@ export default function AdminDashboard({
                                     className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 text-violet-700 hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-950/30"
                                   >
                                     <Palette className="mr-2 h-3.5 w-3.5" /> Whitelabel workspace
+                                  </DropdownMenuItem>
+                                )}
+                                {profile.isSuperAdmin && !u.isSuperAdmin && (u.role === 'landlord' || (u.role === 'admin' && !u.isAdmin)) && (
+                                  <DropdownMenuItem onClick={() => setPlanTarget(u)} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
+                                    Plan &amp; limits
                                   </DropdownMenuItem>
                                 )}
                                 <DropdownMenuItem onClick={() => { setSelectedUserForRole(u); setUpdateRoleForm({ role: u.role }); setIsUpdateRoleOpen(true); }} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">

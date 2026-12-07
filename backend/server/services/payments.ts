@@ -1584,6 +1584,10 @@ type SubscriptionCheckoutBody = {
 export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res) => {
   const body = getValidatedBody<z.infer<typeof landlordSubscriptionCheckoutSchema>>(req);
   const actor = req.profile!;
+  if (actor.complimentary) {
+    res.status(400).json({error: 'Your plan is complimentary. Contact MyBoma support to change it.'});
+    return;
+  }
   const plan = await getSubscriptionPlanById(body.tier);
   if (!plan || !plan.isActive || plan.monthlyPriceKes <= 0) {
     res.status(400).json({error: 'This subscription plan is not available for paid checkout.'});
@@ -1626,6 +1630,10 @@ export const initiateLandlordSubscriptionCheckout = asyncHandler(async (req, res
 export const initiateExtraUnitsCheckout = asyncHandler(async (req, res) => {
   const body = getValidatedBody<z.infer<typeof extraUnitsCheckoutSchema>>(req);
   const actor = req.profile!;
+  if (actor.complimentary) {
+    res.status(400).json({error: 'Your plan is complimentary. Contact MyBoma support to change it.'});
+    return;
+  }
   const parsed = parseSubscriptionPlan(actor.subscriptionPlan ?? null);
   const expiresAt = actor.subscriptionExpiresAt ? new Date(actor.subscriptionExpiresAt) : null;
   if (!parsed || actor.subscriptionStatus !== 'active' || !expiresAt || expiresAt.getTime() <= Date.now()) {

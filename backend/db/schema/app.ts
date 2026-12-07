@@ -117,6 +117,13 @@ export const users = pgTable('users', {
   managementFeePercent: numeric('managementFeePercent', { precision: 5, scale: 2 }).notNull().default('0'),
   // Units bought on top of the plan's limit; billed with every renewal (shared/landlordSubscription.ts).
   extraUnits: integer('extraUnits').notNull().default(0),
+  // Set by a Super Admin: the account never pays (plan never expires, no renewal prompts).
+  complimentary: boolean('complimentary').notNull().default(false),
+  // Super Admin overrides of the plan's limits. null = plan default, 0 = unlimited.
+  customUnitLimit: integer('customUnitLimit'),
+  customBuildingLimit: integer('customBuildingLimit'),
+  // The shared public demo landlord: strictly read-only (blocked in requireAuth and /api/auth).
+  isDemo: boolean('isDemo').notNull().default(false),
 }, (t) => [
   index('users_platform_idx').on(t.platformId),
   index('users_managed_by_idx').on(t.managedByAdminId),
@@ -349,6 +356,26 @@ export const propertyManagers = pgTable('property_managers', {
   index('property_managers_user_idx').on(table.userId),
   index('property_managers_landlord_idx').on(table.landlordId),
   index('property_managers_property_idx').on(table.propertyId),
+]);
+
+/**
+ * People a landlord trusts to manage their whole portfolio (e.g. a spouse). The co-manager
+ * signs in with their own account, accepts the emailed invite, and can then act as the owner
+ * (requireAuth swaps in the owner's profile when X-Act-As matches an active row).
+ */
+export const coManagers = pgTable('co_managers', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('ownerId').notNull().references(() => users.uid, { onDelete: 'cascade' }),
+  email: text('email').notNull(),
+  displayName: text('displayName'),
+  memberId: uuid('memberId').references(() => users.uid, { onDelete: 'cascade' }),
+  inviteTokenHash: text('inviteTokenHash'),
+  status: text('status').$type<'pending' | 'active'>().notNull().default('pending'),
+  createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
+  acceptedAt: timestamp('acceptedAt', { withTimezone: true }),
+}, (t) => [
+  uniqueIndex('co_managers_owner_email_uq').on(t.ownerId, sql`lower(${t.email})`),
+  index('co_managers_member_idx').on(t.memberId),
 ]);
 
 export const auditLogs = pgTable('audit_logs', {

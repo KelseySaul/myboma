@@ -38,6 +38,28 @@ export const setImpersonatedUser = (uid: string | null) => {
 /** The user GET requests are currently served as (null when not impersonating). */
 export const getImpersonatedUser = () => impersonatedUserId;
 
+/** Co-manager mode: requests run in this owner's account (server checks the grant). */
+const ACT_AS_KEY = 'myboma_act_as';
+let actingAsUid: string | null = (() => {
+  try {
+    return window.localStorage.getItem(ACT_AS_KEY);
+  } catch {
+    return null;
+  }
+})();
+export const getActingAs = () => actingAsUid;
+export const setActingAs = (uid: string | null) => {
+  actingAsUid = uid;
+  try {
+    if (uid) window.localStorage.setItem(ACT_AS_KEY, uid);
+    else window.localStorage.removeItem(ACT_AS_KEY);
+  } catch {
+    // Storage unavailable: the choice lasts for this page only.
+  }
+};
+const actAsHeaders = (): Record<string, string> =>
+  actingAsUid && !impersonatedUserId ? {'X-Act-As': actingAsUid} : {};
+
 export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Promise<T> => {
   const isNative = Capacitor.isNativePlatform();
   const token = isNative ? getStoredToken() : null;
@@ -62,6 +84,7 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
       ...(token ? {Authorization: `Bearer ${token}`} : {}),
       // Always attach X-Impersonate-User on non-control calls so the server enforces read-only too.
       ...(impersonatedUserId && !isImpersonationControl ? {'X-Impersonate-User': impersonatedUserId} : {}),
+      ...actAsHeaders(),
       ...(options.headers || {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -73,6 +96,11 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
   if (!response.ok) {
     let message = `Request failed with status ${response.status}`;
     if (typeof payload === 'object' && payload) {
+      // The owner removed this co-manager: drop back to the person's own account.
+      if ((payload as {code?: string}).code === 'co_manager_revoked' && actingAsUid) {
+        setActingAs(null);
+        window.location.reload();
+      }
       if ('error' in payload) message = String(payload.error);
       if ('details' in payload && Array.isArray(payload.details)) {
         const details = payload.details.map((d: any) => `${d.path}: ${d.message}`).join(', ');
@@ -107,7 +135,7 @@ export const uploadFile = async (file: File | Blob, fileName: string, subpath?: 
   const response = await fetch(`${apiBaseUrl()}${clientPrefix()}/uploads`, {
     method: 'POST',
     credentials: isNative ? undefined : 'include',
-    headers: token ? {Authorization: `Bearer ${token}`} : undefined,
+    headers: {...(token ? {Authorization: `Bearer ${token}`} : {}), ...actAsHeaders()},
     body: formData,
   });
 
@@ -117,6 +145,55 @@ export const uploadFile = async (file: File | Blob, fileName: string, subpath?: 
   }
   return {url: resolveMediaUrl(payload.url)};
 };
+
+/** Signs in to the shared read-only demo landlord account. */
+export const startDemoSession = async () => {
+  const isNative = Capacitor.isNativePlatform();
+  const response = await fetch(`${apiBaseUrl()}/api/auth/demo`, {
+    method: 'POST',
+    credentials: isNative ? undefined : 'include',
+    headers: {'Content-Type': 'application/json'},
+    body: '{}',
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload?.error || 'The demo could not be opened. Please try again.');
+  const token = response.headers.get('set-auth-token') || payload?.token;
+  if (isNative && token) setStoredToken(String(token));
+  setActingAs(null);
+};
+
+export type CoManager = {
+  id: string;
+  email: string;
+  displayName: string | null;
+  memberName: string | null;
+  status: 'pending' | 'active';
+  createdAt: string;
+  acceptedAt: string | null;
+};
+export type CoManagedAccount = {ownerId: string; displayName: string | null; email: string; role: string};
+
+export const listCoManagers = () => bffRequest<CoManager[]>('/landlord/co-managers');
+export const inviteCoManager = (body: {email: string; displayName?: string}) =>
+  bffRequest<{id: string; email: string; status: string}>('/landlord/co-managers', {method: 'POST', body});
+export const removeCoManager = (id: string) =>
+  bffRequest<{ok: true}>(`/landlord/co-managers/${id}`, {method: 'DELETE'});
+export const acceptCoManagerInvite = (token: string) =>
+  bffRequest<{ownerId: string; ownerName: string}>('/co-managers/accept', {method: 'POST', body: {token}});
+export const listCoManagedAccounts = () => bffRequest<CoManagedAccount[]>('/co-managers/accounts');
+
+/** Super admin: plan, payment and limits for an existing landlord / property manager. */
+export const setUserPlan = (
+  uid: string,
+  body: {
+    tier: string;
+    billing: 'monthly' | 'quarterly' | 'yearly';
+    complimentary: boolean;
+    expiresAt?: string;
+    customUnitLimit: number | null;
+    customBuildingLimit: number | null;
+  },
+) => bffRequest<Record<string, unknown>>(`/admin/users/${uid}/plan`, {method: 'PATCH', body});
 
 /** Exchanges a verified Firebase Phone OTP ID token for a MyBoma Better-Auth session. */
 export const exchangeFirebasePhoneToken = async (body: {
@@ -471,6 +548,13 @@ export const provisionUser = (body: {
   bankAccountName?: string;
   subscriptionTier?: string;
   subscriptionBilling?: 'monthly' | 'quarterly' | 'yearly';
+  /** Super admin: create a property manager (agency) account. */
+  propertyManager?: boolean;
+  /** Super admin: never pays; plan never expires. */
+  complimentary?: boolean;
+  /** Super admin: limits instead of the plan's (null = plan default, 0 = unlimited). */
+  customUnitLimit?: number | null;
+  customBuildingLimit?: number | null;
   propertyIds?: string[];
 }) =>
   bffRequest<{uid: string | null; email: string; invitation: any; existing?: boolean; invited?: boolean}>('/users/provision', {

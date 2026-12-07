@@ -27,6 +27,9 @@ public class MainActivity extends BridgeActivity {
             // Best-effort safeguard before Bridge initialization.
         }
 
+        // App-local plugins must be registered before the bridge starts.
+        registerPlugin(PrivacyScreenPlugin.class);
+
         super.onCreate(savedInstanceState);
 
         try {

@@ -12,6 +12,7 @@ import { SEARCH_EVENT } from './search/SiteSearch';
 import { SHOW_SAVED_EVENT } from './PublicNavbar';
 import AuthDialog, { type AuthIntent } from './auth/AuthDialog';
 import {unsubscribeFromWaitlist} from '../lib/waitlist';
+import { startDemoSession } from '../lib/api';
 import { Capacitor } from '@capacitor/core';
 import { tenantConfig } from '../config/tenant';
 
@@ -134,7 +135,26 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
   };
 
   const scrollToHomes = () => document.getElementById('homes')?.scrollIntoView({ behavior: 'smooth' });
-  const scrollToDemo = () => document.getElementById('workspace-demo')?.scrollIntoView({ behavior: 'smooth' });
+  /** Signs in to the shared read-only demo landlord account and opens its dashboard. */
+  const tryDemo = async () => {
+    const pending = toast.loading('Opening the live demo…');
+    try {
+      await startDemoSession();
+      window.location.assign('/');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'The demo could not be opened.', { id: pending });
+    }
+  };
+
+  // "Create free account" from the demo lands here with the landlord sign-up open.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('signup') !== 'landlord') return;
+    url.searchParams.delete('signup');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    setAuthIntent({ mode: 'signup', role: 'landlord' });
+    setIsAuthOpen(true);
+  }, [setIsAuthOpen]);
 
   // Navbar search: "Show all results" filters the listings here (or arrives as ?q= from another page).
   useEffect(() => {
@@ -215,7 +235,7 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
           <LandingHero
             onBrowse={scrollToHomes}
             onStartLandlord={() => openLandlordSignup()}
-            onExploreDemo={scrollToDemo}
+            onExploreDemo={() => void tryDemo()}
             onSearch={(query) => {
               setListingSearch(query);
               setPropertyFilter('all');

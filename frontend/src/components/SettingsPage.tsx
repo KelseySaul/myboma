@@ -13,6 +13,7 @@ import {
   Globe,
   Landmark,
   Loader2,
+  UsersRound,
   Lock,
   LogOut,
   Palette,
@@ -28,7 +29,13 @@ import {
 } from 'lucide-react';
 import { authClient } from '../lib/auth-client';
 import {
+  getActingAs,
   getMySubscriptionReceipts,
+  inviteCoManager,
+  listCoManagers,
+  removeCoManager,
+  setActingAs,
+  type CoManager,
   getMyMpesaStk,
   getPlatformBranding,
   removeMyMpesaStk,
@@ -79,7 +86,7 @@ type SettingsProfile = UserProfile & {
   subscriptionPlan?: string | null;
 };
 
-type SettingsSectionId = 'profile' | 'payouts' | 'billing' | 'security' | 'preferences' | 'branding';
+type SettingsSectionId = 'profile' | 'payouts' | 'billing' | 'team' | 'security' | 'preferences' | 'branding';
 
 const isValidPhone = (value: string) => {
   const cleaned = value.trim().replace(/[\s\-().]/g, '');
@@ -240,6 +247,9 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
       ? [
           { id: 'payouts' as const, label: 'Rent collection', hint: 'M-Pesa, bank & online', icon: Wallet },
           { id: 'billing' as const, label: 'Plan & billing', hint: 'Subscription & receipts', icon: CreditCard },
+          ...(!profile.isDemo
+            ? [{ id: 'team' as const, label: 'Co-managers', hint: 'People who help you manage', icon: UsersRound }]
+            : []),
         ]
       : []),
     { id: 'security', label: 'Security', hint: 'Password & session', icon: Lock },
@@ -271,6 +281,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
   const refreshProfile = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.session(profile.uid) });
   };
+  const actingAsCoManager = Boolean(getActingAs());
 
   const signOut = async () => {
     setSigningOut(true);
@@ -404,6 +415,26 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
 
         {/* Active Section Content Pane (Full width, clean vertical stack) */}
         <main className="min-w-0 flex-1 space-y-5">
+          {actingAsCoManager ? (
+            <SectionCard
+              title={`${profile.displayName || profile.email}'s settings`}
+              description="You're managing this account as a co-manager."
+            >
+              <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">
+                Profile, rent collection details, plan and billing, security and co-managers can only be changed by the
+                account owner. You can manage properties, tenants, rent, repairs and expenses from the dashboard.
+              </p>
+              <Button
+                className="h-10 w-fit"
+                onClick={() => {
+                  setActingAs(null);
+                  window.location.assign('/');
+                }}
+              >
+                Back to my account
+              </Button>
+            </SectionCard>
+          ) : (<>
           {activeSection === 'profile' && (
             <>
               <ProfileSection profile={profile} onSaved={refreshProfile} />
@@ -418,6 +449,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
           {activeSection === 'billing' && hasSubscriptionPlan && (
             <PlanSection profile={profile} />
           )}
+          {activeSection === 'team' && hasSubscriptionPlan && <CoManagersSection />}
           {activeSection === 'security' && (
             <>
               <PasswordSection />
@@ -426,6 +458,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
           )}
           {activeSection === 'preferences' && <PreferencesSection profile={profile} />}
           {activeSection === 'branding' && showReadOnlyBranding && <ReadOnlyBrandingSection profile={profile} />}
+          </>)}
         </main>
       </div>
     </div>
@@ -1145,6 +1178,84 @@ function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; a
   );
 }
 
+/* Co-managers ------------------------------------------------------------- */
+
+function CoManagersSection() {
+  const [rows, setRows] = useState<CoManager[] | null>(null);
+  const [email, setEmail] = useState('');
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = () => listCoManagers().then(setRows).catch(() => setRows([]));
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const invite = async () => {
+    if (!email.trim()) return;
+    setBusy(true);
+    try {
+      await inviteCoManager({ email: email.trim(), displayName: name.trim() || undefined });
+      toast.success(`Invitation sent to ${email.trim()}.`);
+      setEmail('');
+      setName('');
+      await load();
+    } catch (error: any) {
+      toast.error(error.message || 'The invitation could not be sent.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (row: CoManager) => {
+    if (!window.confirm(`Remove ${row.memberName || row.displayName || row.email}? They lose access immediately.`)) return;
+    try {
+      await removeCoManager(row.id);
+      toast.success('Co-manager removed.');
+      await load();
+    } catch (error: any) {
+      toast.error(error.message || 'Could not remove this co-manager.');
+    }
+  };
+
+  return (
+    <SectionCard
+      title="Co-managers"
+      description="Let someone you trust, like your spouse or a family member, manage your properties, tenants, rent and repairs with their own login."
+    >
+      <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+        <Input type="email" placeholder="Their email address" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Co-manager email" />
+        <Input placeholder="Their name (optional)" value={name} onChange={(e) => setName(e.target.value)} aria-label="Co-manager name" />
+        <Button onClick={() => void invite()} disabled={busy || !email.trim()} className="h-10">
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Send invite'}
+        </Button>
+      </div>
+      <p className="text-xs leading-5 text-zinc-500">
+        They sign in with this email and accept the invite. They can't see or change your profile, payout details, plan or
+        password, and you can remove them at any time.
+      </p>
+      {rows && rows.length > 0 && (
+        <ul className="divide-y divide-zinc-200 rounded-2xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+          {rows.map((row) => (
+            <li key={row.id} className="flex items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  {row.memberName || row.displayName || row.email}
+                </p>
+                <p className="truncate text-xs text-zinc-500">
+                  {row.email} · {row.status === 'active' ? 'Can manage your account' : 'Invitation sent'}
+                </p>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => void remove(row)}>
+                {row.status === 'active' ? 'Remove' : 'Cancel'}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </SectionCard>
+  );
+}
+
 /* Landlord Plan & Billing ------------------------------------------------ */
 
 function PlanSection({ profile }: { profile: SettingsProfile }) {
@@ -1241,7 +1352,9 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
 
   const statusText = !tier
     ? 'No plan yet'
-    : !active
+    : profile.complimentary && active
+      ? 'Complimentary · no payment needed'
+      : !active
       ? profile.subscriptionStatus === 'pending'
         ? 'Payment pending'
         : 'Expired'
@@ -1282,6 +1395,12 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
                 )}
               </div>
               <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{statusText}</p>
+              {profile.complimentary && (profile.customUnitLimit != null || profile.customBuildingLimit != null) && (
+                <p className="mt-1 text-sm font-medium text-zinc-700 dark:text-zinc-200">
+                  {profile.customUnitLimit === 0 ? 'Unlimited' : profile.customUnitLimit ?? tier?.maxListings ?? 'Unlimited'} units ·{' '}
+                  {profile.customBuildingLimit === 0 ? 'unlimited' : profile.customBuildingLimit ?? tier?.maxBuildings ?? 'unlimited'} buildings
+                </p>
+              )}
               {tier && tier.maxListings !== null && currentExtra > 0 && (
                 <p className="mt-1 text-sm font-medium text-zinc-700 dark:text-zinc-200">
                   {tier.maxListings + currentExtra} units: {tier.maxListings} in plan + {currentExtra} extra
@@ -1290,12 +1409,13 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
             </div>
 
             <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
-            {canAddUnits && active && (
+            {!profile.complimentary && canAddUnits && active && (
               <Button variant="outline" onClick={() => setAddUnitsOpen(true)} className="h-10 shrink-0 gap-1.5">
                 <Plus className="h-4 w-4" />
                 Add units
               </Button>
             )}
+            {!profile.complimentary && (
             <Button onClick={() => setOpen(true)} className="h-10 shrink-0 gap-1.5">
               <Sparkles className="h-4 w-4" />
               {plan?.tier === 'free' || !tier
@@ -1306,6 +1426,7 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
                     ? 'Renew or change plan'
                     : 'Renew plan'}
             </Button>
+            )}
             </div>
           </div>
 
