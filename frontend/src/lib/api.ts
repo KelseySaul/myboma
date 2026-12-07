@@ -663,10 +663,13 @@ export const whitelabelClientUser = (
     body,
   });
 
+/** Online checkouts the server has switched on (Paystack only when its keys are set). */
+export const getPaymentOptions = () => publicRequest<{pesapal: boolean; paystack: boolean}>('/api/public/payment-options');
+
 /** Pay for extra units on top of the current plan (charged for the rest of this period). */
 export const startExtraUnitsCheckout = (body: {
   units: number;
-  paymentMethod: 'stripe' | 'mpesa' | 'pesapal';
+  paymentMethod: 'stripe' | 'mpesa' | 'pesapal' | 'paystack';
   phone?: string;
   successUrl?: string;
   cancelUrl?: string;
@@ -687,7 +690,7 @@ export const startLandlordSubscriptionCheckout = (body: {
   billing: 'monthly' | 'quarterly' | 'yearly';
   /** Extra units to keep for the new period (defaults to the account's current extra units). */
   extraUnits?: number;
-  paymentMethod: 'stripe' | 'mpesa' | 'pesapal';
+  paymentMethod: 'stripe' | 'mpesa' | 'pesapal' | 'paystack';
   phone?: string;
   successUrl?: string;
   cancelUrl?: string;

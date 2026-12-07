@@ -25,6 +25,12 @@ import {
   type BillingPeriod,
 } from '../../../shared/landlordSubscription.ts';
 import {getSubscriptionPlanById} from './subscriptionPlans.ts';
+import {
+  buildPaystackReference,
+  initializePaystackTransaction,
+  paystackCallbackUrl,
+  paystackConfigured,
+} from './paystack.ts';
 import type {AuthenticatedRequest, RentPaymentRecord, UserProfileRecord} from '../types.ts';
 import {allowedRedirectOrigins, appBaseUrl, canonicalCallbackUrl} from '../http/config.ts';
 import {asyncHandler, getValidatedBody, recordAudit, sanitizeString} from '../http/middleware.ts';
@@ -1575,7 +1581,7 @@ export const stripeWebhookHandler = asyncHandler(async (req, res) => {
 });
 
 type SubscriptionCheckoutBody = {
-  paymentMethod: 'stripe' | 'mpesa' | 'pesapal';
+  paymentMethod: 'stripe' | 'mpesa' | 'pesapal' | 'paystack';
   phone?: string;
   successUrl?: string;
   cancelUrl?: string;
@@ -1741,6 +1747,27 @@ async function startSubscriptionProviderCheckout(
       checkoutUrl: session.url,
       subscriptionPaymentId: pending.id,
     });
+    return;
+  }
+
+  if (body.paymentMethod === 'paystack') {
+    if (!paystackConfigured()) {
+      res.status(503).json({error: 'Paystack is not available right now. Please use Pesapal.'});
+      return;
+    }
+    const reference = buildPaystackReference('SUB', pending.id);
+    const transaction = await initializePaystackTransaction({
+      email: actor.email,
+      amountKes: amount,
+      reference,
+      callbackUrl: paystackCallbackUrl(),
+      metadata: {subscriptionPaymentId: pending.id, landlordUserId: actor.uid, ...input.metadata},
+    });
+    await db
+      .update(schema.landlordSubscriptionPayments)
+      .set({paymentProvider: 'paystack', providerCheckoutRequestId: transaction.reference})
+      .where(eq(schema.landlordSubscriptionPayments.id, pending.id));
+    res.json({status: 'redirect', checkoutUrl: transaction.authorization_url, subscriptionPaymentId: pending.id});
     return;
   }
 

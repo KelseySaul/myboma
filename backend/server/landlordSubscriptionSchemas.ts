@@ -9,7 +9,7 @@ const tierSchema = z
   .refine((t) => t !== 'free', {message: 'Use free plan activation for the free tier.'});
 
 const billingSchema = z.enum(['monthly', 'quarterly', 'yearly']);
-const paymentMethodSchema = z.enum(['stripe', 'mpesa', 'pesapal']);
+const paymentMethodSchema = z.enum(['stripe', 'mpesa', 'pesapal', 'paystack']);
 const rentPayoutMethodSchema = z.enum(['cash', 'mpesa', 'bank']);
 
 export const rentPayoutFields = {

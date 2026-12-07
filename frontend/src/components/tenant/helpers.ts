@@ -173,6 +173,7 @@ const receiptReference = (payment: RentPayment) =>
 const PROVIDER_LABELS: Record<string, string> = {
   mpesa: 'M-Pesa prompt',
   pesapal: 'Pesapal (M-Pesa / card)',
+  paystack: 'Paystack (M-Pesa / card)',
   stripe: 'Card',
   manual: 'Recorded by landlord',
 };

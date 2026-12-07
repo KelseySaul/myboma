@@ -39,6 +39,7 @@ import {registerCaretakerRoutes} from './server/routes/caretaker.ts';
 import {registerCoManagerRoutes} from './server/routes/coManagers.ts';
 import {registerFirebaseAuthRoutes} from './server/routes/firebaseAuth.ts';
 import {registerDemoRoutes} from './server/routes/demo.ts';
+import {handlePaystackWebhook} from './server/services/paystack.ts';
 import {ensureAccountLifecycleColumns} from './server/services/accountLifecycleSchema.ts';
 
 const app = express();
@@ -180,6 +181,8 @@ app.all('/api/auth/*', toNodeHandler(auth));
 
 // Stripe requires the raw body for signature verification, so this route stays before express.json().
 app.post('/api/webhooks/stripe', webhookLimiter, express.raw({type: 'application/json'}), stripeWebhookHandler);
+// Paystack signs the raw body, so it is read before express.json() too.
+app.post('/api/webhooks/paystack', webhookLimiter, express.raw({type: 'application/json', limit: '256kb'}), handlePaystackWebhook);
 
 app.use(express.json({limit: '256kb'}));
 

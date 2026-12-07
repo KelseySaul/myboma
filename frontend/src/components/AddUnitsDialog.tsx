@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Loader2, Lock, Minus, Plus } from 'lucide-react';
+import { Minus, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -16,7 +16,7 @@ import {
 } from '../../../shared/landlordSubscription';
 import { startExtraUnitsCheckout } from '../lib/api';
 import { useSubscriptionPlans } from '../lib/queries';
-import { openCheckoutUrl, subscriptionReturnUrls } from './LandlordSubscriptionPay';
+import { CheckoutButtons, openCheckoutUrl, subscriptionReturnUrls, type OnlineCheckout } from './LandlordSubscriptionPay';
 
 export interface AddUnitsProfile {
   subscriptionPlan?: string | null;
@@ -44,7 +44,7 @@ export default function AddUnitsDialog({
   const { data: livePlans = DEFAULT_SUBSCRIPTION_PLANS } = useSubscriptionPlans();
   const plans = livePlans.length > 0 ? livePlans : DEFAULT_SUBSCRIPTION_PLANS;
   const [units, setUnits] = useState(1);
-  const [paying, setPaying] = useState(false);
+  const [paying, setPaying] = useState<OnlineCheckout | null>(null);
   useEffect(() => {
     if (open) setUnits(1);
   }, [open]);
@@ -64,15 +64,15 @@ export default function AddUnitsDialog({
   const totalUnits = (plan?.maxListings ?? 0) + currentExtra + units;
   const untilLabel = expires?.toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' });
 
-  const pay = async () => {
-    setPaying(true);
+  const pay = async (method: OnlineCheckout) => {
+    setPaying(method);
     try {
-      const result = await startExtraUnitsCheckout({ units, paymentMethod: 'pesapal', ...subscriptionReturnUrls() });
+      const result = await startExtraUnitsCheckout({ units, paymentMethod: method, ...subscriptionReturnUrls() });
       if (result.checkoutUrl) await openCheckoutUrl(result.checkoutUrl);
     } catch (error: any) {
       toast.error(error.message || 'Payment could not be started.');
     } finally {
-      setPaying(false);
+      setPaying(null);
     }
   };
 
@@ -150,20 +150,11 @@ export default function AddUnitsDialog({
               </div>
             </dl>
 
-            <div className="space-y-2">
-              <button
-                type="button"
-                disabled={paying}
-                onClick={pay}
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 text-[15px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-zinc-950"
-              >
-                {paying ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
-                Pay {formatPlanPrice(dueToday)} and add {units} {units === 1 ? 'unit' : 'units'}
-              </button>
-              <p className="text-center text-xs leading-5 text-zinc-500">
-                You'll pay on Pesapal's secure page with M-Pesa, Visa, Mastercard or bank transfer.
-              </p>
-            </div>
+            <CheckoutButtons
+              paying={paying}
+              onPay={(method) => void pay(method)}
+              label={`Pay ${formatPlanPrice(dueToday)} and add ${units} ${units === 1 ? 'unit' : 'units'}`}
+            />
           </div>
         )}
       </DialogContent>

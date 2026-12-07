@@ -382,7 +382,7 @@ export const createPendingSubscriptionPayment = async (input: {
   /** Payment key: encodePlanPurchase(...) for a plan, encodeExtraUnitsPurchase(...) for units. */
   planKey: string;
   amount: number;
-  paymentChannel: 'stripe' | 'mpesa' | 'pesapal';
+  paymentChannel: 'stripe' | 'mpesa' | 'pesapal' | 'paystack';
 }) => {
   const planKey = input.planKey;
   const now = new Date();
