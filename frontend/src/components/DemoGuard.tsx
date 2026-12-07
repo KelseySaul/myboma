@@ -10,7 +10,7 @@ const PrivacyScreen = registerPlugin<{ enable: () => Promise<void>; disable: () 
  * - Android app: FLAG_SECURE, so the OS blocks screenshots and screen recording (recordings
  *   show a black screen) and hides the app in the recents switcher.
  * - Browsers can't block OS screenshots or screen recorders, so the web gets deterrents only:
- *   a tiled "DEMO" watermark, the page blurs whenever the window loses focus (e.g. when a
+ *   the page blurs whenever the window loses focus (e.g. when a
  *   snipping or recording tool takes over), Print Screen blanks the view and the clipboard,
  *   printing is blank, and right-click / text selection are off.
  */
@@ -57,15 +57,10 @@ export default function DemoGuard() {
     };
   }, []);
 
-  if (Capacitor.isNativePlatform()) return null;
+  if (!hidden) return null;
   return (
-    <>
-      <div aria-hidden className="demo-watermark pointer-events-none fixed inset-0 z-[60]" />
-      {hidden && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-zinc-950/70 backdrop-blur-2xl">
-          <p className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-zinc-900">Demo paused. Click to continue.</p>
-        </div>
-      )}
-    </>
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-zinc-950/70 backdrop-blur-2xl">
+      <p className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-zinc-900">Demo paused. Click to continue.</p>
+    </div>
   );
 }
