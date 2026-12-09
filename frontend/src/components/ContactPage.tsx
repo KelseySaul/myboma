@@ -152,7 +152,7 @@ const ROLE_OPTIONS: OptionItem[] = [
 
 const TOPIC_OPTIONS: OptionItem[] = [
   { id: 'plans', label: 'Pricing, plans & onboarding', description: 'Choosing a prepaid plan or getting set up', icon: Sparkles },
-  { id: 'payments', label: 'M-Pesa, Pesapal & rent payments', description: 'Rent collection, payout routing, or receipts', icon: CreditCard },
+  { id: 'payments', label: 'M-Pesa & rent payments', description: 'Rent tracking, payment details, or receipts', icon: CreditCard },
   { id: 'support', label: 'Account or technical support', description: 'Login, invite links, or troubleshooting', icon: Wrench },
   { id: 'agency_setup', label: 'Property manager / agency setup', description: 'Inviting landlords, whitelabeling & portfolios', icon: Building2 },
   { id: 'listing', label: 'Listing a property or enquiry help', description: 'Publishing vacancies or reaching a landlord', icon: Home },
@@ -167,9 +167,9 @@ const DETAIL_OPTIONS_BY_TOPIC: Record<string, { label: string; description: stri
     { label: '20+ units or Agency / Enterprise', description: 'Large portfolio, whitelabeling, or custom tier' },
   ],
   payments: [
-    { label: 'M-Pesa or Pesapal rent checkout', description: 'Setting up or troubleshooting rent payments' },
+    { label: 'M-Pesa rent prompts & reconciliation', description: 'Connecting your own Paybill or Till' },
     { label: 'Landlord subscription payment or receipt', description: 'Plan renewal, activation, or billing receipt' },
-    { label: 'Payout routing (M-Pesa / Bank / Cash)', description: 'Where tenant rent settles' },
+    { label: 'Payout routing (M-Pesa / Bank / Cash)', description: 'Where tenants pay you directly' },
     { label: 'Arrears, advance rent, or invoice dates', description: 'Adjusting tenant balances or due dates' },
   ],
   support: [

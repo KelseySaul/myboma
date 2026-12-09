@@ -1,10 +1,10 @@
-export const TERMS_VERSION = '2026-11-24';
-export const PRIVACY_VERSION = '2026-11-24';
+export const TERMS_VERSION = '2026-12-09';
+export const PRIVACY_VERSION = '2026-12-09';
 
 export const TERMS_OF_USE = {
   version: TERMS_VERSION,
   title: 'MyBoma Terms of Use',
-  effectiveDate: 'November 24, 2026',
+  effectiveDate: 'December 9, 2026',
   sections: [
     {
       title: '1. About these terms',
@@ -12,7 +12,7 @@ export const TERMS_OF_USE = {
     },
     {
       title: '2. What MyBoma does and does not do',
-      body: 'MyBoma is a software platform. It lets landlords, property managers and agencies list units, invite tenants, issue rent invoices, collect rent and track repairs, and it lets house hunters browse listings and contact landlords. MyBoma is not a landlord, tenant, estate agent or party to any tenancy, lease or booking. Any agreement for a house, office or short stay is between the landlord and the tenant or guest. We do not inspect or guarantee properties, listings, people or prices.',
+      body: 'MyBoma is a software platform. It lets landlords, property managers and agencies list units, invite tenants, issue rent invoices, record and reconcile rent payments and track repairs, and it lets house hunters browse listings and contact landlords. MyBoma is not a landlord, tenant, estate agent or party to any tenancy, lease or booking, and it does not collect, hold or distribute rent. Any agreement for a house, office or short stay is between the landlord and the tenant or guest. We do not inspect or guarantee properties, listings, people or prices.',
     },
     {
       title: '3. Accounts',
@@ -24,7 +24,7 @@ export const TERMS_OF_USE = {
     },
     {
       title: '5. Tenants',
-      body: 'Tenants use MyBoma to view their lease details, invoices and balances, pay rent and report repairs. Your tenancy is with your landlord, not with MyBoma. Questions about rent amounts, deposits, repairs or notices should go to your landlord or their agent. A payment is only marked as paid once the payment provider confirms it.',
+      body: 'Tenants use MyBoma to view their lease details, invoices and balances, see how to pay rent to their landlord and report repairs. Your tenancy is with your landlord, not with MyBoma. Questions about rent amounts, deposits, repairs or notices should go to your landlord or their agent. A rent payment is marked as paid once your landlord\'s own M-Pesa account confirms it, or once your landlord confirms receiving a bank or cash payment.',
     },
     {
       title: '6. House hunters and enquiries',
@@ -32,7 +32,7 @@ export const TERMS_OF_USE = {
     },
     {
       title: '7. Payments',
-      body: 'Rent and plan payments are processed by third parties: Safaricom M-Pesa, Pesapal and Stripe. Their own terms also apply. MyBoma does not store full card numbers or M-Pesa PINs. Payments can be delayed, reversed or declined by the provider. MyBoma records the provider reference for each payment so landlords and tenants can reconcile it, but we are not responsible for a provider outage or for funds held by a provider.',
+      body: 'Rent is paid by the tenant directly to the landlord, through the landlord\'s own M-Pesa Paybill, Till or phone number, bank account, or in cash. MyBoma does not receive, hold, settle or distribute rent, and charges no commission or fee on rent. Where a landlord connects their own M-Pesa account, payment prompts are sent through that account and the money goes straight to it; MyBoma only receives the payment confirmation so it can update the invoice and issue a receipt. Landlords and property managers pay MyBoma only for their own plans and add-on units, processed by Safaricom M-Pesa, Pesapal or Paystack, whose own terms also apply. MyBoma does not store full card numbers or M-Pesa PINs. Payments can be delayed, reversed or declined by the provider. MyBoma records the reference for each payment so landlords and tenants can reconcile it, but we are not responsible for a provider outage or for funds held by a provider or in a landlord\'s own account.',
     },
     {
       title: '8. Landlord plans and billing',
@@ -84,7 +84,7 @@ export const TERMS_OF_USE = {
 export const PRIVACY_POLICY = {
   version: PRIVACY_VERSION,
   title: 'MyBoma Privacy Policy',
-  effectiveDate: 'November 24, 2026',
+  effectiveDate: 'December 9, 2026',
   sections: [
     {
       title: '1. Who we are',
@@ -92,7 +92,7 @@ export const PRIVACY_POLICY = {
     },
     {
       title: '2. What we collect',
-      body: 'Account details: name, email address, phone number, password (stored only as a secure hash) and your role. Landlord details: payout method and M-Pesa number or bank account details used to receive rent. Property data: listings, units, photos, rent amounts and leases. Tenant data: lease dates, invoices, payments, balances and repair requests. Payment data: amounts, dates and provider references from M-Pesa, Pesapal or Stripe; we never see your card number or M-Pesa PIN. Enquiries: the name, email address, phone number and message a house hunter sends about a listing, with or without an account. Technical data: device and browser information, IP address, and error reports used to keep the service secure and working.',
+      body: 'Account details: name, email address, phone number, password (stored only as a secure hash) and your role. Landlord details: the payout method and M-Pesa number or bank account details shown to their tenants so they can pay rent directly, and, if the landlord connects it, their own M-Pesa (Daraja) API credentials, stored encrypted. Property data: listings, units, photos, rent amounts and leases. Tenant data: lease dates, invoices, payments, balances and repair requests. Payment data: amounts, dates and references from M-Pesa, Pesapal or Paystack; we never see your card number or M-Pesa PIN. Enquiries: the name, email address, phone number and message a house hunter sends about a listing, with or without an account. Technical data: device and browser information, IP address, and error reports used to keep the service secure and working.',
     },
     {
       title: '3. Why we use it and our lawful basis',
@@ -100,7 +100,7 @@ export const PRIVACY_POLICY = {
     },
     {
       title: '4. Who we share it with',
-      body: 'Landlords and agents see the details of their own tenants and of house hunters who enquire about their listings. Tenants see their landlord\'s name and payment details needed to pay rent. We also use service providers who process data on our behalf under contract: Neon (database hosting), Cloudflare R2 (file and photo storage), Render (application hosting), Resend (email delivery), OneSignal (push notifications), Sentry (error monitoring), Safaricom M-Pesa, Pesapal and Stripe (payments), and Google (if you choose to sign in with Google). We may disclose data where Kenyan law requires it, for example to KRA or a court, or to protect users from fraud or harm.',
+      body: 'Landlords and agents see the details of their own tenants and of house hunters who enquire about their listings. Tenants see their landlord\'s name and payment details needed to pay rent. We also use service providers who process data on our behalf under contract: Neon (database hosting), Cloudflare R2 (file and photo storage), Contabo (application hosting), Resend (email delivery), OneSignal (push notifications), Sentry (error monitoring), Safaricom M-Pesa (payment confirmations from landlords\' own accounts, and plan payments), Pesapal and Paystack (plan payments), and Google (if you choose to sign in with Google). We may disclose data where Kenyan law requires it, for example to KRA or a court, or to protect users from fraud or harm.',
     },
     {
       title: '5. Transfers outside Kenya',

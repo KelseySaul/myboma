@@ -1,7 +1,7 @@
 # MyBoma Privacy Policy
 
-Effective: November 24, 2026
-Version: 2026-11-24
+Effective: December 9, 2026
+Version: 2026-12-09
 
 ## 1. Who we are
 
@@ -9,7 +9,7 @@ MyBoma is a property management and rental listing platform operated from Kenya 
 
 ## 2. What we collect
 
-Account details: name, email address, phone number, password (stored only as a secure hash) and your role. Landlord details: payout method and M-Pesa number or bank account details used to receive rent. Property data: listings, units, photos, rent amounts and leases. Tenant data: lease dates, invoices, payments, balances and repair requests. Payment data: amounts, dates and provider references from M-Pesa, Pesapal or Stripe; we never see your card number or M-Pesa PIN. Enquiries: the name, email address, phone number and message a house hunter sends about a listing, with or without an account. Technical data: device and browser information, IP address, and error reports used to keep the service secure and working.
+Account details: name, email address, phone number, password (stored only as a secure hash) and your role. Landlord details: the payout method and M-Pesa number or bank account details shown to their tenants so they can pay rent directly, and, if the landlord connects it, their own M-Pesa (Daraja) API credentials, stored encrypted. Property data: listings, units, photos, rent amounts and leases. Tenant data: lease dates, invoices, payments, balances and repair requests. Payment data: amounts, dates and references from M-Pesa, Pesapal or Paystack; we never see your card number or M-Pesa PIN. Enquiries: the name, email address, phone number and message a house hunter sends about a listing, with or without an account. Technical data: device and browser information, IP address, and error reports used to keep the service secure and working.
 
 ## 3. Why we use it and our lawful basis
 
@@ -17,7 +17,7 @@ We process personal data only where the Data Protection Act 2019 allows it. To p
 
 ## 4. Who we share it with
 
-Landlords and agents see the details of their own tenants and of house hunters who enquire about their listings. Tenants see their landlord's name and payment details needed to pay rent. We also use service providers who process data on our behalf under contract: Neon (database hosting), Cloudflare R2 (file and photo storage), Render (application hosting), Resend (email delivery), OneSignal (push notifications), Sentry (error monitoring), Safaricom M-Pesa, Pesapal and Stripe (payments), and Google (if you choose to sign in with Google). We may disclose data where Kenyan law requires it, for example to KRA or a court, or to protect users from fraud or harm.
+Landlords and agents see the details of their own tenants and of house hunters who enquire about their listings. Tenants see their landlord's name and payment details needed to pay rent. We also use service providers who process data on our behalf under contract: Neon (database hosting), Cloudflare R2 (file and photo storage), Contabo (application hosting), Resend (email delivery), OneSignal (push notifications), Sentry (error monitoring), Safaricom M-Pesa (payment confirmations from landlords' own accounts, and plan payments), Pesapal and Paystack (plan payments), and Google (if you choose to sign in with Google). We may disclose data where Kenyan law requires it, for example to KRA or a court, or to protect users from fraud or harm.
 
 ## 5. Transfers outside Kenya
 

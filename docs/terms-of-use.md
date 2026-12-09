@@ -1,7 +1,7 @@
 # MyBoma Terms of Use
 
-Effective: November 24, 2026
-Version: 2026-11-24
+Effective: December 9, 2026
+Version: 2026-12-09
 
 ## 1. About these terms
 
@@ -9,7 +9,7 @@ These terms govern your use of MyBoma, a property management and rental listing 
 
 ## 2. What MyBoma does and does not do
 
-MyBoma is a software platform. It lets landlords, property managers and agencies list units, invite tenants, issue rent invoices, collect rent and track repairs, and it lets house hunters browse listings and contact landlords. MyBoma is not a landlord, tenant, estate agent or party to any tenancy, lease or booking. Any agreement for a house, office or short stay is between the landlord and the tenant or guest. We do not inspect or guarantee properties, listings, people or prices.
+MyBoma is a software platform. It lets landlords, property managers and agencies list units, invite tenants, issue rent invoices, record and reconcile rent payments and track repairs, and it lets house hunters browse listings and contact landlords. MyBoma is not a landlord, tenant, estate agent or party to any tenancy, lease or booking, and it does not collect, hold or distribute rent. Any agreement for a house, office or short stay is between the landlord and the tenant or guest. We do not inspect or guarantee properties, listings, people or prices.
 
 ## 3. Accounts
 
@@ -21,7 +21,7 @@ If you list or manage property on MyBoma, you confirm that you own it or are aut
 
 ## 5. Tenants
 
-Tenants use MyBoma to view their lease details, invoices and balances, pay rent and report repairs. Your tenancy is with your landlord, not with MyBoma. Questions about rent amounts, deposits, repairs or notices should go to your landlord or their agent. A payment is only marked as paid once the payment provider confirms it.
+Tenants use MyBoma to view their lease details, invoices and balances, see how to pay rent to their landlord and report repairs. Your tenancy is with your landlord, not with MyBoma. Questions about rent amounts, deposits, repairs or notices should go to your landlord or their agent. A rent payment is marked as paid once your landlord's own M-Pesa account confirms it, or once your landlord confirms receiving a bank or cash payment.
 
 ## 6. House hunters and enquiries
 
@@ -29,7 +29,7 @@ You can browse listings and send an enquiry without an account. When you send an
 
 ## 7. Payments
 
-Rent and plan payments are processed by third parties: Safaricom M-Pesa, Pesapal and Stripe. Their own terms also apply. MyBoma does not store full card numbers or M-Pesa PINs. Payments can be delayed, reversed or declined by the provider. MyBoma records the provider reference for each payment so landlords and tenants can reconcile it, but we are not responsible for a provider outage or for funds held by a provider.
+Rent is paid by the tenant directly to the landlord, through the landlord's own M-Pesa Paybill, Till or phone number, bank account, or in cash. MyBoma does not receive, hold, settle or distribute rent, and charges no commission or fee on rent. Where a landlord connects their own M-Pesa account, payment prompts are sent through that account and the money goes straight to it; MyBoma only receives the payment confirmation so it can update the invoice and issue a receipt. Landlords and property managers pay MyBoma only for their own plans and add-on units, processed by Safaricom M-Pesa, Pesapal or Paystack, whose own terms also apply. MyBoma does not store full card numbers or M-Pesa PINs. Payments can be delayed, reversed or declined by the provider. MyBoma records the reference for each payment so landlords and tenants can reconcile it, but we are not responsible for a provider outage or for funds held by a provider or in a landlord's own account.
 
 ## 8. Landlord plans and billing
 
