@@ -91,6 +91,7 @@ select string_agg(line, E'\n' order by line) from (
   union all select 'rls-tables ' || count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relrowsecurity
   union all select 'grants ' || grantee || ' ' || count(*) from information_schema.role_table_grants where table_schema = 'public' group by grantee
   union all select 'indexes ' || count(*) from pg_indexes where schemaname = 'public'
+  union all select 'default-acl ' || d.defaclobjtype::text || ' ' || coalesce(array_to_string(d.defaclacl, ','), '-') from pg_default_acl d where d.defaclnamespace = 'public'::regnamespace and d.defaclrole = 'neondb_owner'::regrole
   union all select 'constraints ' || count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace where n.nspname = 'public'
 ) s
 SQL
@@ -102,9 +103,14 @@ chmod 700 "$BACKUP_DIR"
 
 copy_database() {
   local dump=$1
-  "$PGBIN/pg_dump" "$OLD_DIRECT" --format=custom --schema=public --no-owner --file="$dump"
+  "$PGBIN/pg_dump" "$OLD_DIRECT" --format=custom --schema=public --file="$dump"
+  # Neon's own admin roles (cloud_admin, neon_*) keep default privileges in every database;
+  # Neon recreates them in the new project and neondb_owner may not set them, so skip them.
+  # MyBoma's own default privileges (for myboma_rls and authenticated) are kept.
+  "$PGBIN/pg_restore" --list "$dump" | grep -vE 'DEFAULT ACL .*(cloud_admin|neon_[a-z_]+)[[:space:]]*$' > "$dump.list"
   # --clean --if-exists makes the copy repeatable: the real move overwrites the rehearsal.
-  "$PGBIN/pg_restore" --dbname="$NEW_DIRECT" --no-owner --clean --if-exists --exit-on-error "$dump"
+  "$PGBIN/pg_restore" --dbname="$NEW_DIRECT" --no-owner --clean --if-exists --exit-on-error \
+    --use-list="$dump.list" "$dump"
 }
 
 # --- 1. Rehearsal (site stays up) ----------------------------------------------------------------
