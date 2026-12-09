@@ -14,8 +14,9 @@
 # /var/backups/myboma. Downtime is about a minute.
 #
 # Usage (as root):
-#   bash /opt/myboma/app/deploy/migrate-database.sh
-# It asks for the Frankfurt connection string (Neon console > MyBoma (Frankfurt) > Connect).
+#   bash /opt/myboma/app/deploy/migrate-database.sh ['<frankfurt connection string>']
+# Without the argument it asks for it (Neon console > MyBoma (Frankfurt) > Connect).
+# Pooled or direct both work; DATABASE_URL and DIRECT_DATABASE_URL are both written.
 set -euo pipefail
 
 [ "$(id -u)" = 0 ] || { echo "Run as root."; exit 1; }
@@ -49,7 +50,6 @@ OLD_URL=$(env_value DATABASE_URL)
 [ -n "$OLD_URL" ] || die "DATABASE_URL not found in $ENV_FILE"
 grep -q 'us-east-1' <<<"$OLD_URL" || die "DATABASE_URL is not the us-east-1 database; already moved?"
 OLD_DIRECT=$(direct_url "$OLD_URL")
-HAD_DIRECT_KEY=$(grep -qE '^DIRECT_DATABASE_URL=' "$ENV_FILE" && echo yes || echo no)
 
 NEW_INPUT=${1:-}
 if [ -z "$NEW_INPUT" ]; then
@@ -152,7 +152,7 @@ cp -p "$ENV_FILE" "$ENV_FILE.bak-$STAMP"
   grep -vE '^(DATABASE_URL|DIRECT_DATABASE_URL)=' "$ENV_FILE"
   echo "# Database moved from Neon us-east-1 to eu-central-1 on $STAMP (old values in $ENV_FILE.bak-$STAMP)"
   printf 'DATABASE_URL=%s\n' "$NEW_APP_URL"
-  if [ "$HAD_DIRECT_KEY" = yes ]; then printf 'DIRECT_DATABASE_URL=%s\n' "$NEW_DIRECT"; fi
+  printf 'DIRECT_DATABASE_URL=%s\n' "$NEW_DIRECT"
 } > "$ENV_FILE.new"
 cat "$ENV_FILE.new" > "$ENV_FILE"   # keeps the file's owner and permissions
 rm -f "$ENV_FILE.new"
