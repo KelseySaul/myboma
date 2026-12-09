@@ -67,6 +67,8 @@ import type { MpesaAccountType } from '../../../shared/depositSettlement';
 import { useSubscriptionPlans } from '../lib/queries';
 import { getBrandFontOption } from '../../../shared/whitelabel';
 import { Button } from '@/components/ui/button';
+import { IconTile, type TileTone } from '@/components/ui/icon-tile';
+import { SectionTabs } from '@/components/ui/section-tabs';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -172,7 +174,7 @@ function SaveButton({
   children: ReactNode;
 }) {
   return (
-    <Button onClick={onClick} disabled={saving || disabled} className="h-10 px-5">
+    <Button onClick={onClick} disabled={saving || disabled}>
       {saving ? <Loader2 className="animate-spin" /> : saved ? <Check /> : null}
       {saving ? 'Saving…' : saved ? 'Saved' : children}
     </Button>
@@ -213,14 +215,16 @@ function PasswordInput({
         onChange={(e) => onChange(e.target.value)}
         className="h-11 pr-11"
       />
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-sm"
         onClick={() => setShow((v) => !v)}
         aria-label={show ? 'Hide password' : 'Show password'}
-        className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 active:-translate-y-1/2"
       >
-        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-      </button>
+        {show ? <EyeOff /> : <Eye />}
+      </Button>
     </div>
   );
 }
@@ -241,21 +245,22 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
     label: string;
     hint: string;
     icon: typeof User;
+    tone: TileTone;
   }> = [
-    { id: 'profile', label: 'Profile', hint: 'Name, photo & contact', icon: User },
+    { id: 'profile', label: 'Profile', hint: 'Name, photo & contact', icon: User, tone: 'brand' },
     ...(hasSubscriptionPlan
       ? [
-          { id: 'payouts' as const, label: 'Rent collection', hint: 'M-Pesa, bank & online', icon: Wallet },
-          { id: 'billing' as const, label: 'Plan & billing', hint: 'Subscription & receipts', icon: CreditCard },
+          { id: 'payouts' as const, label: 'Rent collection', hint: 'M-Pesa, bank & online', icon: Wallet, tone: 'payments' as const },
+          { id: 'billing' as const, label: 'Plan & billing', hint: 'Subscription & receipts', icon: CreditCard, tone: 'plans' as const },
           ...(!profile.isDemo
-            ? [{ id: 'team' as const, label: 'Co-managers', hint: 'People who help you manage', icon: UsersRound }]
+            ? [{ id: 'team' as const, label: 'Co-managers', hint: 'People who help you manage', icon: UsersRound, tone: 'tenants' as const }]
             : []),
         ]
       : []),
-    { id: 'security', label: 'Security', hint: 'Password & session', icon: Lock },
-    { id: 'preferences', label: 'Preferences', hint: 'Start page & alerts', icon: SlidersHorizontal },
+    { id: 'security', label: 'Security', hint: 'Password & session', icon: Lock, tone: 'audit' },
+    { id: 'preferences', label: 'Preferences', hint: 'Start page & alerts', icon: SlidersHorizontal, tone: 'settings' },
     ...(showReadOnlyBranding
-      ? [{ id: 'branding' as const, label: 'Branding', hint: 'Whitelabel theme', icon: Palette }]
+      ? [{ id: 'branding' as const, label: 'Branding', hint: 'Whitelabel theme', icon: Palette, tone: 'platforms' as const }]
       : []),
   ];
 
@@ -338,28 +343,13 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
       </header>
 
       {/* Mobile horizontal tab strip */}
-      <div className="border-b border-zinc-200/80 bg-white/95 px-4 py-2.5 backdrop-blur dark:border-zinc-800 dark:bg-[#181922]/95 lg:hidden">
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeSection === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveSection(item.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                  active
-                    ? 'bg-zinc-950 text-white shadow-xs dark:bg-white dark:text-zinc-950'
-                    : 'bg-zinc-100/80 text-zinc-600 hover:bg-zinc-200/70 dark:bg-zinc-800 dark:text-zinc-300'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+      <div className="bg-white/95 px-4 backdrop-blur dark:bg-[#181922]/95 lg:hidden">
+        <SectionTabs<SettingsSectionId>
+          tabs={navItems.map((item) => ({ id: item.id, label: item.label, icon: item.icon }))}
+          value={activeSection}
+          onChange={setActiveSection}
+          className="-mx-4 px-4"
+        />
       </div>
 
       {/* Ordered two-pane layout */}
@@ -382,15 +372,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
                       : 'text-zinc-600 hover:bg-zinc-100/80 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-white'
                   }`}
                 >
-                  <span
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
-                      active
-                        ? 'bg-zinc-900 dark:bg-zinc-700 text-white shadow-xs'
-                        : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </span>
+                  <IconTile icon={Icon} tone={item.tone} />
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-semibold">{item.label}</span>
                     <span className="block truncate text-[11px] text-zinc-500 dark:text-zinc-400">{item.hint}</span>
@@ -405,9 +387,9 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
               variant="outline"
               onClick={signOut}
               disabled={signingOut}
-              className="h-10 w-full justify-start gap-2.5 text-zinc-700 hover:text-rose-600 dark:text-zinc-300"
+              className="w-full justify-start"
             >
-              {signingOut ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogOut className="h-4 w-4" />}
+              {signingOut ? <Loader2 className="animate-spin" /> : <LogOut />}
               Sign out
             </Button>
           </div>
@@ -425,7 +407,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
                 account owner. You can manage properties, tenants, rent, repairs and expenses from the dashboard.
               </p>
               <Button
-                className="h-10 w-fit"
+                className="w-fit"
                 onClick={() => {
                   setActingAs(null);
                   window.location.assign('/');
@@ -472,7 +454,7 @@ function SignOutCard({ email, signingOut, onSignOut }: { email: string; signingO
     <SectionCard title="Session" description={`Currently signed in as ${email}.`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-zinc-600 dark:text-zinc-400">Sign out of MyBoma on this device.</p>
-        <Button variant="outline" onClick={onSignOut} disabled={signingOut} className="h-10">
+        <Button variant="outline" onClick={onSignOut} disabled={signingOut}>
           {signingOut ? <Loader2 className="animate-spin" /> : <LogOut />} Sign out
         </Button>
       </div>
@@ -748,10 +730,10 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
     }
   };
 
-  const methodOptions: { id: RentPayoutMethod; label: string; hint: string; icon: typeof Smartphone }[] = [
-    { id: 'mpesa', label: 'M-Pesa', hint: 'Phone, Paybill or Till', icon: Smartphone },
-    { id: 'bank', label: 'Bank transfer', hint: 'Direct to bank account', icon: Landmark },
-    { id: 'cash', label: 'Cash', hint: 'Collect & record in person', icon: Wallet },
+  const methodOptions: { id: RentPayoutMethod; label: string; hint: string; icon: typeof Smartphone; tone: TileTone }[] = [
+    { id: 'mpesa', label: 'M-Pesa', hint: 'Phone, Paybill or Till', icon: Smartphone, tone: 'payments' },
+    { id: 'bank', label: 'Bank transfer', hint: 'Direct to bank account', icon: Landmark, tone: 'properties' },
+    { id: 'cash', label: 'Cash', hint: 'Collect & record in person', icon: Wallet, tone: 'revenue' },
   ];
 
   const mpesaSubtypes: { id: MpesaAccountType; label: string; hint: string }[] = [
@@ -793,22 +775,16 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
                 role="radio"
                 aria-checked={selected}
                 onClick={() => setMethod(option.id)}
-                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
+                className={`flex items-start gap-3 rounded-xl border bg-white p-3.5 text-left transition dark:bg-zinc-900 ${
                   selected
-                    ? 'border-transparent bg-zinc-900 dark:bg-zinc-700 text-white shadow-sm '
-                    : 'border-zinc-200 bg-white hover:border-violet-300 dark:border-zinc-700 dark:bg-zinc-900'
+                    ? 'border-[#5B21B6] ring-2 ring-violet-500/20 dark:border-violet-400'
+                    : 'border-zinc-200 hover:border-violet-300 dark:border-zinc-700'
                 }`}
               >
-                <span
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-                    selected ? 'bg-white/15 text-white' : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                </span>
+                <IconTile icon={Icon} tone={option.tone} />
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold">{option.label}</span>
-                  <span className={`mt-0.5 block text-xs leading-4 ${selected ? 'text-white/85' : 'text-zinc-500'}`}>
+                  <span className="mt-0.5 block text-xs leading-4 text-zinc-500">
                     {option.hint}
                   </span>
                 </span>
@@ -832,7 +808,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
                       onClick={() => setMpesaType(sub.id)}
                       className={`rounded-xl border px-3 py-2 text-left transition ${
                         active
-                          ? 'border-violet-600 bg-violet-50 text-violet-950 ring-1 ring-violet-600/20 dark:border-violet-400 dark:bg-violet-500/15 dark:text-white'
+                          ? 'border-[#5B21B6] bg-white text-zinc-900 ring-2 ring-violet-500/20 dark:border-violet-400 dark:bg-zinc-900 dark:text-white'
                           : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
                       }`}
                     >
@@ -1225,7 +1201,7 @@ function CoManagersSection() {
       <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
         <Input type="email" placeholder="Their email address" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Co-manager email" />
         <Input placeholder="Their name (optional)" value={name} onChange={(e) => setName(e.target.value)} aria-label="Co-manager name" />
-        <Button onClick={() => void invite()} disabled={busy || !email.trim()} className="h-10">
+        <Button onClick={() => void invite()} disabled={busy || !email.trim()}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Send invite'}
         </Button>
       </div>
@@ -1410,14 +1386,14 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
 
             <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
             {!profile.complimentary && canAddUnits && active && (
-              <Button variant="outline" onClick={() => setAddUnitsOpen(true)} className="h-10 shrink-0 gap-1.5">
-                <Plus className="h-4 w-4" />
+              <Button variant="outline" onClick={() => setAddUnitsOpen(true)} className="shrink-0">
+                <Plus />
                 Add units
               </Button>
             )}
             {!profile.complimentary && (
-            <Button onClick={() => setOpen(true)} className="h-10 shrink-0 gap-1.5">
-              <Sparkles className="h-4 w-4" />
+            <Button onClick={() => setOpen(true)} className="shrink-0">
+              <Sparkles />
               {plan?.tier === 'free' || !tier
                 ? 'Upgrade to a paid plan'
                 : paidPlans.some((p) => p.monthlyPriceKes > currentMonthlyPrice)
@@ -1458,8 +1434,8 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
       >
         {receipts.length > 1 && (
           <div className="mb-3 flex justify-end">
-            <Button type="button" size="sm" variant="outline" onClick={downloadAllReceipts} className="h-8 gap-1.5 text-xs">
-              <Download className="h-3.5 w-3.5" /> Download all (PDF)
+            <Button type="button" size="sm" variant="outline" onClick={downloadAllReceipts}>
+              <Download /> Download all (PDF)
             </Button>
           </div>
         )}
@@ -1480,8 +1456,8 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
                     {r.receiptNumber} · {new Date(r.createdAt).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })}
                   </p>
                 </div>
-                <Button type="button" size="sm" variant="outline" onClick={() => downloadReceipt(r)} className="h-8 shrink-0 gap-1.5 text-xs">
-                  <Download className="h-3.5 w-3.5" /> Receipt
+                <Button type="button" size="sm" variant="outline" onClick={() => downloadReceipt(r)} className="shrink-0">
+                  <Download /> Receipt
                 </Button>
               </div>
             ))}
@@ -1516,7 +1492,7 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
                   aria-pressed={selected}
                   className={`rounded-xl border p-3.5 text-left transition ${
                     selected
-                      ? 'border-zinc-950 bg-zinc-950/[0.03] ring-1 ring-zinc-950 dark:border-white dark:bg-white/[0.05] dark:ring-white'
+                      ? 'border-[#5B21B6] ring-2 ring-violet-500/20 dark:border-violet-400'
                       : 'border-zinc-200 hover:border-zinc-400 dark:border-zinc-700'
                   }`}
                 >
@@ -1551,17 +1527,17 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
               );
             })}
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]">
             {BILLING_PERIODS.map((period) => (
               <button
                 key={period.id}
                 type="button"
                 onClick={() => setChoice((c) => ({ ...c, billing: period.id }))}
                 aria-pressed={choice.billing === period.id}
-                className={`rounded-xl border px-2 py-2 text-sm font-medium transition ${
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                   choice.billing === period.id
-                    ? 'border-zinc-950 bg-zinc-950 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                    : 'border-zinc-200 text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:text-zinc-200'
+                    ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
                 }`}
               >
                 {period.months === 1 ? '1 month' : `${period.months} months`}

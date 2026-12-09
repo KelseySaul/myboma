@@ -56,7 +56,7 @@ const showBootErrorScreen = (detail?: string) => {
         safeDetail +
         '</pre>'
       : '') +
-    '<button type="button" id="myboma-boot-reload" style="background:#111111;color:#fff;border:0;border-radius:10px;padding:11px 22px;font-weight:600;font-size:14px;">Reload</button>' +
+    '<button type="button" id="myboma-boot-reload" style="background:#5B21B6;color:#fff;border:0;border-radius:8px;height:36px;padding:0 14px;font-weight:500;font-size:14px;cursor:pointer;">Reload</button>' +
     '</div></div>';
   document.getElementById('myboma-boot-reload')?.addEventListener('click', () => window.location.reload());
 };

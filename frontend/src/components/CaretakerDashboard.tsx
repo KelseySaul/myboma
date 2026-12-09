@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Pagination, usePagination } from '@/components/ui/pagination';
+import { Button } from '@/components/ui/button';
 import type { UserProfile } from '../App';
 import {
   createCaretakerReport,
@@ -280,13 +281,15 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
             <Panel
               title="Active tenant issues"
               action={
-                <button
+                <Button
                   type="button"
+                  variant="link"
+                  size="sm"
                   onClick={() => setActiveTab('repairs')}
-                  className="text-xs font-semibold text-violet-700 hover:underline dark:text-violet-400"
+                  className="h-auto px-0"
                 >
                   View all →
-                </button>
+                </Button>
               }
             >
               {openRequests.length === 0 ? (
@@ -803,7 +806,7 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
                         type="button"
                         aria-label="Remove photo"
                         onClick={() => setReportForm((f) => ({ ...f, images: f.images.filter((_, i) => i !== idx) }))}
-                        className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white"
+                        className="absolute right-1.5 top-1.5 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-white/90 text-zinc-800 shadow-sm backdrop-blur hover:bg-white"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>

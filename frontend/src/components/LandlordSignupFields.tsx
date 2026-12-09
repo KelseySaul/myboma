@@ -69,15 +69,15 @@ export default function LandlordSignupFields({ value, onChange, showPayment = fa
                 aria-checked={selected}
                 onClick={() => patch({ tier: plan.id })}
                 className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors ${index ? 'border-t border-zinc-200 dark:border-zinc-700' : ''} ${
-                  selected ? 'bg-zinc-50 dark:bg-zinc-800' : 'hover:bg-zinc-50/70 dark:hover:bg-zinc-800/60'
+                  selected ? 'bg-violet-50/60 dark:bg-violet-500/10' : 'hover:bg-zinc-50/70 dark:hover:bg-zinc-800/60'
                 }`}
               >
                 <span
                   className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
-                    selected ? 'border-zinc-950 bg-zinc-950 dark:border-white dark:bg-white' : 'border-zinc-300'
+                    selected ? 'border-[#5B21B6] bg-[#5B21B6] dark:border-violet-400 dark:bg-violet-500' : 'border-zinc-300'
                   }`}
                 >
-                  {selected && <Check className="h-3 w-3 text-white dark:text-zinc-950" strokeWidth={3} />}
+                  {selected && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline justify-between gap-3">
@@ -110,7 +110,7 @@ export default function LandlordSignupFields({ value, onChange, showPayment = fa
           </p>
         ) : (
           <div className="mt-3">
-            <div role="radiogroup" aria-label="Billing period" className="grid grid-cols-3 gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
+            <div role="radiogroup" aria-label="Billing period" className="grid grid-cols-3 gap-0.5 rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]">
               {BILLING_PERIODS.map((period) => {
                 const selected = value.billing === period.id;
                 return (
@@ -120,8 +120,8 @@ export default function LandlordSignupFields({ value, onChange, showPayment = fa
                     role="radio"
                     aria-checked={selected}
                     onClick={() => patch({ billing: period.id })}
-                    className={`h-9 rounded-lg text-xs font-semibold transition ${
-                      selected ? 'bg-white text-zinc-950 shadow-sm dark:bg-zinc-950 dark:text-white' : 'text-zinc-500 hover:text-zinc-950'
+                    className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      selected ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white' : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                     }`}
                   >
                     {BILLING_LABELS[period.id]}
@@ -155,7 +155,7 @@ export default function LandlordSignupFields({ value, onChange, showPayment = fa
                 onClick={() => patch({ rentPayoutMethod: id })}
                 className={`flex h-16 flex-col items-center justify-center gap-1 rounded-xl border text-xs font-semibold transition ${
                   selected
-                    ? 'border-zinc-950 bg-zinc-950 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                    ? 'border-[#5B21B6] bg-violet-50 text-violet-900 ring-2 ring-violet-500/20 dark:border-violet-400 dark:bg-violet-500/15 dark:text-white'
                     : 'border-zinc-200 text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:text-zinc-200'
                 }`}
               >

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Filter, Search, ShieldCheck, UserCheck, Users, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import type { UserProfile } from '../../App';
 import type { SuperAdminAccountOption } from '../../lib/api';
 import { useSuperAdminAccounts } from '../../lib/queries';
@@ -107,41 +108,36 @@ export function SuperAdminAccountFilterBar({
           </span>
 
           {/* Quick toggle for "All accounts" (platform-wide aggregate) */}
-          <button
+          <Button
             type="button"
+            variant={selectedIds.length === 0 ? 'default' : 'outline'}
+            size="sm"
             onClick={() => onChange([])}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
-              selectedIds.length === 0
-                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
-                : 'border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 dark:border-white/12 dark:bg-[#181922] dark:text-slate-200 dark:hover:bg-white/5'
-            }`}
           >
             All accounts
-          </button>
+          </Button>
 
           {/* Quick toggle for "My own account" */}
-          <button
+          <Button
             type="button"
+            variant={includesMe ? 'default' : 'outline'}
+            size="sm"
             onClick={toggleMyAccount}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
-              includesMe
-                ? 'bg-[#5B21B6] text-white hover:bg-[#4C1D95]'
-                : 'border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 dark:border-white/12 dark:bg-[#181922] dark:text-slate-200 dark:hover:bg-white/5'
-            }`}
           >
-            <UserCheck className="h-3.5 w-3.5" />
+            <UserCheck />
             My account
-          </button>
+          </Button>
 
           {/* Multi-account dropdown selector */}
           <div className="relative" ref={containerRef}>
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-2.5 text-xs font-semibold text-[#1C2B33] shadow-2xs transition hover:border-[#98A2B3] hover:bg-[#F7F8FA] dark:border-white/12 dark:bg-[#16191D] dark:text-slate-200 dark:hover:bg-white/5"
             >
-              <Users className="h-3.5 w-3.5 text-[#5F6C7B]" />
+              <Users className="text-[#5F6C7B]" />
               <span>
                 {selectedIds.length === 0
                   ? 'Filter accounts…'
@@ -149,8 +145,8 @@ export function SuperAdminAccountFilterBar({
                     ? labelFor(selectedIds[0])
                     : `${selectedIds.length} accounts selected`}
               </span>
-              <ChevronDown className={`h-3.5 w-3.5 text-[#8A94A6] transition-transform ${open ? 'rotate-180' : ''}`} />
-            </button>
+              <ChevronDown className={`text-[#8A94A6] transition-transform ${open ? 'rotate-180' : ''}`} />
+            </Button>
 
             {open && (
               <div className="absolute left-0 top-10 z-50 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-[#1C2B33]/[0.12] bg-white shadow-[0_16px_40px_rgba(15,23,42,0.18)] dark:border-white/[0.12] dark:bg-[#1A1D21]">
@@ -166,7 +162,7 @@ export function SuperAdminAccountFilterBar({
                       className="h-8.5 w-full rounded-lg border border-[#D5D2E3] bg-[#F8F7FC] pl-8 pr-3 text-xs text-[#161426] placeholder:text-[#8A86A1] outline-none focus:border-violet-600 focus:bg-white dark:border-white/12 dark:bg-[#161722] dark:text-slate-100"
                     />
                   </div>
-                  <div className="mt-2 flex gap-1">
+                  <div className="mt-2 inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]">
                     {(
                       [
                         { id: 'all', label: 'All' },
@@ -179,10 +175,10 @@ export function SuperAdminAccountFilterBar({
                         key={t.id}
                         type="button"
                         onClick={() => setRoleTab(t.id)}
-                        className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                        className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                           roleTab === t.id
-                            ? 'bg-violet-600/12 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300'
-                            : 'text-[#5D5A73] hover:bg-[#F4F3F8] dark:text-slate-400 dark:hover:bg-white/5'
+                            ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
                         }`}
                       >
                         {t.label}
@@ -245,20 +241,23 @@ export function SuperAdminAccountFilterBar({
                 </div>
 
                 <div className="flex items-center justify-between border-t border-[#221844]/[0.08] bg-[#F8F7FC] px-3 py-2 text-[11px] dark:border-white/[0.08] dark:bg-[#161722]">
-                  <button
+                  <Button
                     type="button"
+                    variant="link"
+                    size="xs"
                     onClick={() => onChange([profile.uid])}
-                    className="font-semibold text-violet-700 hover:text-violet-800 dark:text-violet-400"
+                    className="h-auto px-0"
                   >
                     Only my account
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => onChange([])}
-                    className="font-medium text-[#5D5A73] hover:text-[#161426] dark:text-slate-400 dark:hover:text-white"
                   >
                     Clear selection
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
@@ -266,13 +265,14 @@ export function SuperAdminAccountFilterBar({
         </div>
 
         {selectedIds.length > 0 && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={() => onChange([])}
-            className="text-xs font-medium text-[#5D5A73] transition hover:text-[#161426] dark:text-slate-400 dark:hover:text-white"
           >
             Clear filter
-          </button>
+          </Button>
         )}
       </div>
 
@@ -285,14 +285,16 @@ export function SuperAdminAccountFilterBar({
               className="inline-flex items-center gap-1.5 rounded-full bg-violet-600/[0.10] py-0.5 pl-2.5 pr-1.5 text-xs font-medium text-violet-900 dark:bg-violet-500/20 dark:text-violet-200"
             >
               <span className="max-w-[14rem] truncate">{labelFor(uid)}</span>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 onClick={() => toggleId(uid)}
                 aria-label={`Remove ${labelFor(uid)}`}
-                className="flex h-4 w-4 items-center justify-center rounded-full text-violet-700 transition hover:bg-violet-600/15 dark:text-violet-300"
+                className="size-4 rounded-full text-violet-700 hover:bg-violet-600/15 hover:text-violet-900 dark:text-violet-300 dark:hover:text-violet-100"
               >
-                <X className="h-3 w-3" />
-              </button>
+                <X />
+              </Button>
             </span>
           ))}
         </div>
@@ -333,14 +335,14 @@ export function SuperAdminAccountGate({ profile, pageLabel, onSelectIds }: Super
       </p>
 
       <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-        <button
+        <Button
           type="button"
+          size="lg"
           onClick={() => onSelectIds([profile.uid])}
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#5B21B6] px-5 text-xs font-semibold text-white transition hover:bg-[#4C1D95]"
         >
-          <UserCheck className="h-4 w-4" />
+          <UserCheck />
           View my own account
-        </button>
+        </Button>
       </div>
 
       {suggestedAccounts.length > 0 && (
@@ -350,18 +352,19 @@ export function SuperAdminAccountGate({ profile, pageLabel, onSelectIds }: Super
           </p>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
             {suggestedAccounts.map((acc) => (
-              <button
+              <Button
                 key={acc.uid}
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => onSelectIds([acc.uid])}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#221844]/[0.09] bg-[#F8F7FC] px-3 py-1.5 text-xs font-medium text-[#161426] transition hover:border-violet-500/40 hover:bg-violet-50 hover:text-violet-800 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-200 dark:hover:border-violet-400/40"
               >
                 <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-[10px] font-semibold text-[#1C2B33] shadow-2xs dark:bg-white/10 dark:text-white">
                   {(acc.displayName || acc.email).charAt(0).toUpperCase()}
                 </span>
                 <span className="max-w-[10rem] truncate">{acc.displayName || acc.email}</span>
                 <span className="text-[10px] text-[#8A94A6]">{ROLE_LABELS[acc.role] ?? acc.role}</span>
-              </button>
+              </Button>
             ))}
           </div>
         </div>

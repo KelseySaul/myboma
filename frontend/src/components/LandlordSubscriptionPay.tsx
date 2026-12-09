@@ -68,25 +68,28 @@ export function CheckoutButtons({
   const options = useCheckoutOptions();
   return (
     <div className="space-y-2.5">
-      <button
+      <Button
         type="button"
+        size="lg"
         disabled={Boolean(paying)}
         onClick={() => onPay('pesapal')}
-        className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 text-[15px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-zinc-950"
+        className="w-full"
       >
-        {paying === 'pesapal' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
+        {paying === 'pesapal' ? <Loader2 className="animate-spin" /> : <Lock />}
         {label}
-      </button>
+      </Button>
       {options.paystack && (
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="lg"
           disabled={Boolean(paying)}
           onClick={() => onPay('paystack')}
-          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white text-sm font-semibold text-zinc-900 transition hover:border-zinc-500 disabled:opacity-60 dark:border-zinc-600 dark:bg-zinc-900 dark:text-white"
+          className="w-full"
         >
-          {paying === 'paystack' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
+          {paying === 'paystack' ? <Loader2 className="animate-spin" /> : <Lock />}
           Pay with Paystack instead
-        </button>
+        </Button>
       )}
       <p className="text-center text-xs leading-5 text-zinc-500">
         {options.paystack

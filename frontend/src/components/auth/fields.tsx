@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 
 /** Shared input styling for the sign-in, sign-up, invite and reset forms. */
 export const inputClass = (invalid = false) =>
@@ -63,14 +64,16 @@ export function PasswordInput({ id, value, onChange, autoComplete, invalid = fal
         aria-describedby={invalid ? `${id}-error` : undefined}
         className={`${inputClass(invalid)} pr-12`}
       />
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-lg"
         onClick={() => setVisible((current) => !current)}
         aria-label={visible ? 'Hide password' : 'Show password'}
-        className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-500 transition hover:text-zinc-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950/20 dark:hover:text-white"
+        className="absolute right-1 top-1/2 -translate-y-1/2 active:-translate-y-1/2"
       >
-        {visible ? <EyeOff className="h-[18px] w-[18px]" /> : <Eye className="h-[18px] w-[18px]" />}
-      </button>
+        {visible ? <EyeOff className="size-[18px]" /> : <Eye className="size-[18px]" />}
+      </Button>
     </div>
   );
 }
@@ -85,16 +88,17 @@ interface SubmitButtonProps {
 
 export function SubmitButton({ loading, children, disabled = false, type = 'submit', onClick }: SubmitButtonProps) {
   return (
-    <button
+    <Button
       type={type}
+      size="lg"
       onClick={onClick}
       disabled={loading || disabled}
       aria-busy={loading || undefined}
-      className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 px-5 text-[15px] font-semibold text-white transition hover:bg-zinc-800 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+      className="h-12 w-full"
     >
-      {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+      {loading && <Loader2 className="animate-spin" />}
       {children}
-    </button>
+    </Button>
   );
 }
 

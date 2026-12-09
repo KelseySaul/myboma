@@ -10,6 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { IconTile } from '@/components/ui/icon-tile';
 import type { UserProfile, UserRole } from '../App';
 import { setActingAs } from '../lib/api';
 import { authClient } from '../lib/auth-client';
@@ -58,7 +59,7 @@ interface AccountMenuProps {
 }
 
 const itemClass =
-  'flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-zinc-700 transition-colors hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800';
+  'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-zinc-700 transition-colors hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800';
 
 /** The signed-in account menu: who you are, "View as" for admins, settings, tour and sign out. */
 export default function AccountMenu({
@@ -118,7 +119,7 @@ export default function AccountMenu({
         <DropdownMenuGroup>
           {setActiveTab && currentRole !== 'hunter' && (
             <DropdownMenuItem onClick={() => setActiveTab(notificationsTab)} className={itemClass}>
-              <Bell className="h-4 w-4 text-zinc-400" />
+              <IconTile icon={Bell} tone="notifications" size="sm" />
               <span className="flex-1">Notifications</span>
               {unreadCount > 0 && (
                 <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-zinc-950 px-1.5 text-[11px] font-semibold text-white dark:bg-white dark:text-zinc-950">
@@ -129,13 +130,13 @@ export default function AccountMenu({
           )}
           {setActiveTab && (
             <DropdownMenuItem onClick={() => setActiveTab('settings')} className={itemClass}>
-              <Settings className="h-4 w-4 text-zinc-400" />
+              <IconTile icon={Settings} tone="settings" size="sm" />
               Settings
             </DropdownMenuItem>
           )}
           {onHelpClick && (
             <DropdownMenuItem onClick={onHelpClick} className={itemClass}>
-              <Compass className="h-4 w-4 text-zinc-400" />
+              <IconTile icon={Compass} tone="help" size="sm" />
               Show me around
             </DropdownMenuItem>
           )}
@@ -143,7 +144,7 @@ export default function AccountMenu({
 
         <DropdownMenuSeparator className="my-1 bg-zinc-100 dark:bg-zinc-800" />
         <DropdownMenuItem onClick={signOut} className={itemClass}>
-          <LogOut className="h-4 w-4 text-zinc-400" />
+          <IconTile icon={LogOut} tone="danger" size="sm" />
           Sign out
         </DropdownMenuItem>
       </DropdownMenuContent>

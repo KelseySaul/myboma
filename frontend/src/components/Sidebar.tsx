@@ -1,29 +1,8 @@
 import { useState } from 'react';
-import {
-  BedDouble,
-  Bell,
-  Bookmark,
-  Building2,
-  ChevronRight,
-  ClipboardList,
-  Globe,
-  Heart,
-  Home,
-  Layers,
-  LayoutGrid,
-  Mail,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
-  Sparkles,
-  TrendingUp,
-  UserCheck,
-  Users,
-  Wallet,
-  Wrench,
-  Gauge,
-  type LucideIcon,
-} from 'lucide-react';
+import { ChevronRight, Lock, PanelLeftClose, PanelLeftOpen, Search, Sparkles } from 'lucide-react';
+import { IconTile } from '@/components/ui/icon-tile';
+import { navMeta } from './navMeta';
+import { isDemoLockedTab } from './DemoLockedPage';
 import type { UserProfile, UserRole } from '../App';
 import { getSubscriptionFeatures, type DynamicSubscriptionPlan } from '../../../shared/landlordSubscription';
 import { tenantConfig } from '../config/tenant';
@@ -46,10 +25,10 @@ interface SidebarProps {
   brand?: PlatformBranding | null;
 }
 
+/** Icon and colour come from navMeta, so each tab looks the same here and on mobile. */
 interface NavItem {
   id: string;
   label: string;
-  icon: LucideIcon;
 }
 
 interface NavSection {
@@ -63,7 +42,7 @@ function getRoleNavSections(
   profile?: UserProfile,
   livePlans?: DynamicSubscriptionPlan[],
 ): NavSection[] {
-  const overviewItem: NavItem = { id: 'dashboard', label: 'Overview', icon: LayoutGrid };
+  const overviewItem: NavItem = { id: 'dashboard', label: 'Overview' };
 
   switch (role) {
     case 'landlord': {
@@ -76,23 +55,23 @@ function getRoleNavSections(
         {
           title: 'Portfolio',
           items: [
-            { id: 'properties', label: 'Properties & units', icon: Building2 },
+            { id: 'properties', label: 'Properties & units' },
           ],
         },
         {
           title: 'People',
           items: [
-            { id: 'tenants', label: 'Tenants', icon: Users },
-            { id: 'caretakers', label: 'Caretakers & reports', icon: UserCheck },
-            { id: 'pending', label: 'Pending invites', icon: Mail },
+            { id: 'tenants', label: 'Tenants' },
+            { id: 'caretakers', label: 'Caretakers & reports' },
+            { id: 'pending', label: 'Pending invites' },
           ],
         },
         {
           title: 'Finance & operations',
           items: [
-            { id: 'finances', label: 'Rent & payments', icon: Wallet },
-            ...(features.maintenanceHub ? [{ id: 'maintenance', label: 'Maintenance', icon: Wrench }] : []),
-            { id: 'automations', label: 'Notifications', icon: Bell },
+            { id: 'finances', label: 'Rent & payments' },
+            ...(features.maintenanceHub ? [{ id: 'maintenance', label: 'Maintenance' }] : []),
+            { id: 'automations', label: 'Notifications' },
           ],
         },
       ];
@@ -106,15 +85,15 @@ function getRoleNavSections(
         {
           title: 'Field work',
           items: [
-            { id: 'repairs', label: 'Repairs & issues', icon: Wrench },
-            { id: 'reports', label: 'Reports to landlord', icon: ClipboardList },
-            { id: 'meters', label: 'Meter readings', icon: Gauge },
+            { id: 'repairs', label: 'Repairs & issues' },
+            { id: 'reports', label: 'Reports to landlord' },
+            { id: 'meters', label: 'Meter readings' },
           ],
         },
         {
           title: 'Updates',
           items: [
-            { id: 'automations', label: 'Notifications', icon: Bell },
+            { id: 'automations', label: 'Notifications' },
           ],
         },
       ];
@@ -123,17 +102,17 @@ function getRoleNavSections(
         {
           title: 'Explore',
           items: [
-            { id: 'all', label: 'All listings', icon: Home },
-            { id: 'residential', label: 'Homes', icon: Building2 },
-            { id: 'commercial', label: 'Commercial', icon: Building2 },
-            { id: 'bnb', label: 'Short stays', icon: BedDouble },
+            { id: 'all', label: 'All listings' },
+            { id: 'residential', label: 'Homes' },
+            { id: 'commercial', label: 'Commercial' },
+            { id: 'bnb', label: 'Short stays' },
           ],
         },
         {
           title: 'My lists',
           items: [
-            { id: 'saved', label: 'Saved for later', icon: Bookmark },
-            { id: 'liked', label: 'Liked homes', icon: Heart },
+            { id: 'saved', label: 'Saved for later' },
+            { id: 'liked', label: 'Liked homes' },
           ],
         },
       ];
@@ -147,19 +126,19 @@ function getRoleNavSections(
         {
           title: isAgencyManager ? 'Clients & portfolio' : 'Accounts & portfolio',
           items: [
-            { id: 'registered', label: isAgencyManager ? 'Landlords & users' : 'Users', icon: Users },
-            { id: 'properties', label: 'Properties & buildings', icon: Building2 },
-            { id: 'pending', label: 'Pending invites', icon: Mail },
+            { id: 'registered', label: isAgencyManager ? 'Landlords & users' : 'Users' },
+            { id: 'properties', label: 'Properties & buildings' },
+            { id: 'pending', label: 'Pending invites' },
           ],
         },
         {
           title: 'Rent & operations',
           items: [
-            { id: 'finances', label: 'Rent & payments', icon: Wallet },
-            { id: 'tenants', label: 'Tenants', icon: UserCheck },
-            { id: 'caretakers', label: 'Caretakers & reports', icon: Users },
-            { id: 'maintenance', label: 'Maintenance', icon: Wrench },
-            { id: 'automations', label: 'Notifications', icon: Bell },
+            { id: 'finances', label: 'Rent & payments' },
+            { id: 'tenants', label: 'Tenants' },
+            { id: 'caretakers', label: 'Caretakers & reports' },
+            { id: 'maintenance', label: 'Maintenance' },
+            { id: 'automations', label: 'Notifications' },
           ],
         },
         ...(isSuperAdmin
@@ -167,10 +146,10 @@ function getRoleNavSections(
               {
                 title: 'Platform governance',
                 items: [
-                  { id: 'revenue', label: 'Revenue & accounts', icon: TrendingUp },
-                  { id: 'plans', label: 'Plans & pricing', icon: Layers },
-                  { id: 'platforms', label: 'Platforms', icon: Globe },
-                  { id: 'audit', label: 'Activity log', icon: ClipboardList },
+                  { id: 'revenue', label: 'Revenue & accounts' },
+                  { id: 'plans', label: 'Plans & pricing' },
+                  { id: 'platforms', label: 'Platforms' },
+                  { id: 'audit', label: 'Activity log' },
                 ],
               },
             ]
@@ -182,15 +161,15 @@ function getRoleNavSections(
         {
           title: 'My home',
           items: [
-            { id: 'dashboard', label: 'Home', icon: Home },
-            { id: 'finances', label: 'Rent & payments', icon: Wallet },
+            { id: 'dashboard', label: 'Home' },
+            { id: 'finances', label: 'Rent & payments' },
           ],
         },
         {
           title: 'Support & alerts',
           items: [
-            { id: 'maintenance', label: 'Repairs', icon: Wrench },
-            { id: 'notices', label: 'Notices', icon: Bell },
+            { id: 'maintenance', label: 'Repairs' },
+            { id: 'notices', label: 'Notices' },
           ],
         },
       ];
@@ -241,9 +220,10 @@ export default function Sidebar({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const NavButton = ({ id, label, icon: Icon }: NavItem) => {
+  const NavButton = ({ id, label }: NavItem) => {
     const isActive = (activeTab || 'dashboard') === id;
     const hasUnread = unreadCount > 0 && (id === 'automations' || id === 'notices');
+    const meta = navMeta(id, currentRole);
 
     return (
       <button
@@ -251,30 +231,24 @@ export default function Sidebar({
         data-tour={`nav-${id}`}
         onClick={() => handleNavClick(id)}
         title={collapsed ? label : undefined}
-        className={`group relative flex w-full items-center rounded-lg py-2 text-left transition-colors duration-150 ${
-          collapsed ? 'justify-center px-2' : 'gap-2.5 px-2.5'
+        aria-current={isActive ? 'page' : undefined}
+        className={`group relative flex w-full items-center rounded-xl py-1.5 text-left transition-colors duration-150 ${
+          collapsed ? 'justify-center px-1.5' : 'gap-3 px-2'
         } ${
           isActive
             ? 'bg-violet-600/[0.09] font-semibold text-violet-800 dark:bg-violet-500/15 dark:text-violet-300'
-            : 'font-medium text-[#5D5A73] hover:bg-violet-600/[0.05] hover:text-[#161426] dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-slate-100'
+            : 'font-medium text-[#3F3C52] hover:bg-violet-600/[0.05] hover:text-[#161426] dark:text-slate-300 dark:hover:bg-white/[0.05] dark:hover:text-slate-100'
         }`}
       >
-        {isActive && !collapsed && (
-          <span
-            aria-hidden
-            className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#5B21B6] dark:bg-violet-400"
+        <span className="relative shrink-0">
+          <IconTile
+            icon={meta.icon}
+            tone={meta.tone}
+            size={collapsed ? 'md' : 'sm'}
+            className={isActive ? 'ring-2 ring-violet-500/30 ring-offset-1 dark:ring-offset-[#1A1D21]' : undefined}
           />
-        )}
-        <span
-          className={`relative flex h-6 w-6 shrink-0 items-center justify-center ${
-            isActive
-              ? 'text-[#5B21B6] dark:text-violet-400'
-              : 'text-[#6B6785] group-hover:text-[#161426] dark:text-slate-400 dark:group-hover:text-slate-200'
-          }`}
-        >
-          <Icon className="h-[18px] w-[18px]" strokeWidth={isActive ? 2.2 : 1.75} />
           {hasUnread && collapsed && (
-            <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#5B21B6] ring-2 ring-white dark:ring-[#181922]" />
+            <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-red-500 ring-2 ring-white dark:ring-[#1A1D21]" />
           )}
         </span>
         <span className={collapsed ? 'sr-only' : 'flex-1 truncate text-[13.5px] leading-tight'}>{label}</span>
@@ -285,6 +259,9 @@ export default function Sidebar({
           >
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
+        )}
+        {profile.isDemo && isDemoLockedTab(id) && !collapsed && (
+          <Lock className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-label="Locked in the demo" />
         )}
       </button>
     );

@@ -1230,9 +1230,8 @@ export default function AdminDashboard({
 
                     <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2.5">
                       <Button
-                        variant="ghost"
+                        variant="outline"
                         size="sm"
-                        className="rounded-xl font-semibold text-xs cursor-pointer"
                         onClick={() => setIsAddPlatformOpen(false)}
                         disabled={isProvisioning}
                       >
@@ -1240,7 +1239,6 @@ export default function AdminDashboard({
                       </Button>
                       <Button
                         size="sm"
-                        className="rounded-xl font-bold text-xs cursor-pointer"
                         onClick={async () => {
                           setIsProvisioning(true);
                           try {
@@ -1253,7 +1251,7 @@ export default function AdminDashboard({
                       >
                         {isProvisioning ? (
                           <>
-                            <FontAwesomeIcon icon={faSpinner} className="animate-spin mr-1.5 h-3 w-3" />
+                            <FontAwesomeIcon icon={faSpinner} className="animate-spin" />
                             Creating…
                           </>
                         ) : (
@@ -1292,8 +1290,8 @@ export default function AdminDashboard({
                             </span>
                             <Button
                               variant="outline"
-                              size="sm"
-                              className="h-7 text-[11px] font-semibold shrink-0 cursor-pointer"
+                              size="xs"
+                              className="shrink-0"
                               onClick={() => {
                                 navigator.clipboard.writeText(`${window.location.origin}/p/${provisionedPlatform?.slug}`);
                                 toast.success('Link copied');
@@ -1317,7 +1315,8 @@ export default function AdminDashboard({
                       </div>
 
                       <Button
-                        className="w-full h-10 font-bold text-xs cursor-pointer"
+                        size="lg"
+                        className="w-full"
                         onClick={() => setProvisionedPlatform(null)}
                       >
                         Done
@@ -1331,10 +1330,10 @@ export default function AdminDashboard({
             <Button
               variant="ghost"
               size="sm"
-              className="hidden gap-1.5 text-zinc-500 hover:text-zinc-950 sm:inline-flex"
+              className="hidden sm:inline-flex"
               onClick={() => setIsProfileOpen(true)}
             >
-              <User className="h-3.5 w-3.5" />
+              <User />
               Profile
             </Button>
           </div>
@@ -1418,8 +1417,8 @@ export default function AdminDashboard({
                   <div className="flex items-center gap-2">
                     <Dialog open={isInviteUserOpen} onOpenChange={setIsInviteUserOpen}>
                       <DialogTrigger render={
-                        <Button data-tour="admin-invite-btn" size="sm" className="rounded-xl font-bold text-xs gap-1.5 cursor-pointer">
-                          <FontAwesomeIcon icon={faPlus} className="h-3 w-3" />
+                        <Button data-tour="admin-invite-btn" size="sm">
+                          <FontAwesomeIcon icon={faPlus} />
                           {profile.isSuperAdmin ? 'Invite User' : 'Invite Landlord / User'}
                         </Button>
                       } />
@@ -1573,8 +1572,8 @@ export default function AdminDashboard({
                           )}
                         </div>
                         <div className="px-6 py-3.5 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">
-                          <Button variant="ghost" size="sm" className="font-semibold text-xs rounded-xl" onClick={() => setIsInviteUserOpen(false)}>Cancel</Button>
-                          <Button size="sm" className="font-bold text-xs rounded-xl" onClick={handleInviteUser} disabled={busyAction !== null}>Send Invitation</Button>
+                          <Button variant="outline" size="sm" onClick={() => setIsInviteUserOpen(false)}>Cancel</Button>
+                          <Button size="sm" onClick={handleInviteUser} disabled={busyAction !== null}>Send Invitation</Button>
                         </div>
                       </DialogContent>
                     </Dialog>
@@ -1607,14 +1606,14 @@ export default function AdminDashboard({
                           </div>
                         </div>
                         <div className="px-6 py-3.5 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">
-                          <Button variant="ghost" size="sm" className="font-semibold text-xs rounded-xl" onClick={() => setIsUpdateRoleOpen(false)}>Cancel</Button>
-                          <Button size="sm" className="font-bold text-xs rounded-xl" onClick={handleUpdateRole} disabled={busyAction !== null}>Save Role</Button>
+                          <Button variant="outline" size="sm" onClick={() => setIsUpdateRoleOpen(false)}>Cancel</Button>
+                          <Button size="sm" onClick={handleUpdateRole} disabled={busyAction !== null}>Save Role</Button>
                         </div>
                       </DialogContent>
                     </Dialog>
 
-                    <Button variant="outline" size="sm" className="rounded-xl font-semibold text-xs" onClick={handleBulkExportUsers}>
-                      <FontAwesomeIcon icon={faDownload} className="mr-1.5 h-3 w-3 text-slate-400" />
+                    <Button variant="outline" size="sm" onClick={handleBulkExportUsers}>
+                      <FontAwesomeIcon icon={faDownload} className="text-zinc-400" />
                       Export CSV
                     </Button>
                   </div>
@@ -1626,9 +1625,9 @@ export default function AdminDashboard({
                 <div className="flex items-center gap-3 bg-slate-50 dark:bg-slate-800/60 p-3 mx-4 my-3 rounded-xl border border-slate-200/80 dark:border-slate-700">
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">{selectedUserIds.length} users selected</span>
                   <div className="flex gap-2">
-                    <Button size="sm" variant="outline" onClick={handleBulkExportUsers} className="h-7 text-xs font-semibold">Export</Button>
-                    <Button size="sm" variant="outline" onClick={handleBulkPauseUsers} disabled={busyAction !== null} className="h-7 text-xs font-semibold text-amber-700">Pause / Resume</Button>
-                    <Button size="sm" variant="outline" onClick={handleBulkDeleteUsers} disabled={busyAction !== null} className="h-7 text-xs font-semibold text-rose-600 border-rose-200">Delete</Button>
+                    <Button size="xs" variant="outline" onClick={handleBulkExportUsers}>Export</Button>
+                    <Button size="xs" variant="outline" onClick={handleBulkPauseUsers} disabled={busyAction !== null}>Pause / Resume</Button>
+                    <Button size="xs" variant="destructive" onClick={handleBulkDeleteUsers} disabled={busyAction !== null}>Delete</Button>
                   </div>
                 </div>
               )}
@@ -1698,8 +1697,8 @@ export default function AdminDashboard({
                           ) : (
                             <DropdownMenu>
                               <DropdownMenuTrigger render={
-                                <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer">
-                                  <FontAwesomeIcon icon={faEllipsisVertical} className="h-3.5 w-3.5" />
+                                <Button variant="ghost" size="icon-sm" aria-label="User actions">
+                                  <FontAwesomeIcon icon={faEllipsisVertical} />
                                 </Button>
                               } />
                               <DropdownMenuContent align="end" className="w-48 rounded-xl p-1 shadow-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -1857,21 +1856,19 @@ export default function AdminDashboard({
                                     <Button
                                       variant="outline"
                                       size="sm"
-                                      className="h-8 rounded-lg text-xs font-semibold"
                                       disabled={resendingEmail === inv.email || cancellingInviteEmail === inv.email}
                                       onClick={() => handleResendInvite(inv.email)}
                                     >
-                                      {resendingEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="h-3 w-3 animate-spin" /> : <><span className="sm:hidden">Resend</span><span className="hidden sm:inline">Resend invite</span></>}
+                                      {resendingEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="animate-spin" /> : <><span className="sm:hidden">Resend</span><span className="hidden sm:inline">Resend invite</span></>}
                                     </Button>
                                     <Button
-                                      variant="ghost"
+                                      variant="destructive"
                                       size="sm"
-                                      className="h-8 rounded-lg px-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/30"
                                       disabled={resendingEmail === inv.email || cancellingInviteEmail === inv.email}
                                       onClick={() => handleCancelPendingInvite(inv.email)}
                                       title="Cancel invite"
                                     >
-                                      {cancellingInviteEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="h-3 w-3 animate-spin" /> : 'Cancel'}
+                                      {cancellingInviteEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="animate-spin" /> : 'Cancel'}
                                     </Button>
                                   </div>
                                 </TableCell>
@@ -1915,7 +1912,7 @@ export default function AdminDashboard({
             <CardHeader className="border-b border-[#1C2B33]/[0.07] px-4 py-3.5 dark:border-white/[0.07] sm:px-5">
               <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
                 {/* Status filter pills (Ads Manager style) */}
-                <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter properties by status">
+                <div className="inline-flex flex-wrap self-start rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]" role="tablist" aria-label="Filter properties by status">
                   {(
                     [
                       { id: 'all', label: 'All', count: propertyStatusCounts.all },
@@ -1935,10 +1932,10 @@ export default function AdminDashboard({
                           setAdminPropertyStatusFilter(chip.id);
                           setAdminPropertyPage(1);
                         }}
-                        className={`inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
                           active
-                            ? 'bg-zinc-900 dark:bg-zinc-700 text-white shadow-xs '
-                            : 'text-[#5D5A73] hover:bg-[#F4F3F8] hover:text-[#161426] dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
+                            ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
                         }`}
                       >
                         {chip.label}
@@ -1961,8 +1958,8 @@ export default function AdminDashboard({
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Dialog open={isBulkAddOpen} onOpenChange={setIsBulkAddOpen}>
-                      <DialogTrigger render={<Button variant="outline" size="sm" className="gap-1.5" />}>
-                        <Layers className="h-3.5 w-3.5 text-[#5F6C7B]" />
+                      <DialogTrigger render={<Button variant="outline" size="sm" />}>
+                        <Layers className="text-[#5F6C7B]" />
                         <span className="sm:hidden">Bulk</span><span className="hidden sm:inline">Bulk add</span>
                       </DialogTrigger>
                       <DialogContent className="sm:max-w-[640px] p-0 gap-0 overflow-hidden flex flex-col max-h-[90vh]">
@@ -2043,14 +2040,14 @@ export default function AdminDashboard({
                           </div>
                         </div>
                         <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
-                          <Button variant="ghost" size="sm" onClick={() => setIsBulkAddOpen(false)}>Cancel</Button>
+                          <Button variant="outline" size="sm" onClick={() => setIsBulkAddOpen(false)}>Cancel</Button>
                           <Button size="sm" onClick={handleBulkAddProperties} disabled={busyAction !== null}>Generate {bulkAddForm.count} units</Button>
                         </div>
                       </DialogContent>
                     </Dialog>
 
                     <Dialog open={isAddBuildingOpen} onOpenChange={setIsAddBuildingOpen}>
-                      <DialogTrigger render={<Button variant="outline" size="sm" className="gap-1.5" />}>
+                      <DialogTrigger render={<Button variant="outline" size="sm" />}>
                         <Building2 className="h-3.5 w-3.5 text-[#5F6C7B]" />
                         Building
                       </DialogTrigger>
@@ -2089,7 +2086,7 @@ export default function AdminDashboard({
                           </div>
                         </div>
                         <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
-                          <Button variant="ghost" size="sm" onClick={() => setIsAddBuildingOpen(false)}>Cancel</Button>
+                          <Button variant="outline" size="sm" onClick={() => setIsAddBuildingOpen(false)}>Cancel</Button>
                           <Button size="sm" onClick={handleAddBuilding} disabled={busyAction !== null}>Add building</Button>
                         </div>
                       </DialogContent>
@@ -2117,7 +2114,7 @@ export default function AdminDashboard({
                           />
                         </div>
                         <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
-                          <Button variant="ghost" size="sm" onClick={() => setIsEditBuildingOpen(false)}>Cancel</Button>
+                          <Button variant="outline" size="sm" onClick={() => setIsEditBuildingOpen(false)}>Cancel</Button>
                           <Button size="sm" onClick={handleUpdateBuilding} disabled={busyAction !== null}>Save changes</Button>
                         </div>
                       </DialogContent>
@@ -2125,8 +2122,8 @@ export default function AdminDashboard({
 
                     {/* Meta-Grade Add New Property Dialog */}
                     <Dialog open={isAddPropertyOpen} onOpenChange={setIsAddPropertyOpen}>
-                      <DialogTrigger render={<Button size="sm" className="gap-1.5" />}>
-                        <Plus className="h-3.5 w-3.5" />
+                      <DialogTrigger render={<Button size="sm" />}>
+                        <Plus />
                         <span className="sm:hidden">Add</span><span className="hidden sm:inline">Add property</span>
                       </DialogTrigger>
                       <DialogContent className="sm:max-w-[520px] p-0 gap-0 overflow-hidden flex flex-col max-h-[90vh]">
@@ -2163,7 +2160,7 @@ export default function AdminDashboard({
                                     onClick={() => setPropertyForm({ ...propertyForm, type: opt.id })}
                                     className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
                                       selected
-                                        ? 'border-violet-600 bg-violet-600/[0.09] text-violet-800 dark:border-violet-400 dark:bg-violet-500/15 dark:text-violet-300'
+                                        ? 'border-[#5B21B6] ring-2 ring-violet-500/20 text-violet-800 dark:border-violet-400 dark:text-violet-300'
                                         : 'border-[#D5D2E3] bg-white text-[#5D5A73] hover:bg-[#F8F7FC] hover:text-[#161426] dark:border-white/12 dark:bg-[#161722] dark:text-slate-400'
                                     }`}
                                   >
@@ -2292,7 +2289,7 @@ export default function AdminDashboard({
                         </div>
 
                         <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex items-center justify-end gap-2">
-                          <Button variant="ghost" size="sm" onClick={() => setIsAddPropertyOpen(false)}>Cancel</Button>
+                          <Button variant="outline" size="sm" onClick={() => setIsAddPropertyOpen(false)}>Cancel</Button>
                           <Button size="sm" onClick={handleAddProperty} disabled={busyAction !== null || isUploading}>
                             Add property
                           </Button>
@@ -2424,15 +2421,15 @@ export default function AdminDashboard({
                               variant="ghost"
                               size="icon-sm"
                               title="Edit property"
+                              aria-label="Edit property"
                               onClick={() => { setEditingProperty(p); setIsEditPropertyOpen(true); }}
-                              className="text-[#8A94A6] hover:text-[#1C2B33]"
                             >
-                              <Pencil className="h-3.5 w-3.5" />
+                              <Pencil />
                             </Button>
                             <DropdownMenu>
                               <DropdownMenuTrigger render={
-                                <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${p.title}`} className="text-[#8A94A6] hover:text-[#1C2B33]">
-                                  <MoreHorizontal className="h-4 w-4" />
+                                <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${p.title}`}>
+                                  <MoreHorizontal />
                                 </Button>
                               } />
                               <DropdownMenuContent align="end" className="w-44 rounded-lg border border-[#1C2B33]/[0.10] bg-white p-1 shadow-lg dark:border-white/[0.10] dark:bg-[#1A1D21]">
@@ -2521,6 +2518,7 @@ export default function AdminDashboard({
                               variant="ghost"
                               size="icon-sm"
                               title="Edit building"
+                              aria-label="Edit building"
                               onClick={() => {
                                 setEditBuildingForm({
                                   id: b.id,
@@ -2531,18 +2529,18 @@ export default function AdminDashboard({
                                 });
                                 setIsEditBuildingOpen(true);
                               }}
-                              className="text-[#8A94A6] hover:text-[#1C2B33]"
                             >
-                              <Pencil className="h-3.5 w-3.5" />
+                              <Pencil />
                             </Button>
                             <Button
                               variant="ghost"
                               size="icon-sm"
                               title="Delete building"
+                              aria-label="Delete building"
                               onClick={() => handleDeleteBuilding(b.id)}
-                              className="text-[#8A94A6] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
+                              className="hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-red-300"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 />
                             </Button>
                           </div>
                         </TableCell>
@@ -2589,9 +2587,8 @@ export default function AdminDashboard({
                   variant="outline"
                   size="sm"
                   onClick={() => setIsAddPlatformOpen(true)}
-                  className="h-8 gap-1.5 rounded-xl text-xs font-semibold"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus />
                   Add platform
                 </Button>
                 <Button
@@ -2602,9 +2599,8 @@ export default function AdminDashboard({
                     setWhitelabelClient(null);
                     setWhitelabelOpen(true);
                   }}
-                  className="h-8 gap-1.5 rounded-xl bg-violet-700 text-xs font-semibold text-white hover:bg-violet-800"
                 >
-                  <Palette className="h-3.5 w-3.5" />
+                  <Palette />
                   Whitelabel a client
                 </Button>
               </div>
@@ -2678,34 +2674,31 @@ export default function AdminDashboard({
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                           <Button
                             variant="outline"
-                            size="sm"
-                            className="h-7 gap-1 text-xs font-semibold rounded-lg"
+                            size="xs"
                             onClick={() => {
                               navigator.clipboard.writeText(`${window.location.origin}/p/${plat.slug}`);
                               toast.success(`Copied /p/${plat.slug} link`);
                             }}
                             title="Copy platform link"
                           >
-                            <Copy className="h-3 w-3" />
+                            <Copy />
                             <span className="hidden md:inline">Copy URL</span>
                           </Button>
                           <Button
                             variant="outline"
-                            size="sm"
-                            className="h-7 gap-1 text-xs font-semibold rounded-lg"
+                            size="xs"
                             onClick={() => {
                               setWhitelabelPlatform(plat);
                               setWhitelabelClient(null);
                               setWhitelabelOpen(true);
                             }}
                           >
-                            <Palette className="h-3 w-3" />
+                            <Palette />
                             Branding
                           </Button>
                           <Button
                             variant="outline"
-                            size="sm"
-                            className="h-7 text-xs font-semibold rounded-lg"
+                            size="xs"
                             onClick={() => togglePlatformStatus(plat.id, plat.status, plat.name)}
                           >
                             {plat.status === 'active' ? 'Suspend' : 'Activate'}
@@ -2777,8 +2770,8 @@ export default function AdminDashboard({
                     </select>
                   </div>
 
-                  <Button variant="outline" size="sm" className="gap-1.5 rounded-xl h-9 text-xs font-semibold" onClick={exportAuditCSV}>
-                    <FontAwesomeIcon icon={faDownload} className="h-3 w-3 text-slate-400" />
+                  <Button variant="outline" size="sm" onClick={exportAuditCSV}>
+                    <FontAwesomeIcon icon={faDownload} className="text-zinc-400" />
                     Export CSV
                   </Button>
                 </div>
@@ -3031,16 +3024,15 @@ export default function AdminDashboard({
 
               <div className="flex items-center justify-between gap-2 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] px-5 py-3.5 dark:border-white/[0.08] dark:bg-[#16191D]">
                 <Button
-                  variant="ghost"
+                  variant="destructive"
                   size="sm"
-                  className="text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/30"
                   onClick={() => {
                     const id = p.id;
                     setInspectingProperty(null);
                     handleDeleteProperty(id);
                   }}
                 >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  <Trash2 />
                   Delete
                 </Button>
                 <div className="flex items-center gap-2">
@@ -3108,7 +3100,7 @@ export default function AdminDashboard({
             </div>
           </div>
           <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setIsProfileOpen(false)}>Cancel</Button>
+            <Button variant="outline" size="sm" onClick={() => setIsProfileOpen(false)}>Cancel</Button>
             <Button size="sm" onClick={handleUpdateProfile} disabled={busyAction !== null}>Save changes</Button>
           </div>
         </DialogContent>
@@ -3140,7 +3132,7 @@ export default function AdminDashboard({
             </div>
           </div>
           <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setIsAssignLandlordOpen(false)}>Cancel</Button>
+            <Button variant="outline" size="sm" onClick={() => setIsAssignLandlordOpen(false)}>Cancel</Button>
             <Button size="sm" onClick={handleAssignPropertyLandlord} disabled={busyAction !== null || !assignLandlordId}>Save assignment</Button>
           </div>
         </DialogContent>
@@ -3176,7 +3168,7 @@ export default function AdminDashboard({
                         onClick={() => setEditingProperty({ ...editingProperty, type: opt.id })}
                         className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
                           selected
-                            ? 'border-violet-600 bg-violet-600/[0.09] text-violet-800 dark:border-violet-400 dark:bg-violet-500/15 dark:text-violet-300'
+                            ? 'border-[#5B21B6] ring-2 ring-violet-500/20 text-violet-800 dark:border-violet-400 dark:text-violet-300'
                             : 'border-[#D5D2E3] bg-white text-[#5D5A73] hover:bg-[#F8F7FC] hover:text-[#161426] dark:border-white/12 dark:bg-[#161722] dark:text-slate-400'
                         }`}
                       >
@@ -3299,7 +3291,7 @@ export default function AdminDashboard({
             </div>
           )}
           <div className="px-6 py-3.5 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] dark:border-white/[0.08] dark:bg-[#16191D] flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setIsEditPropertyOpen(false)}>Cancel</Button>
+            <Button variant="outline" size="sm" onClick={() => setIsEditPropertyOpen(false)}>Cancel</Button>
             <Button size="sm" onClick={handleUpdateProperty} disabled={busyAction !== null || isUploading}>Save changes</Button>
           </div>
         </DialogContent>

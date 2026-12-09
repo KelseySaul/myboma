@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Loader2, Lock, LogOut } from 'lucide-react';
 import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
 import LandlordSignupFields, { defaultLandlordSignupState } from './LandlordSignupFields';
 import LandlordSubscriptionPay from './LandlordSubscriptionPay';
 import { activateFreeLandlordPlan } from '../lib/api';
@@ -98,14 +99,15 @@ export default function LandlordSubscriptionGate({ email, phone, onActivated }: 
           </div>
           <div className="flex items-center gap-3">
             <span className="hidden text-xs text-zinc-500 sm:inline">{email}</span>
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => void signOut()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut />
               Sign out
-            </button>
+            </Button>
           </div>
         </div>
       </header>
@@ -117,14 +119,16 @@ export default function LandlordSubscriptionGate({ email, phone, onActivated }: 
               <Loader2 className="mx-auto h-8 w-8 animate-spin text-zinc-950 dark:text-white" />
               <h2 className="mt-5 text-lg font-semibold text-zinc-950 dark:text-white">Activating your plan</h2>
               <p className="mt-1 text-sm text-zinc-500">We&apos;ve received your payment. Your dashboard will unlock in a few seconds.</p>
-              <button
+              <Button
                 type="button"
+                variant="link"
+                size="sm"
                 onClick={handleSync}
                 disabled={isSyncing}
-                className="mt-5 text-sm font-medium text-zinc-600 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50 dark:text-zinc-300"
+                className="mt-5"
               >
                 {isSyncing ? 'Checking…' : 'Check again'}
-              </button>
+              </Button>
             </div>
           </div>
         ) : (
@@ -156,15 +160,16 @@ export default function LandlordSubscriptionGate({ email, phone, onActivated }: 
                       </p>
                     )}
                     {form.tier === 'free' ? (
-                      <button
+                      <Button
                         type="button"
+                        size="lg"
                         onClick={handleActivateFree}
                         disabled={activatingFree}
-                        className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 text-[15px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+                        className="w-full"
                       >
-                        {activatingFree && <Loader2 className="h-4 w-4 animate-spin" />}
+                        {activatingFree && <Loader2 className="animate-spin" />}
                         Confirm &amp; start free plan
-                      </button>
+                      </Button>
                     ) : (
                       <LandlordSubscriptionPay payload={form} phone={phone} onSuccess={onActivated} />
                     )}
@@ -179,7 +184,7 @@ export default function LandlordSubscriptionGate({ email, phone, onActivated }: 
                 type="button"
                 onClick={handleSync}
                 disabled={isSyncing}
-                className="font-medium text-zinc-950 underline underline-offset-4 disabled:opacity-50 dark:text-white"
+                className="cursor-pointer font-medium text-violet-700 underline underline-offset-4 disabled:opacity-50 dark:text-violet-400"
               >
                 {isSyncing ? 'Checking…' : 'Check payment status'}
               </button>

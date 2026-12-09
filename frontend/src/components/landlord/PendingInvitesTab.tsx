@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Clock, Home, Mail, Send, Trash2, UserPlus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import type { Invitation, Property } from './types';
 import { ActionButton, EmptyBlock, Panel, SearchInput, StatusPill, shortDate } from './ui';
@@ -192,16 +193,18 @@ export default function PendingInvitesTab({
                       >
                         Resend
                       </ActionButton>
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-sm"
                         disabled={resending || cancelling}
                         onClick={() => onCancel(inv)}
                         title="Cancel invite"
                         aria-label={`Cancel invite for ${inv.email}`}
-                        className="flex h-8.5 w-8.5 items-center justify-center rounded-lg text-[#8A94A6] transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
+                        className="hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-red-400"
                       >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                        <Trash2 />
+                      </Button>
                     </div>
                   </li>
                 );

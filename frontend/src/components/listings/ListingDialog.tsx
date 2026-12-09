@@ -7,6 +7,7 @@ import { submitEnquiry } from '../../lib/api';
 import { resolveMediaUrl } from '../../lib/fileUrl';
 import { formatDisplayMoney, normalizeDisplayText, useDisplayCurrency } from '../../lib/currency';
 import { TYPE_LABELS, priceUnit, type Listing } from './types';
+import { Button } from '@/components/ui/button';
 
 interface Prefill {
   name?: string;
@@ -100,7 +101,7 @@ function Gallery({ images, title }: { images: string[]; title: string }) {
             type="button"
             aria-label="Previous photo"
             onClick={() => go(-1)}
-            className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-zinc-950 shadow transition hover:bg-white"
+            className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/90 text-zinc-800 shadow-sm backdrop-blur transition hover:bg-white"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -108,7 +109,7 @@ function Gallery({ images, title }: { images: string[]; title: string }) {
             type="button"
             aria-label="Next photo"
             onClick={() => go(1)}
-            className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-zinc-950 shadow transition hover:bg-white"
+            className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/90 text-zinc-800 shadow-sm backdrop-blur transition hover:bg-white"
           >
             <ChevronRight className="h-5 w-5" />
           </button>
@@ -208,7 +209,7 @@ function ListingDetail({
         <span className="pointer-events-none absolute left-1/2 top-2 h-1 w-10 -translate-x-1/2 rounded-full bg-white/80 sm:hidden" aria-hidden />
         <DialogClose
           aria-label="Close"
-          className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-zinc-950 shadow transition hover:bg-white"
+          className="absolute right-3 top-3 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/90 text-zinc-800 shadow-sm backdrop-blur transition hover:bg-white"
         >
           <X className="h-4 w-4" />
         </DialogClose>
@@ -236,32 +237,28 @@ function ListingDetail({
             {(onToggleSave || onToggleLike) && (
               <div className="flex items-center gap-2">
                 {onToggleSave && (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-pressed={saved}
                     onClick={(event) => onToggleSave(event, listing.id)}
-                    className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
-                      saved
-                        ? 'border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200'
-                        : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'
-                    }`}
                   >
-                    <Bookmark className="h-3.5 w-3.5" fill={saved ? 'currentColor' : 'none'} />
+                    <Bookmark className={saved ? 'text-blue-500' : undefined} fill={saved ? 'currentColor' : 'none'} />
                     {saved ? 'Saved for later' : 'Save for later'}
-                  </button>
+                  </Button>
                 )}
                 {onToggleLike && (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-pressed={liked}
                     onClick={(event) => onToggleLike(event, listing.id)}
-                    className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
-                      liked
-                        ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200'
-                        : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'
-                    }`}
                   >
-                    <Heart className="h-3.5 w-3.5" fill={liked ? 'currentColor' : 'none'} />
+                    <Heart className={liked ? 'text-pink-500' : undefined} fill={liked ? 'currentColor' : 'none'} />
                     {liked ? 'Liked' : 'Like'}
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
@@ -352,14 +349,10 @@ function ListingDetail({
                 </label>
               </div>
 
-              <button
-                type="submit"
-                disabled={sending}
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-zinc-950"
-              >
-                {sending && <Loader2 className="h-4 w-4 animate-spin" />}
+              <Button type="submit" size="lg" disabled={sending} className="w-full">
+                {sending && <Loader2 className="animate-spin" />}
                 {sending ? 'Sending…' : 'Send enquiry'}
-              </button>
+              </Button>
               <p className="text-center text-xs text-zinc-500">We'll email you a copy. Your details go only to this landlord.</p>
             </form>
           )}

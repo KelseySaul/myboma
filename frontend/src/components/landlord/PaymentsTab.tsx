@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CheckCircle2, ChevronDown, Download, Plus, Receipt, Send, Wallet, XCircle } from 'lucide-react';
+import { SectionTabs } from '@/components/ui/section-tabs';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { invoiceBalance, nonDepositCollected } from '../../../../shared/billing';
 import { getMyMpesaStk } from '../../lib/api';
@@ -180,7 +181,7 @@ export default function PaymentsTab(props: PaymentsTabProps) {
         )}
       </div>
 
-      <FilterChips value={section} onChange={setSection} options={sectionTabs} />
+      <SectionTabs<Section> tabs={sectionTabs} value={section} onChange={setSection} />
 
       {section === 'paybill' && (
         <PaybillInbox
@@ -259,16 +260,16 @@ export default function PaymentsTab(props: PaymentsTabProps) {
       </div>
 
       <div className="flex items-center justify-between gap-2">
-        <div className="inline-flex rounded-xl border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-900" role="tablist" aria-label="Invoice view mode">
+        <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]" role="tablist" aria-label="Invoice view mode">
           <button
             type="button"
             role="tab"
             aria-selected={invoiceView === 'board'}
             onClick={() => setInvoiceView('board')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+            className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
               invoiceView === 'board'
-                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
-                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+                ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
             }`}
           >
             Unit board
@@ -278,10 +279,10 @@ export default function PaymentsTab(props: PaymentsTabProps) {
             role="tab"
             aria-selected={invoiceView === 'ledger'}
             onClick={() => setInvoiceView('ledger')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+            className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
               invoiceView === 'ledger'
-                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
-                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+                ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
             }`}
           >
             Invoice ledger ({payments.length})
@@ -397,12 +398,12 @@ export default function PaymentsTab(props: PaymentsTabProps) {
                                   Reject
                                 </ActionButton>
                               )}
-                              <ActionButton size="sm" icon={<CheckCircle2 className="h-3.5 w-3.5" />} loading={props.isBusy(`cash-${payment.id}`)} onClick={() => props.onRecordCash(payment)}>
+                              <ActionButton size="sm" variant="success" icon={<CheckCircle2 className="h-3.5 w-3.5" />} loading={props.isBusy(`cash-${payment.id}`)} onClick={() => props.onRecordCash(payment)}>
                                 Confirm paid
                               </ActionButton>
                             </>
                           ) : (
-                            <ActionButton size="sm" icon={<Wallet className="h-3.5 w-3.5" />} onClick={() => setInvoiceAction({ mode: 'payment', payment })}>
+                            <ActionButton size="sm" variant="success" icon={<Wallet className="h-3.5 w-3.5" />} onClick={() => setInvoiceAction({ mode: 'payment', payment })}>
                               Record payment
                             </ActionButton>
                           )}

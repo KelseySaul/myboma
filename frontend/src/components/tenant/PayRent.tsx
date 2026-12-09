@@ -75,13 +75,14 @@ export default function PayRent({ payment, landlord, property, defaultPhone = ''
   return (
     <div className="space-y-2.5">
       {stkEnabled && (
-        <Button className="finance-cta h-12 w-full text-base" onClick={() => setStkOpen(true)}>
+        <Button variant="success" size="lg" className="w-full" onClick={() => setStkOpen(true)}>
           <Smartphone /> Pay with M-Pesa prompt
         </Button>
       )}
       <Button
-        variant={stkEnabled ? 'outline' : undefined}
-        className={stkEnabled ? 'h-11 w-full' : 'finance-cta h-12 w-full text-base'}
+        variant={stkEnabled ? 'outline' : 'success'}
+        size="lg"
+        className="w-full"
         onClick={openDirectDialog}
       >
         {payoutMethod === 'bank' && hasBankDetails ? (
@@ -94,7 +95,7 @@ export default function PayRent({ payment, landlord, property, defaultPhone = ''
         {directButtonLabel}
       </Button>
       {hasBankDetails && payoutMethod !== 'bank' && (
-        <Button variant="outline" className="h-10 w-full" onClick={() => setBankOpen(true)}>
+        <Button variant="outline" className="w-full" onClick={() => setBankOpen(true)}>
           <Landmark /> Or pay by Bank Transfer
         </Button>
       )}
@@ -142,14 +143,15 @@ function CopyableRow({ label, value, mono = false }: { label: string; value: str
       <dt className="text-zinc-500">{label}</dt>
       <dd className="flex items-center gap-2 text-right font-semibold text-zinc-950 dark:text-white">
         <span className={mono ? 'font-mono' : ''}>{value}</span>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-xs"
           onClick={() => void copyValue(label, value)}
           aria-label={`Copy ${label}`}
-          className="rounded-md p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-white"
         >
-          <Copy className="h-3.5 w-3.5" />
-        </button>
+          <Copy />
+        </Button>
       </dd>
     </div>
   );

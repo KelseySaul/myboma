@@ -46,26 +46,9 @@ const DashboardFallback = () => (
 
 import { logAudit } from './lib/audit';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { 
-  faExclamationTriangle, 
-  faSync,
-  faChartPie,
-  faUsers,
-  faLink,
-  faBuilding,
-  faBars,
-  faTimes,
-  faTools,
-  faWallet,
-  faBolt,
-  faGlobe,
-  faClipboardList,
-  faGaugeHigh,
-  faCog,
-  faHome,
-  faSignOutAlt,
-  faBell
-} from '@fortawesome/free-solid-svg-icons';
+import { faExclamationTriangle, faSync, faCog } from '@fortawesome/free-solid-svg-icons';
+import { Compass, LogOut, X } from 'lucide-react';
+import { MobileTabBar, DrawerNavItem } from './components/MobileNav';
 import { Toaster, toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -1173,532 +1156,206 @@ export default function App() {
         </main>
       </div>
 
-      {currentRole === 'admin' && (
-        <>
-          {/* Mobile Bottom Navigation Bar */}
-          <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
-            <div className="flex h-15 items-center justify-around px-1">
-              {[
-                { id: 'dashboard',   label: 'Home',       icon: faChartPie },
-                { id: 'registered',  label: 'Users',      icon: faUsers },
-                { id: 'pending',     label: 'Pending',    icon: faLink },
-                { id: 'properties',  label: 'Properties', icon: faBuilding },
-              ].map(t => {
-                const isActive = (activeTab || 'dashboard') === t.id;
-                return (
-                <button
-                  key={t.id}
-                  type="button"
-                  data-tour={`nav-${t.id}`}
-                  onClick={() => {
-                    setActiveTab(t.id);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-                    isActive
-                      ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
-                      : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                  }`}
-                >
-                  <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
-                    isActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
-                  }`}>
-                    <FontAwesomeIcon icon={t.icon} className="text-xs" />
-                  </div>
-                  <span className="text-[10px] leading-none">{t.label}</span>
-                </button>
-              );})}
-              {(() => {
-                const isAdminMenuTabActive = ['maintenance', 'finances', 'tenants', 'caretakers', 'automations', 'revenue', 'plans', 'platforms', 'audit', 'settings'].includes(activeTab);
-                return (
-                  <button
-                    type="button"
-                    onClick={() => setIsMobileMenuOpen(true)}
-                    className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-                      isAdminMenuTabActive
-                        ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
-                        : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                    }`}
-                  >
-                    <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
-                      isAdminMenuTabActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
-                    }`}>
-                      <FontAwesomeIcon icon={faBars} className="text-xs" />
-                    </div>
-                    <span className="text-[10px] leading-none">Menu</span>
-                  </button>
-                );
-              })()}
-            </div>
-          </nav>
-
-          {/* Modern Mobile Slide-out Menu */}
-          {isMobileMenuOpen && (
-            <div
-              className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-150 sm:hidden"
-              onClick={() => setIsMobileMenuOpen(false)}
+      {(currentRole === 'admin' || currentRole === 'landlord') && (() => {
+        const isAdmin = currentRole === 'admin';
+        const drawerSections: { title: string; items: { id: string; label: string }[] }[] = isAdmin
+          ? [
+              {
+                title: 'Rent & operations',
+                items: [
+                  { id: 'finances', label: 'Rent & payments' },
+                  { id: 'tenants', label: 'Tenants' },
+                  { id: 'caretakers', label: 'Caretakers & reports' },
+                  { id: 'maintenance', label: 'Maintenance' },
+                  { id: 'automations', label: 'Notifications' },
+                ],
+              },
+              ...(profile?.isSuperAdmin
+                ? [
+                    {
+                      title: 'Platform governance',
+                      items: [
+                        { id: 'revenue', label: 'Revenue & accounts' },
+                        { id: 'plans', label: 'Plans & pricing' },
+                        { id: 'platforms', label: 'Platforms' },
+                        { id: 'audit', label: 'Activity log' },
+                      ],
+                    },
+                  ]
+                : []),
+            ]
+          : [
+              {
+                title: 'People',
+                items: [
+                  { id: 'caretakers', label: 'Caretakers & reports' },
+                  { id: 'pending', label: 'Pending invites' },
+                ],
+              },
+              {
+                title: 'Finance & operations',
+                items: [
+                  { id: 'maintenance', label: 'Maintenance' },
+                  { id: 'automations', label: 'Notifications' },
+                ],
+              },
+            ];
+        const openTab = (id: string) => {
+          setActiveTab(id);
+          setIsMobileMenuOpen(false);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
+        return (
+          <>
+            <MobileTabBar
+              role={currentRole}
+              activeId={activeTab || 'dashboard'}
+              onSelect={setActiveTab}
+              tabs={
+                isAdmin
+                  ? [
+                      { id: 'dashboard', label: 'Home' },
+                      { id: 'registered', label: 'Users' },
+                      { id: 'pending', label: 'Pending' },
+                      { id: 'properties', label: 'Properties' },
+                    ]
+                  : [
+                      { id: 'dashboard', label: 'Home' },
+                      { id: 'properties', label: 'Properties' },
+                      { id: 'finances', label: 'Payments' },
+                      { id: 'tenants', label: 'Tenants' },
+                    ]
+              }
+              menu={{
+                active: [...drawerSections.flatMap((s) => s.items.map((i) => i.id)), 'settings'].includes(activeTab),
+                onOpen: () => setIsMobileMenuOpen(true),
+              }}
             />
-          )}
 
-          <aside
-            aria-label="Mobile navigation menu"
-            className={`fixed inset-y-0 right-0 z-50 flex w-[82vw] max-w-[300px] flex-col border-l border-zinc-200/80 bg-white shadow-2xl transition-transform duration-200 ease-out dark:border-white/[0.08] dark:bg-[#181922] sm:hidden ${
-              isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full'
-            }`}
-          >
-            {/* Profile Header */}
-            <div className="flex items-center justify-between gap-2.5 border-b border-zinc-100 px-4 py-3.5 dark:border-white/[0.07]">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
-                  {activeProfile?.avatarUrl ? (
-                    <img src={resolveMediaUrl(activeProfile.avatarUrl)} alt="" className="h-full w-full object-cover" />
-                  ) : (
-                    activeProfile?.displayName?.charAt(0).toUpperCase() || 'A'
-                  )}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{activeProfile?.displayName || 'Account'}</p>
-                  <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                    {activeProfile?.isSuperAdmin ? 'Super admin' : activeProfile?.isAdmin ? 'Platform admin' : 'Property manager'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="Close menu"
+            {/* Mobile slide-out menu */}
+            {isMobileMenuOpen && (
+              <div
+                className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-150 sm:hidden"
                 onClick={() => setIsMobileMenuOpen(false)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500 hover:bg-zinc-200 dark:bg-white/10 dark:text-zinc-300 cursor-pointer"
-              >
-                <FontAwesomeIcon icon={faTimes} className="h-3.5 w-3.5" />
-              </button>
-            </div>
+              />
+            )}
 
-            <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3.5">
-              <div>
-                <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Rent &amp; operations</p>
-                <div className="space-y-0.5">
-                  {[
-                    { id: 'finances',    label: 'Rent & payments',       icon: faWallet },
-                    { id: 'tenants',     label: 'Tenants',               icon: faUsers },
-                    { id: 'caretakers',  label: 'Caretakers & reports',  icon: faUsers },
-                    { id: 'maintenance', label: 'Maintenance',           icon: faTools },
-                    { id: 'automations', label: 'Notifications',         icon: faBell },
-                  ].map((item) => {
-                    const isActive = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveTab(item.id);
-                          setIsMobileMenuOpen(false);
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-[13px] transition-colors cursor-pointer ${
-                          isActive
-                            ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
-                            : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-[#5B21B6] text-white' : 'bg-zinc-100 text-zinc-500 dark:bg-white/8 dark:text-zinc-400'}`}>
-                          <FontAwesomeIcon icon={item.icon} className="h-3 w-3" />
-                        </span>
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    );
-                  })}
+            <aside
+              aria-label="Mobile navigation menu"
+              className={`fixed inset-y-0 right-0 z-50 flex w-[82vw] max-w-[300px] flex-col border-l border-zinc-200/80 bg-white shadow-2xl transition-transform duration-200 ease-out dark:border-white/[0.08] dark:bg-[#181922] sm:hidden ${
+                isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full'
+              }`}
+            >
+              {/* Profile Header */}
+              <div className="flex items-center justify-between gap-2.5 border-b border-zinc-100 px-4 py-3.5 dark:border-white/[0.07]">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
+                    {activeProfile?.avatarUrl ? (
+                      <img src={resolveMediaUrl(activeProfile.avatarUrl)} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      activeProfile?.displayName?.charAt(0).toUpperCase() || (isAdmin ? 'A' : 'L')
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">
+                      {activeProfile?.displayName || (isAdmin ? 'Account' : 'Landlord')}
+                    </p>
+                    <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {isAdmin
+                        ? activeProfile?.isSuperAdmin ? 'Super admin' : activeProfile?.isAdmin ? 'Platform admin' : 'Property manager'
+                        : activeProfile?.email}
+                    </p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  aria-label="Close menu"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500 hover:bg-zinc-200 dark:bg-white/10 dark:text-zinc-300 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
 
-              {profile?.isSuperAdmin && (
-                <div>
-                  <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Platform governance</p>
-                  <div className="space-y-0.5">
-                    {[
-                      { id: 'revenue',   label: 'Revenue & accounts', icon: faWallet },
-                      { id: 'plans',     label: 'Plans & pricing',    icon: faBolt },
-                      { id: 'platforms', label: 'Platforms',          icon: faGlobe },
-                      { id: 'audit',     label: 'Activity log',       icon: faClipboardList },
-                    ].map((item) => {
-                      const isActive = activeTab === item.id;
-                      return (
-                        <button
+              <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3.5">
+                {drawerSections.map((section) => (
+                  <div key={section.title}>
+                    <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">{section.title}</p>
+                    <div className="space-y-0.5">
+                      {section.items.map((item) => (
+                        <DrawerNavItem
                           key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveTab(item.id);
-                            setIsMobileMenuOpen(false);
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
-                          }}
-                          className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-[13px] transition-colors cursor-pointer ${
-                            isActive
-                              ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
-                              : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
-                          }`}
-                        >
-                          <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-[#5B21B6] text-white' : 'bg-zinc-100 text-zinc-500 dark:bg-white/8 dark:text-zinc-400'}`}>
-                            <FontAwesomeIcon icon={item.icon} className="h-3 w-3" />
-                          </span>
-                          <span className="truncate">{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </nav>
-
-            {/* Anchored Footer Actions */}
-            <div className="border-t border-zinc-100 bg-zinc-50/70 p-3 space-y-1 dark:border-white/[0.07] dark:bg-white/[0.02]">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMobileMenuOpen(false);
-                  setShowOnboarding(true);
-                }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06] cursor-pointer"
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-[#5B21B6] shadow-2xs dark:bg-white/10 dark:text-violet-300">
-                  <FontAwesomeIcon icon={faChartPie} className="h-3 w-3" />
-                </span>
-                <span>Show me around</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('settings');
-                  setIsMobileMenuOpen(false);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
-                  activeTab === 'settings'
-                    ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
-                    : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
-                }`}
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-zinc-600 shadow-2xs dark:bg-white/10 dark:text-zinc-300">
-                  <FontAwesomeIcon icon={faCog} className="h-3 w-3" />
-                </span>
-                <span>Settings</span>
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setIsMobileMenuOpen(false);
-                  await authClient.signOut({});
-                  clearQueryCache();
-                  toast.success('Signed out');
-                }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/25 cursor-pointer"
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/40">
-                  <FontAwesomeIcon icon={faSignOutAlt} className="h-3 w-3" />
-                </span>
-                <span>Sign out</span>
-              </button>
-            </div>
-          </aside>
-        </>
-      )}
-
-      {currentRole === 'landlord' && (
-        <>
-          {/* Landlord Mobile Bottom Navigation Bar */}
-          <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
-            <div className="flex h-15 items-center justify-around px-1">
-              {[
-                { id: 'dashboard',   label: 'Home',       icon: faChartPie },
-                { id: 'properties',  label: 'Properties', icon: faHome },
-                { id: 'finances',    label: 'Payments',   icon: faWallet },
-                { id: 'tenants',     label: 'Tenants',    icon: faUsers },
-              ].map(t => {
-                const isActive = (activeTab || 'dashboard') === t.id;
-                return (
-                <button
-                  key={t.id}
-                  type="button"
-                  data-tour={`nav-${t.id}`}
-                  onClick={() => {
-                    setActiveTab(t.id);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-                    isActive
-                      ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
-                      : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                  }`}
-                >
-                  <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
-                    isActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
-                  }`}>
-                    <FontAwesomeIcon icon={t.icon} className="text-xs" />
-                  </div>
-                  <span className="text-[10px] leading-none">{t.label}</span>
-                </button>
-              );})}
-              {(() => {
-                const isMenuTabActive = ['caretakers', 'pending', 'maintenance', 'automations', 'settings'].includes(activeTab);
-                return (
-                  <button
-                    type="button"
-                    onClick={() => setIsMobileMenuOpen(true)}
-                    className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-                      isMenuTabActive
-                        ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
-                        : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                    }`}
-                  >
-                    <div className={`flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
-                      isMenuTabActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
-                    }`}>
-                      <FontAwesomeIcon icon={faBars} className="text-xs" />
+                          id={item.id}
+                          label={item.label}
+                          active={activeTab === item.id}
+                          onClick={() => openTab(item.id)}
+                        />
+                      ))}
                     </div>
-                    <span className="text-[10px] leading-none">Menu</span>
-                  </button>
-                );
-              })()}
-            </div>
-          </nav>
+                  </div>
+                ))}
+              </nav>
 
-          {/* Modern Mobile Slide-out Menu */}
-          {isMobileMenuOpen && (
-            <div
-              className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-150 sm:hidden"
-              onClick={() => setIsMobileMenuOpen(false)}
-            />
-          )}
-
-          <aside
-            aria-label="Mobile navigation menu"
-            className={`fixed inset-y-0 right-0 z-50 flex w-[82vw] max-w-[300px] flex-col border-l border-zinc-200/80 bg-white shadow-2xl transition-transform duration-200 ease-out dark:border-white/[0.08] dark:bg-[#181922] sm:hidden ${
-              isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2.5 border-b border-zinc-100 px-4 py-3.5 dark:border-white/[0.07]">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
-                  {activeProfile?.avatarUrl ? (
-                    <img src={resolveMediaUrl(activeProfile.avatarUrl)} alt="" className="h-full w-full object-cover" />
-                  ) : (
-                    activeProfile?.displayName?.charAt(0).toUpperCase() || 'L'
-                  )}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{activeProfile?.displayName || 'Landlord'}</p>
-                  <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">{activeProfile?.email}</p>
-                </div>
+              {/* Anchored Footer Actions */}
+              <div className="border-t border-zinc-100 bg-zinc-50/70 p-3 space-y-1 dark:border-white/[0.07] dark:bg-white/[0.02]">
+                <DrawerNavItem
+                  label="Show me around"
+                  icon={Compass}
+                  tone="help"
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    setShowOnboarding(true);
+                  }}
+                />
+                <DrawerNavItem id="settings" label="Settings" active={activeTab === 'settings'} onClick={() => openTab('settings')} />
+                <DrawerNavItem
+                  label="Sign out"
+                  icon={LogOut}
+                  tone="danger"
+                  danger
+                  onClick={async () => {
+                    setIsMobileMenuOpen(false);
+                    await authClient.signOut({});
+                    clearQueryCache();
+                    toast.success('Signed out');
+                  }}
+                />
               </div>
-              <button
-                type="button"
-                aria-label="Close menu"
-                onClick={() => setIsMobileMenuOpen(false)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500 hover:bg-zinc-200 dark:bg-white/10 dark:text-zinc-300 cursor-pointer"
-              >
-                <FontAwesomeIcon icon={faTimes} className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3.5">
-              <div>
-                <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">People</p>
-                <div className="space-y-0.5">
-                  {[
-                    { id: 'caretakers',  label: 'Caretakers & reports', icon: faUsers },
-                    { id: 'pending',     label: 'Pending invites',      icon: faLink },
-                  ].map((item) => {
-                    const isActive = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveTab(item.id);
-                          setIsMobileMenuOpen(false);
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-[13px] transition-colors cursor-pointer ${
-                          isActive
-                            ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
-                            : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-[#5B21B6] text-white' : 'bg-zinc-100 text-zinc-500 dark:bg-white/8 dark:text-zinc-400'}`}>
-                          <FontAwesomeIcon icon={item.icon} className="h-3 w-3" />
-                        </span>
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <div>
-                <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Finance &amp; operations</p>
-                <div className="space-y-0.5">
-                  {[
-                    { id: 'maintenance', label: 'Maintenance',   icon: faTools },
-                    { id: 'automations', label: 'Notifications', icon: faBell },
-                  ].map((item) => {
-                    const isActive = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveTab(item.id);
-                          setIsMobileMenuOpen(false);
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-[13px] transition-colors cursor-pointer ${
-                          isActive
-                            ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
-                            : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-[#5B21B6] text-white' : 'bg-zinc-100 text-zinc-500 dark:bg-white/8 dark:text-zinc-400'}`}>
-                          <FontAwesomeIcon icon={item.icon} className="h-3 w-3" />
-                        </span>
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </nav>
-
-            <div className="border-t border-zinc-100 bg-zinc-50/70 p-3 space-y-1 dark:border-white/[0.07] dark:bg-white/[0.02]">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMobileMenuOpen(false);
-                  setShowOnboarding(true);
-                }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06] cursor-pointer"
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-[#5B21B6] shadow-2xs dark:bg-white/10 dark:text-violet-300">
-                  <FontAwesomeIcon icon={faChartPie} className="h-3 w-3" />
-                </span>
-                <span>Show me around</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('settings');
-                  setIsMobileMenuOpen(false);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
-                  activeTab === 'settings'
-                    ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
-                    : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]'
-                }`}
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-zinc-600 shadow-2xs dark:bg-white/10 dark:text-zinc-300">
-                  <FontAwesomeIcon icon={faCog} className="h-3 w-3" />
-                </span>
-                <span>Settings</span>
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setIsMobileMenuOpen(false);
-                  await authClient.signOut({});
-                  clearQueryCache();
-                  toast.success('Signed out');
-                }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/25 cursor-pointer"
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/40">
-                  <FontAwesomeIcon icon={faSignOutAlt} className="h-3 w-3" />
-                </span>
-                <span>Sign out</span>
-              </button>
-            </div>
-          </aside>
-        </>
-      )}
+            </aside>
+          </>
+        );
+      })()}
 
       {currentRole === 'tenant' && (
-        <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
-          <div className="flex h-15 items-center justify-around px-1">
-            {[
-              { id: 'dashboard',   label: 'Home',     icon: faChartPie },
-              { id: 'finances',    label: 'Payments', icon: faWallet },
-              { id: 'maintenance', label: 'Repairs',  icon: faTools },
-              { id: 'notices',     label: 'Notices',  icon: faBell },
-              { id: 'settings',    label: 'Settings', icon: faCog },
-            ].map(t => {
-              const isActive = (activeTab || 'dashboard') === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  data-tour={`nav-${t.id}`}
-                  onClick={() => {
-                    setActiveTab(t.id);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-                    isActive
-                      ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
-                      : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                  }`}
-                >
-                  <div className={`relative flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
-                    isActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
-                  }`}>
-                    <FontAwesomeIcon icon={t.icon} className="text-xs" />
-                    {t.id === 'notices' && typeof liveUnreadCount === 'number' && liveUnreadCount > 0 && (
-                      <span className="absolute right-1.5 top-1 h-2 w-2 rounded-full bg-rose-500" />
-                    )}
-                  </div>
-                  <span className="text-[10px] leading-none">{t.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+        <MobileTabBar
+          role={currentRole}
+          activeId={activeTab || 'dashboard'}
+          onSelect={setActiveTab}
+          dotIds={typeof liveUnreadCount === 'number' && liveUnreadCount > 0 ? ['notices'] : []}
+          tabs={[
+            { id: 'dashboard', label: 'Home' },
+            { id: 'finances', label: 'Payments' },
+            { id: 'maintenance', label: 'Repairs' },
+            { id: 'notices', label: 'Notices' },
+            { id: 'settings', label: 'Settings' },
+          ]}
+        />
       )}
 
       {currentRole === 'caretaker' && (
-        <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
-          <div className="flex h-15 items-center justify-around px-1">
-            {[
-              { id: 'dashboard',   label: 'Home',     icon: faChartPie },
-              { id: 'repairs',     label: 'Repairs',  icon: faTools },
-              { id: 'reports',     label: 'Reports',  icon: faClipboardList },
-              { id: 'meters',      label: 'Meters',   icon: faGaugeHigh },
-              { id: 'automations', label: 'Alerts',   icon: faBell },
-            ].map(t => {
-              const isActive = (activeTab || 'dashboard') === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  data-tour={`nav-${t.id}`}
-                  onClick={() => {
-                    setActiveTab(t.id);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-                    isActive
-                      ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
-                      : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                  }`}
-                >
-                  <div className={`relative flex h-7 w-9 items-center justify-center rounded-lg transition-colors ${
-                    isActive ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''
-                  }`}>
-                    <FontAwesomeIcon icon={t.icon} className="text-xs" />
-                    {t.id === 'automations' && typeof liveUnreadCount === 'number' && liveUnreadCount > 0 && (
-                      <span className="absolute right-1.5 top-1 h-2 w-2 rounded-full bg-rose-500" />
-                    )}
-                  </div>
-                  <span className="text-[10px] leading-none">{t.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+        <MobileTabBar
+          role={currentRole}
+          activeId={activeTab || 'dashboard'}
+          onSelect={setActiveTab}
+          dotIds={typeof liveUnreadCount === 'number' && liveUnreadCount > 0 ? ['automations'] : []}
+          tabs={[
+            { id: 'dashboard', label: 'Home' },
+            { id: 'repairs', label: 'Repairs' },
+            { id: 'reports', label: 'Reports' },
+            { id: 'meters', label: 'Meters' },
+            { id: 'automations', label: 'Alerts' },
+          ]}
+        />
       )}
 
       <Toaster />

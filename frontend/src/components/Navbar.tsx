@@ -85,7 +85,7 @@ export default function Navbar({
           />
         </div>
       ) : (
-        <Button className="h-9 rounded-lg px-4 text-xs font-semibold" onClick={onLoginClick}>
+        <Button onClick={onLoginClick}>
           Sign in
         </Button>
       )}

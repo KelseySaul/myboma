@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Bell, CheckCircle2, Download, FileEdit, MoreVertical, Send, ShieldCheck, Trash2, UserMinus, UserPlus, Users, Wallet } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import type { Lease, Tenant } from './types';
@@ -173,13 +174,14 @@ export default function TenantsTab({
                     ) : (
                       <div className="flex items-center gap-2">
                         <span className="text-zinc-400">No unit assigned</span>
-                        <button
+                        <Button
                           type="button"
+                          variant="outline"
+                          size="xs"
                           onClick={() => onAssign(tenant)}
-                          className="rounded-lg border border-zinc-200 px-2 py-0.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
                         >
                           Assign unit
-                        </button>
+                        </Button>
                       </div>
                     )}
                   </div>
@@ -325,7 +327,7 @@ function TenantMenu({ tenant, onResend, onAssign, onUnassign, onRemove, onEditLe
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<button type="button" aria-label={`Options for ${tenant.email}`} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 ${className}`}><MoreVertical className="h-4 w-4" /></button>} />
+      <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" aria-label={`Options for ${tenant.email}`} className={className}><MoreVertical /></Button>} />
       <DropdownMenuContent align="end">
         {!tenant.hasAccount && <DropdownMenuItem onClick={() => onResend(tenant)}><Send className="h-4 w-4" /> Resend invite</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => onAssign(tenant)}><UserPlus className="h-4 w-4" /> Assign to a unit</DropdownMenuItem>

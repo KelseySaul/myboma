@@ -4,7 +4,7 @@ import { UserProfile } from '../App';
 import { Button } from '@/components/ui/button';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faSearch, faHome, faBuilding, faHotel, faBookmark, faHeart } from '@fortawesome/free-solid-svg-icons';
+import { faSearch, faBookmark, faHeart } from '@fortawesome/free-solid-svg-icons';
 import { Loader2, MapPin, Search, SlidersHorizontal, Wallet, X } from 'lucide-react';
 import { useAvailableProperties } from '../lib/queries';
 import {
@@ -25,13 +25,15 @@ import ListingDialog from './listings/ListingDialog';
 import { priceUnit, type Listing } from './listings/types';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { resolveMediaUrl } from '../lib/fileUrl';
+import { MobileTabBar } from './MobileNav';
+import { navMeta } from './navMeta';
 import { searchListings } from '../../../shared/listingSearch';
 
 const PROPERTY_FILTERS = [
-  { id: 'all', label: 'All', icon: faHome },
-  { id: 'residential', label: 'Homes', icon: faHome },
-  { id: 'commercial', label: 'Commercial', icon: faBuilding },
-  { id: 'bnb', label: 'Short stays', icon: faHotel },
+  { id: 'all', label: 'All' },
+  { id: 'residential', label: 'Homes' },
+  { id: 'commercial', label: 'Commercial' },
+  { id: 'bnb', label: 'Short stays' },
 ] as const;
 
 const BUDGET_PRESETS_KES = [15_000, 30_000, 50_000, 100_000, 200_000] as const;
@@ -214,22 +216,24 @@ export default function HunterDashboard({
           onChange={(e) => setSearchTerm(e.target.value)}
         />
         {searchTerm && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label="Clear search text"
             onClick={() => setSearchTerm('')}
-            className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
+            className="ml-1 rounded-full"
           >
-            <X className="h-3 w-3" />
-          </button>
+            <X />
+          </Button>
         )}
       </div>
 
-      <button type="button" aria-expanded={filtersOpen} aria-controls="rental-filter-options"
+      <Button type="button" variant="outline" aria-expanded={filtersOpen} aria-controls="rental-filter-options"
         onClick={() => setFiltersOpen(open => !open)}
-        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-sm font-semibold sm:hidden">
-        <SlidersHorizontal size={16} /> Filters{filterCount > 0 && ` (${filterCount})`}
-      </button>
+        className="h-11 sm:hidden">
+        <SlidersHorizontal /> Filters{filterCount > 0 && ` (${filterCount})`}
+      </Button>
       <div id="rental-filter-options" className={`col-span-2 grid-cols-2 gap-2 sm:contents ${filtersOpen ? 'grid' : 'hidden'}`}>
 
         <label className="flex min-w-0 h-11 items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 text-xs transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950">
@@ -270,45 +274,51 @@ export default function HunterDashboard({
       </div>
       {/* Clear all button when filters active */}
       {hasActiveFilters && (
-        <button
+        <Button
           type="button"
+          variant="outline"
           onClick={clearAllFilters}
-          className="col-span-2 inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 text-xs font-semibold text-white transition hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 sm:col-span-1"
+          className="col-span-2 h-11 sm:col-span-1"
         >
-          <X className="h-3.5 w-3.5" />
+          <X />
           Reset
-        </button>
+        </Button>
       )}
     </div>
   );
 
+  const SavedIcon = navMeta('saved').icon;
+  const LikedIcon = navMeta('liked').icon;
   const filterChips = (
     <div data-tour="hunter-filters" className="no-scrollbar flex max-w-full gap-1.5 overflow-x-auto pb-0.5">
-      {PROPERTY_FILTERS.map((f) => (
+      {PROPERTY_FILTERS.map((f) => {
+        const Icon = navMeta(f.id).icon;
+        return (
         <button
           key={f.id}
           type="button"
           onClick={() => setFilterType(f.id)}
           className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
             filterType === f.id
-              ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+              ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
               : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
           }`}
         >
-          <FontAwesomeIcon icon={f.icon} className="h-3 w-3" />
+          <Icon className="h-3.5 w-3.5" />
           {f.label}
         </button>
-      ))}
+        );
+      })}
       <button
         type="button"
         onClick={() => setFilterType('saved')}
         className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
           filterType === 'saved'
-            ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+            ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
             : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
         }`}
       >
-        <FontAwesomeIcon icon={faBookmark} className="h-3 w-3" />
+        <SavedIcon className="h-3.5 w-3.5" />
         Saved{savedIds.size > 0 ? ` (${savedIds.size})` : ''}
       </button>
       {profile && (
@@ -317,11 +327,11 @@ export default function HunterDashboard({
           onClick={() => setFilterType('liked')}
           className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
             filterType === 'liked'
-              ? 'bg-rose-600 text-white'
+              ? 'bg-pink-500 text-white'
               : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
           }`}
         >
-          <FontAwesomeIcon icon={faHeart} className="h-3 w-3" />
+          <LikedIcon className="h-3.5 w-3.5" />
           Liked{likedIds.size > 0 ? ` (${likedIds.size})` : ''}
         </button>
       )}
@@ -422,7 +432,7 @@ export default function HunterDashboard({
               <>
                 <h3 className="mb-1 text-base font-bold text-zinc-950 dark:text-white">No saved houses yet</h3>
                 <p className="max-w-xs text-xs text-zinc-500">Tap the bookmark icon on any listing to save it for later — no account needed.</p>
-                <Button variant="outline" size="sm" className="mt-4 rounded-xl text-xs font-semibold" onClick={() => setFilterType('all')}>
+                <Button variant="outline" size="sm" className="mt-4" onClick={() => setFilterType('all')}>
                   Browse all homes
                 </Button>
               </>
@@ -430,7 +440,7 @@ export default function HunterDashboard({
               <>
                 <h3 className="mb-1 text-base font-bold text-zinc-950 dark:text-white">No liked houses yet</h3>
                 <p className="max-w-xs text-xs text-zinc-500">Tap the heart icon on any listing to add it to your favorites.</p>
-                <Button variant="outline" size="sm" className="mt-4 rounded-xl text-xs font-semibold" onClick={() => setFilterType('all')}>
+                <Button variant="outline" size="sm" className="mt-4" onClick={() => setFilterType('all')}>
                   Browse all homes
                 </Button>
               </>
@@ -438,7 +448,7 @@ export default function HunterDashboard({
               <>
                 <h3 className="mb-1 text-base font-bold text-zinc-950 dark:text-white">Nothing matches your filters</h3>
                 <p className="max-w-xs text-xs text-zinc-500">Try a higher budget, another area, or reset the filters.</p>
-                <Button variant="outline" size="sm" className="mt-4 rounded-xl text-xs font-semibold" onClick={clearAllFilters}>
+                <Button variant="outline" size="sm" className="mt-4" onClick={clearAllFilters}>
                   Clear filters
                 </Button>
               </>
@@ -503,34 +513,12 @@ export default function HunterDashboard({
 
       {/* Mobile Bottom Navigation Bar for signed-in hunters */}
       {profile && variant !== 'embedded' && (
-        <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
-          <div className="flex h-15 items-center justify-around px-1">
-            {[
-              ...PROPERTY_FILTERS,
-              { id: 'saved', label: 'Saved', icon: faBookmark },
-            ].map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                data-tour={`nav-${f.id}`}
-                onClick={() => {
-                  setFilterType(f.id);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
-                  filterType === f.id
-                    ? 'font-semibold text-[#5B21B6] dark:text-violet-300'
-                    : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                }`}
-              >
-                <span className={`flex h-7 w-9 items-center justify-center rounded-lg transition ${filterType === f.id ? 'bg-violet-600/10 dark:bg-violet-500/20' : ''}`}>
-                  <FontAwesomeIcon icon={f.icon} className="text-xs" />
-                </span>
-                <span className="text-[10px] font-medium">{f.label}</span>
-              </button>
-            ))}
-          </div>
-        </nav>
+        <MobileTabBar
+          role="hunter"
+          activeId={filterType}
+          onSelect={setFilterType}
+          tabs={[...PROPERTY_FILTERS, { id: 'saved', label: 'Saved' }]}
+        />
       )}
     </div>
   );

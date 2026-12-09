@@ -426,9 +426,9 @@ function HomeTab({
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-zinc-950 dark:text-white">Recent payments</h2>
             {payments.length > 0 && (
-              <button type="button" onClick={() => onGoTo('finances')} className="text-sm font-medium text-zinc-500 hover:text-zinc-950 dark:hover:text-white">
+              <Button type="button" variant="link" size="sm" onClick={() => onGoTo('finances')} className="h-auto px-0">
                 See all
-              </button>
+              </Button>
             )}
           </div>
           {recent.length ? (
@@ -653,17 +653,18 @@ function PaymentRow({
           {status}
         </span>
         {!compact && canDownloadReceipt && (
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() =>
               downloadRentReceipt(payment, profile.displayName || profile.email, profile.email, property?.title).catch(() =>
                 toast.error('Could not create the receipt PDF. Please try again.'),
               )
             }
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800"
           >
-            <Download className="h-3.5 w-3.5" /> Receipt
-          </button>
+            <Download /> Receipt
+          </Button>
         )}
         {action}
       </div>
@@ -731,7 +732,7 @@ function PaymentsTab({
       </div>
 
       <Card>
-        <div role="tablist" aria-label="Filter payments" className="inline-flex max-w-full flex-wrap gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
+        <div role="tablist" aria-label="Filter payments" className="inline-flex max-w-full flex-wrap rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]">
           {FILTERS.map(({ value, label }) => (
             <button
               key={value}
@@ -739,8 +740,8 @@ function PaymentsTab({
               role="tab"
               aria-selected={filter === value}
               onClick={() => setFilter(value)}
-              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
-                filter === value ? 'bg-white text-zinc-950 shadow-sm dark:bg-zinc-950 dark:text-white' : 'text-zinc-500 hover:text-zinc-950 dark:hover:text-white'
+              className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                filter === value ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white' : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
               }`}
             >
               {label} <span className="tabular-nums text-zinc-400">{payments.filter((p) => matches(p, value)).length}</span>
