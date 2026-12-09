@@ -53,7 +53,7 @@ const GUIDES: Record<GuideId, Guide> = {
     ],
     tips: [
       'Put the agreed rent, deposit and due date in writing before the tenant moves in.',
-      'Issue a receipt for every payment, including cash. MyBoma records M-Pesa and card payments automatically.',
+      'Issue a receipt for every payment, including cash. M-Pesa payments to your own Paybill or Till are recorded automatically.',
       'Keep clean digital rent records — residential rental income in Kenya is declarable to KRA.',
       'Give written notice before entering an occupied unit, except in an emergency.',
     ],
@@ -62,7 +62,7 @@ const GUIDES: Record<GuideId, Guide> = {
     label: 'Tenants',
     icon: Users,
     intro:
-      'When your landlord uses MyBoma, you can see what is due, pay from your phone via M-Pesa or card, report repairs, and download every receipt in one place.',
+      'When your landlord uses MyBoma, you can see what is due, pay your landlord directly by M-Pesa or bank, report repairs, and download every receipt in one place.',
     steps: [
       {
         title: 'Accept your setup link',
@@ -73,8 +73,8 @@ const GUIDES: Record<GuideId, Guide> = {
         body: 'Each month you receive a clear invoice showing your rent amount and due date, plus friendly push and email reminders before it is due.',
       },
       {
-        title: 'Pay by M-Pesa or card',
-        body: 'Open the invoice and pay. For M-Pesa, confirm the STK prompt on your phone — your invoice marks itself paid and generates a receipt.',
+        title: 'Pay your landlord directly',
+        body: 'Open the invoice and pay straight to your landlord. For M-Pesa, confirm the prompt on your phone — your invoice marks itself paid and generates a receipt.',
       },
       {
         title: 'Report repairs & track progress',
@@ -211,7 +211,7 @@ export default function AboutPage({ onSignUp }: { onSignUp: () => void }) {
           {[
             { icon: Search, title: 'Discover verified spaces', body: 'Browse homes, offices and short stays posted directly by the landlords and agents who run them.' },
             { icon: Building2, title: 'Operate from any phone', body: 'Units, tenants, caretakers, pending invites, repairs and camera photo uploads built mobile-first.' },
-            { icon: KeyRound, title: 'Collect rent without chasing', body: 'Track every unit’s paid, due-soon and overdue status in real time with M-Pesa, card payments, and push reminders.' },
+            { icon: KeyRound, title: 'Collect rent without chasing', body: 'Track every unit’s paid, due-soon and overdue status in real time with M-Pesa reconciliation, receipts and push reminders.' },
           ].map(({ icon: Icon, title, body }, index) => (
             <Reveal
               key={title}
