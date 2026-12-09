@@ -1,7 +1,6 @@
 import { UserProfile } from '../App';
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { Button } from '@/components/ui/button';
-import { faEye, faSignOutAlt, faExclamationTriangle } from '@fortawesome/free-solid-svg-icons';
+import { Eye, LogOut, TriangleAlert } from 'lucide-react';
 
 interface ImpersonationBannerProps {
   target: UserProfile;
@@ -34,7 +33,7 @@ export default function ImpersonationBanner({ target, onExit }: ImpersonationBan
           <span className="absolute inset-0 h-2.5 w-2.5 rounded-full bg-amber-400 animate-ping opacity-75" />
         </div>
 
-        <FontAwesomeIcon icon={faEye} className="h-3.5 w-3.5 text-amber-400 flex-shrink-0" />
+        <Eye className="h-3.5 w-3.5 text-amber-400 flex-shrink-0" />
 
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
           <span className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-200">
@@ -55,12 +54,12 @@ export default function ImpersonationBanner({ target, onExit }: ImpersonationBan
       {/* Warning + Exit */}
       <div className="flex items-center gap-3 flex-shrink-0">
         <div className="hidden md:flex items-center gap-1.5 text-amber-400/70 text-[10px] font-bold uppercase tracking-widest">
-          <FontAwesomeIcon icon={faExclamationTriangle} className="h-3 w-3" />
+          <TriangleAlert className="h-3 w-3" />
           Read only. Changes are not allowed.
         </div>
 
         <Button variant="outline" size="sm" onClick={onExit}>
-          <FontAwesomeIcon icon={faSignOutAlt} />
+          <LogOut size="1em" />
           Stop viewing
         </Button>
       </div>

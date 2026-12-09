@@ -8,9 +8,10 @@ import {
   PricingPreviewSection,
   RentCollectionStrip,
 } from './landing/LandingSections';
-import { SEARCH_EVENT } from './search/SiteSearch';
+import { SEARCH_EVENT } from './search/searchEvents';
 import { SHOW_SAVED_EVENT } from './PublicNavbar';
-import AuthDialog, { type AuthIntent } from './auth/AuthDialog';
+import AuthDialog from './auth/LazyAuthDialog';
+import type { AuthIntent } from './auth/AuthDialog';
 import {unsubscribeFromWaitlist} from '../lib/waitlist';
 import { startDemoSession } from '../lib/api';
 import { Capacitor } from '@capacitor/core';

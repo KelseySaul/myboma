@@ -7,17 +7,15 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { ThemeProvider } from './components/ThemeProvider';
 import './index.css';
 import { Capacitor } from '@capacitor/core';
-import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import { authStorageReady } from './lib/auth-client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/queryClient';
 
 if (Capacitor.isNativePlatform()) {
-  try {
-    void Promise.resolve(CapacitorUpdater.notifyAppReady()).catch(() => undefined);
-  } catch {
-    /* ignore updater init issues so they never block startup */
-  }
+  // Native-only, so the updater plugin is loaded on demand and stays out of the web bundle.
+  void import('@capgo/capacitor-updater')
+    .then(({ CapacitorUpdater }) => CapacitorUpdater.notifyAppReady())
+    .catch(() => undefined); /* ignore updater init issues so they never block startup */
 }
 
 // An earlier build registered a PWA service worker (sw.ts) that keeps serving stale assets

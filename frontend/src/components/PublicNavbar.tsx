@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Menu, Search, X } from 'lucide-react';
 import { tenantConfig } from '../config/tenant';
-import SiteSearch from './search/SiteSearch';
+
+// Search UI (and the listing dialog it opens) loads on first use.
+const SiteSearch = lazy(() => import('./search/SiteSearch'));
 
 export const SHOW_SAVED_EVENT = 'myboma:show-saved';
 
@@ -24,6 +26,9 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
   const [visible, setVisible] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Mount the search the first time it opens, then keep it mounted (keeps its query and close behaviour).
+  const [searchLoaded, setSearchLoaded] = useState(false);
+  if (searchOpen && !searchLoaded) setSearchLoaded(true);
   const previousScrollTop = useRef(0);
   const isNative = Capacitor.isNativePlatform();
 
@@ -201,7 +206,11 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
           </div>
         )}
       </div>
-      <SiteSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+      {searchLoaded && (
+        <Suspense fallback={null}>
+          <SiteSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+        </Suspense>
+      )}
     </header>
   );
 }

@@ -1,6 +1,14 @@
 import { Capacitor } from '@capacitor/core';
-import OneSignalNative from '@onesignal/capacitor-plugin';
-import OneSignalWeb from 'react-onesignal';
+
+// Both SDKs are loaded on demand inside initializeOneSignal() so neither is in the startup
+// bundle; every other function only touches them after the matching *Initialized flag is set.
+type OneSignalNativeSdk = typeof import('@onesignal/capacitor-plugin').default;
+type OneSignalWebSdk = typeof import('react-onesignal').default;
+let OneSignalNative: OneSignalNativeSdk | null = null;
+let OneSignalWeb: OneSignalWebSdk | null = null;
+
+const loadNativeSdk = async () => (OneSignalNative ??= (await import('@onesignal/capacitor-plugin')).default);
+const loadWebSdk = async () => (OneSignalWeb ??= (await import('react-onesignal')).default);
 
 const APP_ID = '16fe44a9-e285-4d7d-85f0-8b82014b9a71';
 
@@ -23,7 +31,7 @@ const notifySubscriptionReady = (id: string | null | undefined) => {
 
 const setInAppMessageTrigger = () => {
   if (Capacitor.isNativePlatform()) {
-    if (!nativeInitialized) return Promise.resolve();
+    if (!nativeInitialized || !OneSignalNative) return Promise.resolve();
     try {
       return Promise.resolve(
         OneSignalNative.InAppMessages.addTrigger('ai_implementation_campaign_email_journey', 'true'),
@@ -32,13 +40,13 @@ const setInAppMessageTrigger = () => {
       return Promise.resolve();
     }
   }
-  if (!webInitialized || webInitFailed) return Promise.resolve();
+  if (!webInitialized || webInitFailed || !OneSignalWeb) return Promise.resolve();
   return Promise.resolve((OneSignalWeb as any).InAppMessages?.addTrigger('ai_implementation_campaign_email_journey', 'true'));
 };
 
 const applyIdentity = async () => {
   if (Capacitor.isNativePlatform()) {
-    if (!nativeInitialized) return;
+    if (!nativeInitialized || !OneSignalNative) return;
     try {
       if (desiredExternalId) await OneSignalNative.login(desiredExternalId);
       else await OneSignalNative.logout();
@@ -47,7 +55,7 @@ const applyIdentity = async () => {
     }
     return;
   }
-  if (!webInitialized || webInitFailed) return;
+  if (!webInitialized || webInitFailed || !OneSignalWeb) return;
   try {
     if (desiredExternalId) await OneSignalWeb.login(desiredExternalId);
     else await OneSignalWeb.logout();
@@ -61,15 +69,17 @@ export async function initializeOneSignal() {
   if (Capacitor.isNativePlatform()) {
     if (nativeInitialized) return;
     try {
-      await OneSignalNative.initialize(APP_ID);
+      const sdk = await loadNativeSdk();
+      if (nativeInitialized) return;
+      await sdk.initialize(APP_ID);
       nativeInitialized = true;
       if (hasIdentityToSync) await applyIdentity();
 
-      OneSignalNative.User.pushSubscription.addEventListener('change', (event) => {
+      sdk.User.pushSubscription.addEventListener('change', (event) => {
         if (event.current.optedIn) void setInAppMessageTrigger();
         notifySubscriptionReady(event.current.id);
       });
-      notifySubscriptionReady(await OneSignalNative.User.pushSubscription.getIdAsync());
+      notifySubscriptionReady(await sdk.User.pushSubscription.getIdAsync());
     } catch {
       /* native push plugin optional — never break login or startup */
     }
@@ -80,8 +90,10 @@ export async function initializeOneSignal() {
   if (webInitPromise) return webInitPromise;
 
   webInitPromise = (async () => {
+    let sdk: OneSignalWebSdk;
     try {
-      await OneSignalWeb.init({appId: APP_ID, allowLocalhostAsSecureOrigin: true});
+      sdk = await loadWebSdk();
+      await sdk.init({appId: APP_ID, allowLocalhostAsSecureOrigin: true});
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error ?? '');
       // Domain mismatch (e.g. OneSignal dashboard still configured for an older URL) or
@@ -99,7 +111,7 @@ export async function initializeOneSignal() {
     if (hasIdentityToSync) await applyIdentity();
 
     try {
-      const subscription = OneSignalWeb.User?.PushSubscription;
+      const subscription = sdk.User?.PushSubscription;
       if (subscription) {
         subscription.addEventListener('change', (event) => {
           if (event.current.optedIn) void setInAppMessageTrigger();
@@ -127,7 +139,7 @@ export function onPushSubscriptionReady(handler: (id: string) => void) {
 
 export async function promptForPush() {
   if (Capacitor.isNativePlatform()) {
-    if (!nativeInitialized) return false;
+    if (!nativeInitialized || !OneSignalNative) return false;
     try {
       return await OneSignalNative.Notifications.requestPermission(true);
     } catch {
@@ -137,7 +149,7 @@ export async function promptForPush() {
   if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
     await Notification.requestPermission().catch(() => undefined);
   }
-  if (!webInitialized || webInitFailed) return false;
+  if (!webInitialized || webInitFailed || !OneSignalWeb) return false;
   await OneSignalWeb.Slidedown?.promptPush().catch(() => undefined);
   return true;
 }

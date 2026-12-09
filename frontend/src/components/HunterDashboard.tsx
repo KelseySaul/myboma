@@ -3,9 +3,7 @@ import { toast } from 'sonner';
 import { UserProfile } from '../App';
 import { Button } from '@/components/ui/button';
 import { Pagination, usePagination } from '@/components/ui/pagination';
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faSearch, faBookmark, faHeart } from '@fortawesome/free-solid-svg-icons';
-import { Loader2, MapPin, Search, SlidersHorizontal, Wallet, X } from 'lucide-react';
+import { Bookmark, Heart, Loader2, MapPin, Search, SlidersHorizontal, Wallet, X } from 'lucide-react';
 import { useAvailableProperties } from '../lib/queries';
 import {
   getLikedPropertyIds,
@@ -21,7 +19,7 @@ import {
   useDisplayCurrency,
 } from '../lib/currency';
 import ListingCard from './listings/ListingCard';
-import ListingDialog from './listings/ListingDialog';
+import ListingDialog from './listings/LazyListingDialog';
 import { priceUnit, type Listing } from './listings/types';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { resolveMediaUrl } from '../lib/fileUrl';
@@ -426,7 +424,7 @@ export default function HunterDashboard({
         {filteredProperties.length === 0 && !loading && (
           <div className="flex flex-col items-center justify-center py-16 text-center">
             <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-zinc-100 text-zinc-400 dark:bg-zinc-800">
-              <FontAwesomeIcon icon={filterType === 'saved' ? faBookmark : filterType === 'liked' ? faHeart : faSearch} className="h-4 w-4" />
+              {filterType === 'saved' ? <Bookmark className="h-4 w-4" fill="currentColor" /> : filterType === 'liked' ? <Heart className="h-4 w-4" fill="currentColor" /> : <Search className="h-4 w-4" />}
             </div>
             {filterType === 'saved' ? (
               <>

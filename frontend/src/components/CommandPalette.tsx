@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import type { UserProfile, UserRole } from '../App';
+import { isCommandPaletteShortcut, OPEN_COMMAND_PALETTE_EVENT } from './commandPaletteEvents';
 
 interface CommandItem {
   id: string;
@@ -35,16 +36,12 @@ interface CommandPaletteProps {
   currentRole: UserRole;
   onNavigate: (tab: string) => void;
   onHelpClick?: () => void;
+  /** Start opened (the launcher mounts the palette on its first Ctrl/Cmd+K or open event). */
+  defaultOpen?: boolean;
 }
 
-export const OPEN_COMMAND_PALETTE_EVENT = 'myboma:open-command-palette';
-
-export function openCommandPalette() {
-  window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT));
-}
-
-export default function CommandPalette({ profile, currentRole, onNavigate, onHelpClick }: CommandPaletteProps) {
-  const [open, setOpen] = useState(false);
+export default function CommandPalette({ profile, currentRole, onNavigate, onHelpClick, defaultOpen = false }: CommandPaletteProps) {
+  const [open, setOpen] = useState(defaultOpen);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -52,7 +49,7 @@ export default function CommandPalette({ profile, currentRole, onNavigate, onHel
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (isCommandPaletteShortcut(e)) {
         e.preventDefault();
         setOpen((prev) => !prev);
       } else if (e.key === 'Escape' && open) {

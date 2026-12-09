@@ -1,15 +1,5 @@
 import React, { useState } from 'react';
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { 
-  faChartPie, 
-  faArrowUp, 
-  faArrowDown, 
-  faCoins, 
-  faUsers, 
-  faWarehouse,
-  faChartLine,
-  faCircle
-} from '@fortawesome/free-solid-svg-icons';
+import { ChartPie, Circle, Coins } from 'lucide-react';
 
 // ==========================================
 // 1. Math Helpers for SVG Arc Calculations
@@ -84,7 +74,7 @@ export function OccupancyDonutChart({ data }: { data: OccupancyData }) {
     <div className="flex flex-col md:flex-row items-center justify-between gap-6 p-6 bg-white/60 backdrop-blur-md rounded-3xl border border-zinc-150 shadow-sm w-full">
       <div className="flex flex-col space-y-2">
         <h3 className="text-sm font-black uppercase tracking-wider text-zinc-400 flex items-center gap-2">
-          <FontAwesomeIcon icon={faChartPie} className="text-zinc-400" />
+          <ChartPie size="1em" className="text-zinc-400" />
           Occupancy Metrics
         </h3>
         <p className="text-2xl font-black text-zinc-900 tracking-tight">Portfolio Status</p>
@@ -103,7 +93,7 @@ export function OccupancyDonutChart({ data }: { data: OccupancyData }) {
               onMouseLeave={() => setHoveredIdx(null)}
             >
               <div className="flex items-center gap-3">
-                <FontAwesomeIcon icon={faCircle} style={{ color: arc.color }} className="h-3 w-3 animate-pulse" />
+                <Circle fill="currentColor" style={{ color: arc.color }} className="h-3 w-3 animate-pulse" />
                 <span className="font-bold text-sm text-zinc-700">{arc.label}</span>
               </div>
               <span className={`text-xs font-black px-2.5 py-1 rounded-xl ${arc.bgLight}`}>
@@ -189,7 +179,7 @@ export function RentCollectionBarChart({ data }: { data: RentData }) {
     <div className="flex flex-col p-6 bg-white/60 backdrop-blur-md rounded-3xl border border-zinc-150 shadow-sm w-full">
       <div className="flex flex-col space-y-2 mb-6">
         <h3 className="text-sm font-black uppercase tracking-wider text-zinc-400 flex items-center gap-2">
-          <FontAwesomeIcon icon={faCoins} className="text-zinc-400" />
+          <Coins size="1em" className="text-zinc-400" />
           Rent Collection
         </h3>
         <p className="text-2xl font-black text-zinc-900 tracking-tight">KSh {collected.toLocaleString()}</p>

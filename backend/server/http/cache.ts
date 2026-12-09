@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
+import {broadcastInvalidate, onInvalidate} from '../redis.ts';
 
 /**
- * Tiny in-memory TTL cache. MyBoma runs as a single Render instance, so a process-local
- * cache is consistent; with several instances each would hold its own copy and only the
- * TTL would bound staleness.
+ * Tiny in-memory TTL cache, one per worker. Invalidation is broadcast to every worker
+ * through Redis (see invalidatePublicListings), so workers never disagree for long.
  */
 export class TtlCache<V> {
   private entries = new Map<string, {value: V; expiresAt: number}>();
@@ -46,9 +46,13 @@ export class TtlCache<V> {
 
 /** Raw rows of the public "available listings" feed, keyed by limit/offset. */
 export const publicListingsCache = new TtlCache<unknown[]>(60_000, 8);
+onInvalidate('public-listings', () => publicListingsCache.clear());
 
-/** Call after any write that can change which properties are listed or how they look. */
-export const invalidatePublicListings = () => publicListingsCache.clear();
+/**
+ * Call after any write that can change which properties are listed or how they look.
+ * Clears this worker's copy and, through Redis, every other worker's.
+ */
+export const invalidatePublicListings = () => broadcastInvalidate('public-listings');
 
 /** Weak ETag over a JSON body, so unchanged responses can be answered with 304. */
 export const weakEtag = (body: string) => `W/"${createHash('sha1').update(body).digest('base64url')}"`;
