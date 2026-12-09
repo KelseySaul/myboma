@@ -3,22 +3,12 @@ import { MapPin, Search, X } from 'lucide-react';
 import { matchingLocations, searchListings } from '../../../../shared/listingSearch';
 import { useAvailableProperties } from '../../lib/queries';
 import { formatDisplayMoney, isValidPublicListingPrice, normalizeDisplayText, useDisplayCurrency } from '../../lib/currency';
-import ListingDialog from '../listings/ListingDialog';
+import ListingDialog from '../listings/LazyListingDialog';
 import { priceUnit, TYPE_LABELS, type Listing } from '../listings/types';
+import { showAllResults } from './searchEvents';
 
 const SUGGESTIONS = ['Kilimani', 'Westlands', '2 bedroom', 'Bedsitter under 15k', 'Office', 'Short stay'];
 const MAX_RESULTS = 8;
-
-/** Ask the landing page to show the full filtered list (it listens for this event). */
-export const SEARCH_EVENT = 'myboma:search';
-
-export function showAllResults(query: string) {
-  if (window.location.pathname === '/') {
-    window.dispatchEvent(new CustomEvent(SEARCH_EVENT, { detail: query }));
-  } else {
-    window.location.href = `/?q=${encodeURIComponent(query)}#homes`;
-  }
-}
 
 interface SiteSearchProps {
   open: boolean;

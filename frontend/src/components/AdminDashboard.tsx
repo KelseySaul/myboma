@@ -32,37 +32,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import {
-  faUsers,
-  faShieldAlt,
-  faGlobe,
-  faPlus,
-  faTimesCircle,
-  faCheckCircle,
-  faChartPie,
-  faLink,
-  faUserShield,
-  faBuilding,
-  faSpinner,
-  faEye,
-  faClipboardList,
-  faUser,
-  faChevronDown,
-  faDownload,
-  faChevronLeft,
-  faChevronRight,
-  faEllipsisVertical,
-  faTrash,
-  faEdit,
-  faSearch,
-  faBars,
-  faTools,
-  faWallet,
-  faBolt,
-  faCog,
-  faTimes,
-} from '@fortawesome/free-solid-svg-icons';
 import { toast } from 'sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -77,18 +46,26 @@ import {
   Briefcase,
   Building2,
   ChevronDown,
+  CircleCheck,
+  CircleX,
+  ClipboardList,
   Copy,
+  Download,
+  EllipsisVertical,
   Eye,
   Globe,
   Home,
   ImagePlus,
   Layers,
+  Loader2,
   MapPin,
   MoreHorizontal,
   Palette,
   Pencil,
   Plus,
   Search,
+  ShieldHalf,
+  ShieldUser,
   Trash2,
   User,
   UserCheck,
@@ -1141,7 +1118,7 @@ export default function AdminDashboard({
                     <div className="px-6 pt-6 pb-4 border-b border-slate-100 dark:border-slate-800">
                       <div className="flex items-center gap-2 mb-1">
                         <div className="h-7 w-7 rounded-lg bg-slate-900 dark:bg-slate-50 text-white dark:text-slate-900 flex items-center justify-center text-xs">
-                          <FontAwesomeIcon icon={faGlobe} />
+                          <Globe size="1em" />
                         </div>
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Platforms</span>
                       </div>
@@ -1221,7 +1198,7 @@ export default function AdminDashboard({
 
                       {/* Security Notice */}
                       <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 flex items-start gap-2.5">
-                        <FontAwesomeIcon icon={faShieldAlt} className="h-3.5 w-3.5 text-slate-500 mt-0.5 shrink-0" />
+                        <ShieldHalf className="h-3.5 w-3.5 text-slate-500 mt-0.5 shrink-0" />
                         <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                           The platform's data is kept separate from every other platform. The owner's invitation email is sent straight away.
                         </div>
@@ -1251,7 +1228,7 @@ export default function AdminDashboard({
                       >
                         {isProvisioning ? (
                           <>
-                            <FontAwesomeIcon icon={faSpinner} className="animate-spin" />
+                            <Loader2 size="1em" className="animate-spin" />
                             Creating…
                           </>
                         ) : (
@@ -1268,7 +1245,7 @@ export default function AdminDashboard({
                     <div className="bg-slate-900 text-white p-6 relative">
                       <div className="flex items-center gap-3">
                         <div className="h-10 w-10 rounded-xl bg-violet-500/20 text-violet-300 border border-violet-500/30 flex items-center justify-center shrink-0">
-                          <FontAwesomeIcon icon={faCheckCircle} className="h-5 w-5" />
+                          <CircleCheck className="h-5 w-5" />
                         </div>
                         <div>
                           <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Platform created</span>
@@ -1392,7 +1369,7 @@ export default function AdminDashboard({
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                   <div className="flex w-full items-stretch gap-2 sm:w-auto sm:items-center">
                     <div className="relative w-full sm:max-w-xs">
-                      <FontAwesomeIcon icon={faSearch} className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
                       <Input 
                         placeholder="Search users..." 
                         className="h-9 pl-8 text-xs font-semibold rounded-xl" 
@@ -1418,7 +1395,7 @@ export default function AdminDashboard({
                     <Dialog open={isInviteUserOpen} onOpenChange={setIsInviteUserOpen}>
                       <DialogTrigger render={
                         <Button data-tour="admin-invite-btn" size="sm">
-                          <FontAwesomeIcon icon={faPlus} />
+                          <Plus size="1em" />
                           {profile.isSuperAdmin ? 'Invite User' : 'Invite Landlord / User'}
                         </Button>
                       } />
@@ -1613,7 +1590,7 @@ export default function AdminDashboard({
                     </Dialog>
 
                     <Button variant="outline" size="sm" onClick={handleBulkExportUsers}>
-                      <FontAwesomeIcon icon={faDownload} className="text-zinc-400" />
+                      <Download size="1em" className="text-zinc-400" />
                       Export CSV
                     </Button>
                   </div>
@@ -1687,7 +1664,7 @@ export default function AdminDashboard({
                         <TableCell className="px-4 py-3 text-right">
                           {u.isSuperAdmin ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-1 text-[10px] font-semibold text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                              <FontAwesomeIcon icon={faShieldAlt} className="h-2.5 w-2.5" />
+                              <ShieldHalf className="h-2.5 w-2.5" />
                               Protected
                             </span>
                           ) : !profile.isSuperAdmin && u.isAdmin ? (
@@ -1698,7 +1675,7 @@ export default function AdminDashboard({
                             <DropdownMenu>
                               <DropdownMenuTrigger render={
                                 <Button variant="ghost" size="icon-sm" aria-label="User actions">
-                                  <FontAwesomeIcon icon={faEllipsisVertical} />
+                                  <EllipsisVertical size="1em" />
                                 </Button>
                               } />
                               <DropdownMenuContent align="end" className="w-48 rounded-xl p-1 shadow-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -1706,7 +1683,7 @@ export default function AdminDashboard({
                                 <DropdownMenuSeparator className="my-1 bg-slate-100 dark:bg-slate-800" />
                                 {onImpersonate && profile.isSuperAdmin && !u.isSuperAdmin && u.uid !== profile.uid && (
                                   <DropdownMenuItem onClick={() => onImpersonate(u)} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
-                                    <FontAwesomeIcon icon={faEye} className="mr-2 h-3.5 w-3.5 text-slate-400" /> View as this user
+                                    <Eye className="mr-2 h-3.5 w-3.5 text-slate-400" /> View as this user
                                   </DropdownMenuItem>
                                 )}
                                 {profile.isSuperAdmin && !u.isSuperAdmin && (u.role === 'landlord' || u.role === 'admin') && (
@@ -1734,13 +1711,13 @@ export default function AdminDashboard({
                                   </DropdownMenuItem>
                                 )}
                                 <DropdownMenuItem onClick={() => { setSelectedUserForRole(u); setUpdateRoleForm({ role: u.role }); setIsUpdateRoleOpen(true); }} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
-                                  <FontAwesomeIcon icon={faUserShield} className="mr-2 h-3.5 w-3.5 text-slate-400" /> Change Role
+                                  <ShieldUser className="mr-2 h-3.5 w-3.5 text-slate-400" /> Change Role
                                 </DropdownMenuItem>
                                 <DropdownMenuItem onClick={() => handlePauseAccount(u)} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20">
-                                  <FontAwesomeIcon icon={u.status === 'suspended' ? faCheckCircle : faTimesCircle} className="mr-2 h-3.5 w-3.5" /> {u.status === 'suspended' ? 'Activate Account' : 'Pause Access'}
+                                  {u.status === 'suspended' ? <CircleCheck className="mr-2 h-3.5 w-3.5" /> : <CircleX className="mr-2 h-3.5 w-3.5" />} {u.status === 'suspended' ? 'Activate Account' : 'Pause Access'}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem onClick={() => handleDeleteAccount(u)} className="text-xs font-semibold cursor-pointer rounded-lg px-2.5 py-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20">
-                                  <FontAwesomeIcon icon={faTrash} className="mr-2 h-3.5 w-3.5" /> Delete Account
+                                  <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete Account
                                 </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>
@@ -1797,7 +1774,7 @@ export default function AdminDashboard({
                     <strong className="tabular-nums text-[#1C2B33] dark:text-white">{filteredInvs.length}</strong> pending {filteredInvs.length === 1 ? 'invitation' : 'invitations'} · links expire after 7 days
                   </span>
                   <div className="relative w-full sm:max-w-xs shrink-0">
-                    <FontAwesomeIcon icon={faSearch} className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
                     <Input 
                       placeholder="Search invitations..." 
                       className="h-9 pl-8 text-xs font-semibold rounded-xl" 
@@ -1859,7 +1836,7 @@ export default function AdminDashboard({
                                       disabled={resendingEmail === inv.email || cancellingInviteEmail === inv.email}
                                       onClick={() => handleResendInvite(inv.email)}
                                     >
-                                      {resendingEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="animate-spin" /> : <><span className="sm:hidden">Resend</span><span className="hidden sm:inline">Resend invite</span></>}
+                                      {resendingEmail === inv.email ? <Loader2 size="1em" className="animate-spin" /> : <><span className="sm:hidden">Resend</span><span className="hidden sm:inline">Resend invite</span></>}
                                     </Button>
                                     <Button
                                       variant="destructive"
@@ -1868,7 +1845,7 @@ export default function AdminDashboard({
                                       onClick={() => handleCancelPendingInvite(inv.email)}
                                       title="Cancel invite"
                                     >
-                                      {cancellingInviteEmail === inv.email ? <FontAwesomeIcon icon={faSpinner} className="animate-spin" /> : 'Cancel'}
+                                      {cancellingInviteEmail === inv.email ? <Loader2 size="1em" className="animate-spin" /> : 'Cancel'}
                                     </Button>
                                   </div>
                                 </TableCell>
@@ -2605,7 +2582,7 @@ export default function AdminDashboard({
                 </Button>
               </div>
               <div className="relative w-full sm:max-w-xs shrink-0">
-                <FontAwesomeIcon icon={faSearch} className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
                 <Input 
                   placeholder="Search platforms..." 
                   className="h-9 pl-8 text-xs font-semibold rounded-xl" 
@@ -2738,7 +2715,7 @@ export default function AdminDashboard({
               <div className="flex flex-col xl:flex-row xl:items-center gap-4 justify-between">
                 <div className="max-sm:hidden">
                   <CardTitle className="text-lg font-bold flex items-center gap-2 text-slate-900 dark:text-white">
-                    <FontAwesomeIcon icon={faClipboardList} className="h-4 w-4 text-slate-400" />
+                    <ClipboardList className="h-4 w-4 text-slate-400" />
                     System Audit Trail
                   </CardTitle>
                   <CardDescription className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -2748,7 +2725,7 @@ export default function AdminDashboard({
 
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                   <div className="relative w-full sm:max-w-xs shrink-0">
-                    <FontAwesomeIcon icon={faSearch} className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
                     <Input 
                       placeholder="Search audit events..." 
                       className="h-9 pl-8 text-xs font-semibold rounded-xl" 
@@ -2771,7 +2748,7 @@ export default function AdminDashboard({
                   </div>
 
                   <Button variant="outline" size="sm" onClick={exportAuditCSV}>
-                    <FontAwesomeIcon icon={faDownload} className="text-zinc-400" />
+                    <Download size="1em" className="text-zinc-400" />
                     Export CSV
                   </Button>
                 </div>
@@ -2781,7 +2758,7 @@ export default function AdminDashboard({
             <CardContent className="p-0">
               {auditLoading ? (
                 <div className="flex items-center justify-center py-16 gap-3">
-                  <FontAwesomeIcon icon={faSpinner} className="h-4 w-4 animate-spin text-slate-400" />
+                  <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
                   <span className="text-xs font-semibold text-slate-400">Loading audit trail...</span>
                 </div>
               ) : (

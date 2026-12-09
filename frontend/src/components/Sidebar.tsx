@@ -9,7 +9,7 @@ import { tenantConfig } from '../config/tenant';
 import { useSubscriptionPlans, useUnreadCount } from '../lib/queries';
 import { resolveMediaUrl } from '../lib/fileUrl';
 import AccountMenu, { roleLabel } from './AccountMenu';
-import { openCommandPalette } from './CommandPalette';
+import { openCommandPalette } from './commandPaletteEvents';
 
 import type { PlatformBranding } from '../../../shared/whitelabel';
 

@@ -34,9 +34,6 @@
     "@capacitor/core": "^8.3.4",
     "@capgo/capacitor-updater": "^8.49.1",
     "@fontsource-variable/geist": "^5.2.8",
-    "@fortawesome/fontawesome-svg-core": "^7.2.0",
-    "@fortawesome/free-solid-svg-icons": "^7.2.0",
-    "@fortawesome/react-fontawesome": "^3.3.1",
     "@hookform/resolvers": "^5.2.2",
     "@neondatabase/serverless": "^1.1.0",
     "@onesignal/capacitor-plugin": "^1.0.6",
@@ -61,6 +58,7 @@
     "firebase": "^13.4.0",
     "helmet": "^8.2.0",
     "http-proxy-middleware": "^3.0.5",
+    "ioredis": "^5.11.1",
     "jspdf": "^4.2.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.546.0",
@@ -100,12 +98,11 @@
     "autoprefixer": "^10.4.21",
     "concurrently": "^9.2.1",
     "drizzle-kit": "^0.31.10",
+    "esbuild": "^0.27.2",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
-    "vite": "^6.2.0",
-    "vite-plugin-pwa": "^1.3.0",
-    "esbuild": "^0.27.2"
+    "vite": "^6.2.0"
   },
   "overrides": {
     "@grpc/grpc-js": "^1.14.7"

@@ -6,12 +6,13 @@ import LandingPage from './components/LandingPage';
 import AccountMenu from './components/AccountMenu';
 import PublicNavbar from './components/PublicNavbar';
 import Sidebar from './components/Sidebar';
-import CommandPalette from './components/CommandPalette';
+import CommandPaletteLauncher from './components/CommandPaletteLauncher';
 import Footer from './components/Footer';
 import ImpersonationBanner from './components/ImpersonationBanner';
 import AccountModeBanner from './components/AccountModeBanner';
 import DemoGuard from './components/DemoGuard';
-import AuthDialog, { type AuthIntent } from './components/auth/AuthDialog';
+import AuthDialog from './components/auth/LazyAuthDialog';
+import type { AuthIntent } from './components/auth/AuthDialog';
 import { tenantConfig } from './config/tenant';
 
 // Role dashboards and secondary routes are code-split so initial load stays fast and lean.
@@ -45,9 +46,7 @@ const DashboardFallback = () => (
 );
 
 import { logAudit } from './lib/audit';
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faExclamationTriangle, faSync, faCog } from '@fortawesome/free-solid-svg-icons';
-import { Compass, LogOut, X } from 'lucide-react';
+import { Compass, LogOut, RefreshCw, Settings, TriangleAlert, X } from 'lucide-react';
 import { MobileTabBar, DrawerNavItem } from './components/MobileNav';
 import { Toaster, toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -55,7 +54,7 @@ import { Input } from '@/components/ui/input';
 import { initializeOneSignal, promptForPush, showBrowserPushNotification, syncOneSignalIdentity } from './lib/oneSignal';
 import { resolveMediaUrl } from './lib/fileUrl';
 import { applyWhitelabelTheme, resetWhitelabelTheme } from './lib/whitelabel';
-import { shouldShowOnboarding } from './components/OnboardingTour';
+import { shouldShowOnboarding } from './components/onboardingVersion';
 import type { PlatformBranding } from '../../shared/whitelabel';
 import { isLandlordSubscriptionActive } from '../../shared/landlordSubscription';
 import { resolveAppScreen } from '../../shared/accountLifecycle';
@@ -828,14 +827,14 @@ export default function App() {
     return (
       <div className="flex min-h-screen w-full flex-col items-center justify-center bg-[#F4F3F8] dark:bg-[#0F1016] p-6 text-center space-y-4">
         <div className="h-14 w-14 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200/80 flex items-center justify-center">
-          <FontAwesomeIcon icon={faExclamationTriangle} className="h-6 w-6" />
+          <TriangleAlert className="h-6 w-6" />
         </div>
         <div>
           <h3 className="text-lg font-bold text-slate-900 dark:text-white">Profile Loading Error</h3>
           <p className="text-xs text-slate-500 max-w-xs mx-auto mt-1">{error}</p>
         </div>
         <Button onClick={() => window.location.reload()} size="sm" className="gap-2">
-          <FontAwesomeIcon icon={faSync} className="h-3.5 w-3.5" />
+          <RefreshCw className="h-3.5 w-3.5" />
           Reload Page
         </Button>
         <Toaster />
@@ -852,7 +851,7 @@ export default function App() {
         <div className="relative w-full max-w-[440px] bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-2xl rounded-2xl p-8 transition-all animate-in fade-in zoom-in-95 duration-200 flex flex-col gap-6">
           <div className="flex flex-col items-center gap-4 text-center">
             <div className="h-14 w-14 rounded-2xl bg-slate-900 dark:bg-slate-50 text-white dark:text-slate-900 flex items-center justify-center shadow-md">
-              <FontAwesomeIcon icon={faCog} className="text-xl" />
+              <Settings className="h-5 w-5" />
             </div>
             
             <div className="space-y-1.5">
@@ -892,7 +891,7 @@ export default function App() {
             
             {resetError && (
               <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-semibold animate-in fade-in duration-200">
-                <FontAwesomeIcon icon={faExclamationTriangle} className="text-sm shrink-0" />
+                <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
                 <span>{resetError}</span>
               </div>
             )}
@@ -953,7 +952,7 @@ export default function App() {
         />
       )}
       {activeProfile && (
-        <CommandPalette
+        <CommandPaletteLauncher
           profile={activeProfile}
           currentRole={currentRole as UserRole}
           onNavigate={setActiveTab}
@@ -1051,14 +1050,14 @@ export default function App() {
             {error ? (
               <div className="flex flex-col items-center justify-center py-20 text-center space-y-4">
                 <div className="h-14 w-14 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200/80 flex items-center justify-center">
-                  <FontAwesomeIcon icon={faExclamationTriangle} className="h-6 w-6" />
+                  <TriangleAlert className="h-6 w-6" />
                 </div>
                 <div>
                   <h3 className="text-lg font-bold text-slate-900 dark:text-white">Profile Loading Error</h3>
                   <p className="text-xs text-slate-500 max-w-xs mx-auto mt-1">{error}</p>
                 </div>
                 <Button onClick={() => window.location.reload()} size="sm" className="gap-2">
-                  <FontAwesomeIcon icon={faSync} className="h-3.5 w-3.5" />
+                  <RefreshCw className="h-3.5 w-3.5" />
                   Reload Page
                 </Button>
               </div>

@@ -1,5 +1,4 @@
 import { useState, type FormEvent, type MouseEvent, type TouchEvent } from 'react';
-import { format, differenceInCalendarDays, parseISO } from 'date-fns';
 import { BadgeCheck, Bookmark, CheckCircle2, ChevronLeft, ChevronRight, Heart, Home, Loader2, MapPin, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -126,6 +125,23 @@ type FieldErrors = Partial<Record<'name' | 'email' | 'phone' | 'dates', string>>
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const pad2 = (n: number) => String(n).padStart(2, '0');
+/** Local calendar date as `yyyy-MM-dd` (what a date input expects). */
+const toDateInputValue = (date: Date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+/** Whole calendar days from `from` to `to` (both `yyyy-MM-dd`); NaN when either is not a valid date. */
+const calendarDaysBetween = (to: string, from: string) => {
+  const toUtc = (value: string) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return NaN;
+    const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const date = new Date(y, m - 1, d);
+    // Reject overflowed dates such as 2026-02-31, like parseISO does.
+    if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return NaN;
+    return Date.UTC(y, m - 1, d);
+  };
+  return Math.round((toUtc(to) - toUtc(from)) / 86400000);
+};
+
 function ListingDetail({
   listing,
   prefill,
@@ -145,19 +161,19 @@ function ListingDetail({
   const displayTitle = normalizeDisplayText(listing.title);
   const displayLocation = normalizeDisplayText(listing.location);
   const isBnb = listing.type === 'bnb';
-  const today = format(new Date(), 'yyyy-MM-dd');
+  const today = toDateInputValue(new Date());
   const [name, setName] = useState(prefill?.name ?? '');
   const [email, setEmail] = useState(prefill?.email ?? '');
   const [phone, setPhone] = useState(prefill?.phone ?? '');
   const [message, setMessage] = useState('');
   const [checkIn, setCheckIn] = useState(today);
-  const [checkOut, setCheckOut] = useState(format(new Date(Date.now() + 86400000), 'yyyy-MM-dd'));
+  const [checkOut, setCheckOut] = useState(toDateInputValue(new Date(Date.now() + 86400000)));
   const [website, setWebsite] = useState('');
   const [errors, setErrors] = useState<FieldErrors>({});
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
 
-  const nights = isBnb ? differenceInCalendarDays(parseISO(checkOut), parseISO(checkIn)) : 0;
+  const nights = isBnb ? calendarDaysBetween(checkOut, checkIn) : 0;
 
   const validate = (): FieldErrors => {
     const next: FieldErrors = {};
