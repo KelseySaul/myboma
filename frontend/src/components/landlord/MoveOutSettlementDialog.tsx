@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Plus, Receipt, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import {
   calculateMoveOutSettlement,
   DEDUCTION_CATEGORY_LABELS,
@@ -170,8 +171,10 @@ export function MoveOutSettlementDialog({
               Tenant has <strong>{kes(unpaidBalance)}</strong> in unpaid rent invoices.
             </span>
           </div>
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="xs"
             onClick={() =>
               addDeduction({
                 category: 'unpaid_rent',
@@ -179,10 +182,9 @@ export function MoveOutSettlementDialog({
                 amount: String(Math.round(unpaidBalance)),
               })
             }
-            className="rounded-lg bg-amber-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800 dark:bg-amber-400 dark:text-zinc-950"
           >
             + Deduct arrears
-          </button>
+          </Button>
         </div>
       )}
 
@@ -192,13 +194,14 @@ export function MoveOutSettlementDialog({
           <p className="text-xs font-semibold text-zinc-900 dark:text-white">
             Move-out deductions (damages, repairs, bills)
           </p>
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="xs"
             onClick={() => addDeduction()}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
           >
-            <Plus className="h-3.5 w-3.5" /> Add item
-          </button>
+            <Plus /> Add item
+          </Button>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
@@ -248,14 +251,16 @@ export function MoveOutSettlementDialog({
                   value={item.amount}
                   onChange={(e) => updateDeduction(item.id, { amount: e.target.value })}
                 />
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-lg"
                   onClick={() => removeDeduction(item.id)}
                   aria-label="Remove deduction"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
+                  className="text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-red-400"
                 >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                  <Trash2 />
+                </Button>
               </div>
             ))}
           </div>
@@ -298,7 +303,7 @@ export function MoveOutSettlementDialog({
               onClick={() => setRefundStatus('pending')}
               className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
                 refundStatus === 'pending'
-                  ? 'border-violet-600 bg-violet-50 text-violet-950 dark:border-violet-400 dark:bg-violet-500/15 dark:text-white'
+                  ? 'border-[#5B21B6] bg-violet-50/60 text-zinc-900 ring-2 ring-violet-500/20 dark:border-violet-400 dark:bg-violet-500/10 dark:text-white'
                   : 'border-zinc-200 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
               }`}
             >
@@ -310,7 +315,7 @@ export function MoveOutSettlementDialog({
               onClick={() => setRefundStatus('refunded')}
               className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
                 refundStatus === 'refunded'
-                  ? 'border-emerald-600 bg-emerald-50 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-500/15 dark:text-white'
+                  ? 'border-[#5B21B6] bg-violet-50/60 text-zinc-900 ring-2 ring-violet-500/20 dark:border-violet-400 dark:bg-violet-500/10 dark:text-white'
                   : 'border-zinc-200 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
               }`}
             >

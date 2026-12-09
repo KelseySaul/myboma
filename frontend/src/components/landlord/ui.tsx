@@ -1,5 +1,6 @@
 import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
+import { buttonVariants } from '@/components/ui/button';
 import type { PropertyStatus, RentPayment } from './types';
 
 export const kes = (amount: number) => `KSh ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
@@ -32,13 +33,15 @@ export function useBusy() {
   return { busy, run, isBusy: (key: string) => busy === key };
 }
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success';
 
-const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-violet-700 hover:bg-violet-800 text-white shadow-xs ',
-  secondary: 'border border-[#D5D2E3] bg-white text-[#161426] hover:border-violet-300 hover:bg-[#F8F7FC] dark:border-white/12 dark:bg-[#181922] dark:text-slate-100 dark:hover:bg-white/5 shadow-2xs',
-  ghost: 'text-[#5D5A73] hover:bg-violet-600/[0.06] hover:text-[#161426] dark:text-slate-300 dark:hover:bg-white/8 dark:hover:text-white',
-  danger: 'border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:bg-[#181922] dark:text-rose-400',
+/** Maps the landlord action roles onto the shared flat button variants. */
+const VARIANTS: Record<Variant, 'default' | 'outline' | 'ghost' | 'destructive' | 'success'> = {
+  primary: 'default',
+  secondary: 'outline',
+  ghost: 'ghost',
+  danger: 'destructive',
+  success: 'success',
 };
 
 interface ActionButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -54,12 +57,10 @@ export function ActionButton({ variant = 'primary', size = 'md', loading, icon, 
       type="button"
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg font-semibold transition active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-50 ${
-        size === 'sm' ? 'h-8.5 px-3 text-xs' : 'h-10 px-4 text-sm'
-      } ${VARIANTS[variant]} ${className}`}
+      className={buttonVariants({ variant: VARIANTS[variant], size: size === 'sm' ? 'sm' : 'default', className })}
       {...props}
     >
-      {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : icon}
+      {loading ? <Loader2 className="animate-spin" /> : icon}
       {children}
     </button>
   );
@@ -160,7 +161,7 @@ export function SearchInput({ value, onChange, placeholder }: { value: string; o
 
 export function FilterChips<T extends string>({ options, value, onChange }: { options: { id: NoInfer<T>; label: string; count?: number }[]; value: T; onChange: (value: NoInfer<T>) => void }) {
   return (
-    <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible" role="tablist">
+    <div className="no-scrollbar inline-flex max-w-full overflow-x-auto rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]" role="tablist">
       {options.map((option) => (
         <button
           key={option.id}
@@ -168,10 +169,10 @@ export function FilterChips<T extends string>({ options, value, onChange }: { op
           role="tab"
           aria-selected={value === option.id}
           onClick={() => onChange(option.id)}
-          className={`h-9 shrink-0 rounded-lg px-3 text-xs font-semibold transition sm:h-8.5 ${
+          className={`shrink-0 cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
             value === option.id
-              ? 'bg-zinc-900 dark:bg-zinc-700 text-white shadow-xs '
-              : 'border border-[#221844]/[0.09] bg-white text-[#5D5A73] hover:border-violet-300 hover:bg-[#F8F7FC] hover:text-[#161426] dark:border-white/[0.08] dark:bg-[#181922] dark:text-slate-300'
+              ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+              : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
           }`}
         >
           {option.label}

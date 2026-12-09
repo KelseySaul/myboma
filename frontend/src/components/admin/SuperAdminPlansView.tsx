@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { SectionTabs } from '@/components/ui/section-tabs';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -160,8 +161,8 @@ function ExtraUnitPriceEditor({ plan, onSaved }: { plan: DynamicSubscriptionPlan
           onChange={(e) => setValue(e.target.value)}
           className="h-8 text-xs"
         />
-        <Button size="sm" className="h-8 shrink-0" disabled={saving || !dirty} onClick={() => void save()}>
-          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
+        <Button size="sm" className="shrink-0" disabled={saving || !dirty} onClick={() => void save()}>
+          {saving ? <Loader2 className="animate-spin" /> : 'Save'}
         </Button>
       </div>
       <p className="mt-1 text-[10px] text-zinc-500">
@@ -367,8 +368,8 @@ export default function SuperAdminPlansView() {
             Edit prices, unit limits, building limits, and features — updates take effect immediately in the database, checkout, and signup screens.
           </p>
         </div>
-        <Button onClick={openCreate} className="gap-2 rounded-xl bg-[#5B21B6] text-white hover:bg-[#4C1D95] shrink-0">
-          <Plus className="h-4 w-4" />
+        <Button onClick={openCreate} className="shrink-0">
+          <Plus />
           Add new plan
         </Button>
       </div>
@@ -405,8 +406,8 @@ export default function SuperAdminPlansView() {
       </div>
 
       {/* Filter Bar */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {(
+      <SectionTabs<PlanFilter>
+        tabs={
           [
             { id: 'all', label: 'All plans' },
             { id: 'landlord', label: 'Landlords' },
@@ -414,21 +415,10 @@ export default function SuperAdminPlansView() {
             { id: 'active', label: 'Active' },
             { id: 'inactive', label: 'Hidden' },
           ] as { id: PlanFilter; label: string }[]
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setFilter(tab.id)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              filter === tab.id
-                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
-                : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+        }
+        value={filter}
+        onChange={setFilter}
+      />
 
       {/* Plans Grid */}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -543,32 +533,31 @@ export default function SuperAdminPlansView() {
                     {plan.subscriberCount ?? 0} active
                   </span>
                   <div className="flex items-center gap-1.5">
-                    <Button size="sm" variant="outline" className="h-8 gap-1 rounded-lg px-2.5 text-xs" onClick={() => openEdit(plan)} disabled={isBusy}>
-                      <Edit3 className="h-3 w-3" /> Edit
+                    <Button size="sm" variant="outline" onClick={() => openEdit(plan)} disabled={isBusy}>
+                      <Edit3 /> Edit
                     </Button>
                     {plan.id !== 'free' && (
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-8 gap-1 rounded-lg px-2.5 text-xs"
                         onClick={() => void handleToggleActive(plan)}
                         disabled={isBusy}
                         title={plan.isActive ? 'Hide plan from new signups' : 'Make plan visible'}
                       >
-                        {plan.isActive ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                        {plan.isActive ? <EyeOff /> : <Eye />}
                         {plan.isActive ? 'Hide' : 'Show'}
                       </Button>
                     )}
                     {!plan.isSystem && plan.id !== 'free' && (
                       <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-8 rounded-lg px-2 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700 border-rose-200 dark:border-rose-900"
+                        size="icon-sm"
+                        variant="destructive"
+                        aria-label="Delete plan"
                         onClick={() => void handleDelete(plan)}
                         disabled={isBusy || (plan.subscriberCount ?? 0) > 0}
                         title={(plan.subscriberCount ?? 0) > 0 ? 'Hide instead of deleting while accounts are subscribed' : 'Delete plan'}
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 />
                       </Button>
                     )}
                   </div>
@@ -845,11 +834,11 @@ export default function SuperAdminPlansView() {
             )}
 
             <div className="flex items-center justify-end gap-2 border-t border-zinc-100 pt-4 dark:border-zinc-800">
-              <Button type="button" variant="ghost" onClick={() => setDialogOpen(false)} disabled={saving}>
+              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)} disabled={saving}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving} className="gap-2 bg-[#5B21B6] text-white hover:bg-[#4C1D95]">
-                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+              <Button type="submit" disabled={saving}>
+                {saving && <Loader2 className="animate-spin" />}
                 {editingPlan ? 'Save changes' : 'Create plan'}
               </Button>
             </div>
@@ -866,7 +855,7 @@ export default function SuperAdminPlansView() {
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={() => setDeleteConfirmPlan(null)} disabled={Boolean(busyPlanId)}>
+            <Button type="button" variant="outline" onClick={() => setDeleteConfirmPlan(null)} disabled={Boolean(busyPlanId)}>
               Cancel
             </Button>
             <Button
@@ -874,9 +863,8 @@ export default function SuperAdminPlansView() {
               variant="destructive"
               onClick={confirmDeletePlan}
               disabled={Boolean(busyPlanId)}
-              className="gap-2"
             >
-              {busyPlanId && <Loader2 className="h-4 w-4 animate-spin" />}
+              {busyPlanId && <Loader2 className="animate-spin" />}
               Delete plan
             </Button>
           </div>

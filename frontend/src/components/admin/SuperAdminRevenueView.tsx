@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { SectionTabs } from '@/components/ui/section-tabs';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -254,7 +255,7 @@ export default function SuperAdminRevenueView() {
         <CardContent className="flex flex-col items-center justify-center gap-3 py-12 text-center">
           <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">Could not load revenue and accounts data.</p>
           <Button size="sm" variant="outline" onClick={() => refetch()}>
-            <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
+            <RefreshCw /> Retry
           </Button>
         </CardContent>
       </Card>
@@ -351,38 +352,20 @@ export default function SuperAdminRevenueView() {
 
       {/* Sub-navigation + Refresh */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" className="inline-flex flex-wrap rounded-xl border border-zinc-200/80 bg-white p-1 dark:border-white/10 dark:bg-[#181922]">
-          {(
-            [
-              { id: 'users', label: `All accounts (${summary.totalUsers - summary.roleCounts.superadmin})`, icon: Users },
-              { id: 'stopped', label: `Stopped at sign-up (${stoppedSignups.length})`, icon: UserX },
-              { id: 'payments', label: `Earnings & receipts (${summary.totalConfirmedPayments})`, icon: FileText },
-              { id: 'renewals', label: `Renewals due (${dueAccounts.length})`, icon: Bell },
-            ] as const
-          ).map(({ id, label, icon: Icon }) => {
-            const active = section === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSection(id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                  active
-                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
-                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <SectionTabs<typeof section>
+          className="min-w-0 flex-1"
+          tabs={[
+            { id: 'users', label: 'All accounts', count: summary.totalUsers - summary.roleCounts.superadmin, icon: Users },
+            { id: 'stopped', label: 'Stopped at sign-up', count: stoppedSignups.length, icon: UserX },
+            { id: 'payments', label: 'Earnings & receipts', count: summary.totalConfirmedPayments, icon: FileText },
+            { id: 'renewals', label: 'Renewals due', count: dueAccounts.length, icon: Bell },
+          ]}
+          value={section}
+          onChange={setSection}
+        />
 
-        <Button size="sm" variant="outline" onClick={() => refetch()} disabled={isFetching} className="h-8 gap-1.5 text-xs">
-          <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+        <Button size="sm" variant="outline" onClick={() => refetch()} disabled={isFetching}>
+          <RefreshCw className={isFetching ? 'animate-spin' : ''} />
           Refresh
         </Button>
       </div>
@@ -465,13 +448,12 @@ export default function SuperAdminRevenueView() {
                     {canRemind && (
                       <div className="pt-1">
                         <Button
-                          size="sm"
+                          size="xs"
                           variant="outline"
                           disabled={busyId === `remind-${u.uid}`}
                           onClick={() => handleRemind(u)}
-                          className="h-7 gap-1 text-[11px]"
                         >
-                          <Send className="h-3 w-3" />
+                          <Send />
                           {busyId === `remind-${u.uid}` ? 'Sending…' : 'Remind renewal'}
                         </Button>
                       </div>
@@ -577,13 +559,12 @@ export default function SuperAdminRevenueView() {
                         <TableCell className="px-4 py-3 text-right">
                           {canRemind ? (
                             <Button
-                              size="sm"
+                              size="xs"
                               variant="outline"
                               disabled={busyId === `remind-${u.uid}`}
                               onClick={() => handleRemind(u)}
-                              className="h-7 gap-1 text-[11px]"
                             >
-                              <Send className="h-3 w-3" />
+                              <Send />
                               {busyId === `remind-${u.uid}` ? 'Sending…' : 'Remind'}
                             </Button>
                           ) : (
@@ -650,7 +631,7 @@ export default function SuperAdminRevenueView() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="inline-flex flex-wrap rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]">
                 {(
                   [
                     { id: 'all', label: `All drop-offs (${stoppedSignups.length})` },
@@ -664,10 +645,10 @@ export default function SuperAdminRevenueView() {
                     key={item.id}
                     type="button"
                     onClick={() => setStoppedStageFilter(item.id)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                       stoppedStageFilter === item.id
-                        ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
-                        : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-white/[0.06] dark:text-zinc-300'
+                        ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
                     }`}
                   >
                     {item.label}
@@ -747,9 +728,8 @@ export default function SuperAdminRevenueView() {
                                 variant="outline"
                                 disabled={busyId === `stopped-${item.id}`}
                                 onClick={() => handleFollowUpStopped(item)}
-                                className="h-8 gap-1.5 text-xs"
                               >
-                                <Send className="h-3.5 w-3.5" />
+                                <Send />
                                 {busyId === `stopped-${item.id}` ? 'Sending…' : 'Send follow-up'}
                               </Button>
                             ) : (
@@ -807,7 +787,7 @@ export default function SuperAdminRevenueView() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1">
+              <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]">
                 {(
                   [
                     { id: 'all', label: 'All payers' },
@@ -819,10 +799,10 @@ export default function SuperAdminRevenueView() {
                     key={item.id}
                     type="button"
                     onClick={() => setPaymentAudience(item.id)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                       paymentAudience === item.id
-                        ? 'bg-violet-600 text-white'
-                        : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-white/[0.06] dark:text-zinc-300'
+                        ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
                     }`}
                   >
                     {item.label}
@@ -830,16 +810,16 @@ export default function SuperAdminRevenueView() {
                 ))}
               </div>
               <span className="hidden h-4 w-px bg-zinc-200 dark:bg-white/10 sm:inline-block" />
-              <div className="flex items-center gap-1">
+              <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]">
                 {(['confirmed', 'pending', 'rejected', 'all'] as const).map((st) => (
                   <button
                     key={st}
                     type="button"
                     onClick={() => setPaymentStatus(st)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold capitalize transition cursor-pointer ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition cursor-pointer ${
                       paymentStatus === st
-                        ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
-                        : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-white/[0.06] dark:text-zinc-300'
+                        ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
                     }`}
                   >
                     {st}
@@ -876,13 +856,12 @@ export default function SuperAdminRevenueView() {
                     {canRemind && (
                       <div className="pt-1">
                         <Button
-                          size="sm"
+                          size="xs"
                           variant="outline"
                           disabled={busyId === `remind-${u.uid}`}
                           onClick={() => handleRemind(u)}
-                          className="h-7 gap-1 text-[11px]"
                         >
-                          <Send className="h-3 w-3" />
+                          <Send />
                           {busyId === `remind-${u.uid}` ? 'Sending…' : 'Remind renewal'}
                         </Button>
                       </div>
@@ -940,20 +919,19 @@ export default function SuperAdminRevenueView() {
                       <TableCell className="px-4 py-3 text-right">
                         {p.status === 'confirmed' ? (
                           <div className="inline-flex items-center gap-1">
-                            <Button size="sm" variant="ghost" onClick={() => setPreviewReceipt(p)} className="h-7 px-2 text-[11px]">
+                            <Button size="xs" variant="ghost" onClick={() => setPreviewReceipt(p)}>
                               View
                             </Button>
-                            <Button size="sm" variant="ghost" onClick={() => downloadReceiptText(p)} title="Download receipt" className="h-7 px-2">
-                              <Download className="h-3.5 w-3.5" />
+                            <Button size="icon-xs" variant="ghost" onClick={() => downloadReceiptText(p)} title="Download receipt" aria-label="Download receipt">
+                              <Download />
                             </Button>
                             <Button
-                              size="sm"
+                              size="xs"
                               variant="outline"
                               disabled={busyId === `receipt-${p.id}`}
                               onClick={() => handleResendReceipt(p)}
-                              className="h-7 gap-1 px-2 text-[11px]"
                             >
-                              <Mail className="h-3 w-3" />
+                              <Mail />
                               {busyId === `receipt-${p.id}` ? '…' : 'Email'}
                             </Button>
                           </div>
@@ -1055,9 +1033,8 @@ export default function SuperAdminRevenueView() {
                               size="sm"
                               disabled={busyId === `remind-${u.uid}`}
                               onClick={() => handleRemind(u)}
-                              className="h-8 gap-1.5 text-xs"
                             >
-                              <Send className="h-3.5 w-3.5" />
+                              <Send />
                               {busyId === `remind-${u.uid}` ? 'Sending…' : 'Send reminder'}
                             </Button>
                           </TableCell>
@@ -1111,15 +1088,14 @@ export default function SuperAdminRevenueView() {
           <DialogFooter>
             {previewReceipt && (
               <>
-                <Button variant="outline" onClick={() => downloadReceiptText(previewReceipt)} className="gap-1.5">
-                  <Download className="h-4 w-4" /> Download
+                <Button variant="outline" onClick={() => downloadReceiptText(previewReceipt)}>
+                  <Download /> Download
                 </Button>
                 <Button
                   disabled={busyId === `receipt-${previewReceipt.id}`}
                   onClick={() => handleResendReceipt(previewReceipt)}
-                  className="gap-1.5"
                 >
-                  <Mail className="h-4 w-4" /> Resend email
+                  <Mail /> Resend email
                 </Button>
               </>
             )}

@@ -76,10 +76,8 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
             aria-pressed={saved}
             onClick={(event) => onToggleSave(event, listing.id)}
             onKeyDown={(event) => event.stopPropagation()}
-            className={`flex size-8 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition ${
-              saved
-                ? 'bg-white text-zinc-950'
-                : 'bg-black/35 text-white hover:bg-white hover:text-zinc-950'
+            className={`flex size-8 cursor-pointer items-center justify-center rounded-full bg-white/90 shadow-sm backdrop-blur transition hover:bg-white ${
+              saved ? 'text-blue-500' : 'text-zinc-800'
             }`}
           >
             <Bookmark className="h-3.5 w-3.5" fill={saved ? 'currentColor' : 'none'} />
@@ -92,10 +90,8 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
             aria-pressed={liked}
             onClick={(event) => onToggleLike(event, listing.id)}
             onKeyDown={(event) => event.stopPropagation()}
-            className={`flex size-8 items-center justify-center rounded-full shadow-sm backdrop-blur-md transition ${
-              liked
-                ? 'bg-white text-rose-600'
-                : 'bg-black/35 text-white hover:bg-white hover:text-rose-600'
+            className={`flex size-8 cursor-pointer items-center justify-center rounded-full bg-white/90 shadow-sm backdrop-blur transition hover:bg-white ${
+              liked ? 'text-pink-500' : 'text-zinc-800'
             }`}
           >
             <Heart className="h-3.5 w-3.5" fill={liked ? 'currentColor' : 'none'} />

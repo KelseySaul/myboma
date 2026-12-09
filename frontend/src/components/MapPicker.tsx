@@ -1,6 +1,7 @@
 import { CircleMarker, MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import type { LatLngExpression } from 'leaflet';
 import { useEffect } from 'react';
+import { Button } from '@/components/ui/button';
 import 'leaflet/dist/leaflet.css';
 
 export type MapCoordinates = { latitude: number; longitude: number };
@@ -61,9 +62,9 @@ export default function MapPicker({ value, onChange, onClear }: MapPickerProps) 
             {value ? `${value.latitude.toFixed(6)}, ${value.longitude.toFixed(6)}` : 'Optional — tap the exact building location'}
           </span>
           {value && onClear && (
-            <button type="button" onClick={onClear} className="text-xs font-medium text-zinc-600 underline underline-offset-2 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white">
+            <Button type="button" variant="link" size="xs" onClick={onClear} className="h-auto px-0">
               Remove pin
-            </button>
+            </Button>
           )}
         </div>
       </div>

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readdirSync, readFileSync} from 'node:fs';
 import {before, describe, it} from 'node:test';
 import {applyAccountLimits, getSubscriptionFeatures, DEFAULT_SUBSCRIPTION_PLANS} from '../../shared/landlordSubscription';
 import type * as MiddlewareModule from '../server/http/middleware';
@@ -7,8 +8,10 @@ import {provisionUserSchema} from '../server/provisionPolicy';
 // db/client.ts requires a connection string at import time; nothing here queries it.
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost/test';
 let isOwnerOnlyRoute: typeof MiddlewareModule.isOwnerOnlyRoute;
+let isDemoLockedRoute: typeof MiddlewareModule.isDemoLockedRoute;
+let DEMO_LOCKED_ROUTES: typeof MiddlewareModule.DEMO_LOCKED_ROUTES;
 before(async () => {
-  ({isOwnerOnlyRoute} = await import('../server/http/middleware'));
+  ({isOwnerOnlyRoute, isDemoLockedRoute, DEMO_LOCKED_ROUTES} = await import('../server/http/middleware'));
 });
 
 const plan = {maxListings: 10, maxBuildings: 2};
@@ -87,6 +90,40 @@ describe('co-managers stay out of account-level routes', () => {
       '/merchants',
     ]) {
       assert.equal(isOwnerOnlyRoute(path, owner), false, path);
+    }
+  });
+});
+
+describe('the public demo keeps People and Finance pages locked', () => {
+  it('refuses the read endpoints behind the locked pages', () => {
+    for (const path of [
+      '/landlord/meter-readings',
+      '/landlord/paybill-transactions',
+      '/landlord/owner-payouts',
+      '/landlord/owner-statements',
+      '/landlord/owner-statements.csv',
+      '/landlord/reports/summary',
+      '/landlord/reports/:kind.csv',
+      '/landlord/co-managers',
+    ]) {
+      assert.equal(isDemoLockedRoute(path), true, path);
+    }
+  });
+
+  it('still serves what Overview and Properties need', () => {
+    for (const path of ['/landlord/dashboard', '/session', '/notifications/unread-count', undefined]) {
+      assert.equal(isDemoLockedRoute(path), false, String(path));
+    }
+  });
+
+  it('only lists routes that exist, so a rename cannot quietly unlock a page', () => {
+    const routesDir = new URL('../server/routes/', import.meta.url);
+    const source = readdirSync(routesDir)
+      .filter((file) => file.endsWith('.ts'))
+      .map((file) => readFileSync(new URL(file, routesDir), 'utf8'))
+      .join('\n');
+    for (const path of DEMO_LOCKED_ROUTES) {
+      assert.ok(source.includes(`'${path}'`), `${path} is not a registered route`);
     }
   });
 });

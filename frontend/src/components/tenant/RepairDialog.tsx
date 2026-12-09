@@ -94,12 +94,12 @@ export default function RepairDialog({ open, onOpenChange, property, onCreated }
                   aria-pressed={priority === value}
                   className={`rounded-xl border p-3 text-left transition ${
                     priority === value
-                      ? 'border-zinc-950 bg-zinc-950 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                      ? 'border-[#5B21B6] ring-2 ring-violet-500/20 dark:border-violet-400'
                       : 'border-zinc-200 hover:border-zinc-400 dark:border-zinc-700'
                   }`}
                 >
                   <span className="block text-sm font-semibold">{PRIORITY_LABELS[value]}</span>
-                  <span className={`block text-xs ${priority === value ? 'opacity-80' : 'text-zinc-500'}`}>{PRIORITY_HINTS[value]}</span>
+                  <span className="block text-xs text-zinc-500">{PRIORITY_HINTS[value]}</span>
                 </button>
               ))}
             </div>

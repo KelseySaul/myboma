@@ -1,4 +1,5 @@
 import { Sparkles, Check, RotateCcw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 
 export type PresetPropertyType = 'residential' | 'commercial' | 'bnb';
 
@@ -163,14 +164,15 @@ export default function PropertyDescriptionPresets({
           Quick-fill description
         </span>
         {description.trim().length > 0 && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             onClick={() => onChangeDescription('')}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 transition hover:text-zinc-900 dark:hover:text-white"
           >
-            <RotateCcw className="h-3 w-3" />
+            <RotateCcw />
             Clear
-          </button>
+          </Button>
         )}
       </div>
 
@@ -197,10 +199,10 @@ export default function PropertyDescriptionPresets({
               key={item.label}
               type="button"
               onClick={() => toggleHighlight(item)}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                 active
-                  ? 'bg-violet-700 text-white shadow-2xs'
-                  : 'border border-zinc-200 bg-white text-zinc-700 hover:border-violet-300 hover:text-violet-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                  ? 'border-[#5B21B6] bg-violet-50 text-violet-900 ring-2 ring-violet-500/20 dark:border-violet-400 dark:bg-violet-500/15 dark:text-white'
+                  : 'border-zinc-200 bg-white text-zinc-700 hover:border-violet-300 hover:text-violet-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
               }`}
             >
               {active && <Check className="h-3 w-3" />}

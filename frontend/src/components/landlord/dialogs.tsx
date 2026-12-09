@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { uploadFile, type AssignTenantOptions } from '../../lib/api';
 import { resolveMediaUrl } from '../../lib/fileUrl';
@@ -182,7 +183,7 @@ function MoveInPaymentFields({
       {/* Security Deposit 3-Way Selector */}
       <div className="space-y-2">
         <p className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">Security deposit (refundable at move-out)</p>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]">
           {[
             { id: 'none' as const, label: 'No deposit' },
             { id: 'bill_now' as const, label: 'Bill now (unpaid)' },
@@ -192,10 +193,10 @@ function MoveInPaymentFields({
               key={opt.id}
               type="button"
               onClick={() => setDepositMode(opt.id)}
-              className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
+              className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 value.depositMode === opt.id
-                  ? 'bg-[#5B21B6] text-white'
-                  : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
+                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                  : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
               }`}
             >
               {opt.label}
@@ -243,10 +244,10 @@ function MoveInPaymentFields({
                 key={preset.months}
                 type="button"
                 onClick={() => onChange({ ...value, prepaidMonths: preset.months })}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
                   value.prepaidMonths === preset.months
-                    ? 'bg-[#5B21B6] text-white'
-                    : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
+                    ? 'border-[#5B21B6] bg-violet-50 text-violet-900 ring-2 ring-violet-500/20 dark:border-violet-400 dark:bg-violet-500/15 dark:text-white'
+                    : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
                 }`}
               >
                 {preset.label}
@@ -740,16 +741,16 @@ export function BuildingDialog({ open, onClose, building, existingUnits = [], re
         {photoUrl ? (
           <div className="mt-3 flex items-center gap-3">
             <img src={resolveMediaUrl(photoUrl)} alt="" className="h-16 w-24 rounded-lg object-cover" />
-            <button type="button" onClick={() => setPhotoUrl(null)} className="text-xs font-medium text-zinc-600 underline underline-offset-2 hover:text-zinc-950 dark:text-zinc-300">
+            <Button type="button" variant="link" size="xs" onClick={() => setPhotoUrl(null)} className="h-auto p-0">
               Remove photo
-            </button>
+            </Button>
           </div>
         ) : (
           <PhotoCaptureControl className="mt-3" uploading={uploading} uploadLabel="Upload photo" captureLabel="Take photo" onFiles={onPhoto} />
         )}
         {photoUrl && (
           <div className="mt-3 grid gap-2">
-            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Which units get this photo">
+            <div className="inline-flex justify-self-start rounded-lg bg-zinc-100 p-0.5 dark:bg-white/[0.06]" role="radiogroup" aria-label="Which units get this photo">
               {(['all', 'choose'] as const).map((target) => (
                 <button
                   key={target}
@@ -757,10 +758,10 @@ export function BuildingDialog({ open, onClose, building, existingUnits = [], re
                   role="radio"
                   aria-checked={photoTarget === target}
                   onClick={() => setPhotoTarget(target)}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                     photoTarget === target
-                      ? 'border-transparent bg-zinc-900 text-white dark:bg-zinc-700'
-                      : 'border-zinc-200 text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:text-zinc-200'
+                      ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                      : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                   }`}
                 >
                   {target === 'all' ? 'Use for all units' : 'Choose units'}
@@ -780,7 +781,7 @@ export function BuildingDialog({ open, onClose, building, existingUnits = [], re
                       onClick={() => toggleChosen(choice.key)}
                       className={`rounded-lg border px-2.5 py-1 text-xs transition ${
                         chosen.includes(choice.key)
-                          ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-600 dark:bg-zinc-700'
+                          ? 'border-[#5B21B6] bg-violet-50 text-violet-900 ring-2 ring-violet-500/20 dark:border-violet-400 dark:bg-violet-500/15 dark:text-white'
                           : 'border-zinc-200 text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:text-zinc-200'
                       }`}
                     >

@@ -1,5 +1,6 @@
 import { UserProfile } from '../App';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { Button } from '@/components/ui/button';
 import { faEye, faSignOutAlt, faExclamationTriangle } from '@fortawesome/free-solid-svg-icons';
 
 interface ImpersonationBannerProps {
@@ -58,16 +59,10 @@ export default function ImpersonationBanner({ target, onExit }: ImpersonationBan
           Read only. Changes are not allowed.
         </div>
 
-        <button
-          onClick={onExit}
-          className="flex items-center gap-2 px-4 py-1.5 rounded-xl
-            bg-white/10 hover:bg-white/20 border border-white/20 hover:border-white/40
-            text-white text-xs font-black uppercase tracking-widest
-            transition-all duration-200 hover:scale-105 active:scale-95"
-        >
-          <FontAwesomeIcon icon={faSignOutAlt} className="h-3.5 w-3.5" />
+        <Button variant="outline" size="sm" onClick={onExit}>
+          <FontAwesomeIcon icon={faSignOutAlt} />
           Stop viewing
-        </button>
+        </Button>
       </div>
     </div>
   );

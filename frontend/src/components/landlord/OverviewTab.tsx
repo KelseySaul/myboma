@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Banknote, BellRing, Building2, Home, Mail, Plus, UserPlus, Wrench } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { IconTile, type TileTone } from '@/components/ui/icon-tile';
 import { invoiceBalance, nonDepositBilled, nonDepositCollected } from '../../../../shared/billing';
 import type { LandlordTab, MaintenanceRequest, Property, RentPayment } from './types';
 import { ActionButton, EmptyBlock, Panel, Skeleton, StatusPill, daysLate, isLate, kes } from './ui';
@@ -116,13 +118,14 @@ export default function OverviewTab(props: OverviewTabProps) {
     );
   }
 
-  const stats: { label: string; value: string; note: string; tab: LandlordTab; icon: typeof Home }[] = [
+  const stats: { label: string; value: string; note: string; tab: LandlordTab; icon: typeof Home; tone: TileTone }[] = [
     {
       label: 'Collected this month',
       value: kes(month.collected),
       note: month.expected ? `${collectedPct}% of ${kes(month.expected)} due` : 'No rent due this month',
       tab: 'finances',
       icon: Banknote,
+      tone: 'payments',
     },
     {
       label: 'Late rent',
@@ -130,6 +133,7 @@ export default function OverviewTab(props: OverviewTabProps) {
       note: late.length ? `${late.length} unpaid ${late.length === 1 ? 'invoice' : 'invoices'}` : 'Everyone is up to date',
       tab: 'finances',
       icon: BellRing,
+      tone: 'danger',
     },
     {
       label: 'Occupied units',
@@ -142,6 +146,7 @@ export default function OverviewTab(props: OverviewTabProps) {
             : 'Fully occupied',
       tab: 'properties',
       icon: Building2,
+      tone: 'properties',
     },
     {
       label: 'Open repairs',
@@ -149,6 +154,7 @@ export default function OverviewTab(props: OverviewTabProps) {
       note: props.maintenanceEnabled ? (openRepairs.length ? 'Waiting for you' : 'Nothing to fix') : 'Available on Pro plans',
       tab: 'maintenance',
       icon: Wrench,
+      tone: 'maintenance',
     },
   ];
 
@@ -177,7 +183,7 @@ export default function OverviewTab(props: OverviewTabProps) {
       </div>
 
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4 lg:gap-3.5">
-        {stats.map(({ label, value, note, tab, icon: Icon }) => {
+        {stats.map(({ label, value, note, tab, icon, tone }) => {
           const isRevenue = label === 'Collected this month';
           return (
             <button
@@ -188,15 +194,7 @@ export default function OverviewTab(props: OverviewTabProps) {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-[11px] font-medium text-[#5D5A73] sm:text-[13px] dark:text-slate-400">{label}</span>
-                <span
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg sm:h-8 sm:w-8 ${
-                    isRevenue
-                      ? 'bg-violet-50 text-[#5B21B6] dark:bg-violet-500/20 dark:text-violet-300'
-                      : 'bg-zinc-100 text-zinc-600 dark:bg-white/8 dark:text-slate-300'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={1.85} />
-                </span>
+                <IconTile icon={icon} tone={tone} size="sm" />
               </div>
               <p className="mt-2.5 text-xl font-semibold tabular-nums tracking-[-0.03em] text-[#161426] sm:mt-3 sm:text-2xl dark:text-white">{value}</p>
               <p className="mt-1 truncate text-[11px] text-[#5D5A73] sm:text-xs dark:text-slate-400">{note}</p>
@@ -233,7 +231,7 @@ export default function OverviewTab(props: OverviewTabProps) {
         <div className="space-y-6">
           <Panel
             title="Repairs"
-            action={props.maintenanceEnabled && openRepairs.length > 0 && <button type="button" onClick={() => props.onOpenTab('maintenance')} className="text-sm font-medium text-zinc-500 hover:text-zinc-950 dark:hover:text-white">See all</button>}
+            action={props.maintenanceEnabled && openRepairs.length > 0 && <Button type="button" variant="link" size="sm" onClick={() => props.onOpenTab('maintenance')}>See all</Button>}
           >
             {!props.maintenanceEnabled ? (
               <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -268,7 +266,7 @@ export default function OverviewTab(props: OverviewTabProps) {
               </div>
               <div className="flex flex-wrap gap-2">
                 {props.onAddUnits && (
-                  <ActionButton size="sm" onClick={props.onAddUnits}>Add units</ActionButton>
+                  <ActionButton size="sm" variant="secondary" onClick={props.onAddUnits}>Add units</ActionButton>
                 )}
                 {(props.onFreePlan || (props.unitLimit !== null && properties.length >= props.unitLimit)) && (
                   <ActionButton size="sm" onClick={props.onUpgrade}>Upgrade plan</ActionButton>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Check, ImagePlus, Loader2, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
 
 interface PhotoCaptureControlProps {
   /** Called with one or more selected/captured image Files. */
@@ -82,25 +83,24 @@ export default function PhotoCaptureControl({
         </div>
       ) : (
         <div className={`flex flex-wrap items-center gap-2 ${className}`}>
-          <button
+          <Button
             type="button"
+            variant="outline"
             disabled={disabled || uploading}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[#D5D2E3] bg-white px-3.5 text-xs font-semibold text-[#161426] shadow-2xs transition hover:border-violet-400 hover:bg-[#F8F7FC] disabled:opacity-60 dark:border-white/15 dark:bg-[#181922] dark:text-slate-100 dark:hover:bg-white/5 sm:text-sm"
           >
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin text-violet-600" /> : <ImagePlus className="h-4 w-4 text-violet-600 dark:text-violet-400" />}
+            {uploading ? <Loader2 className="animate-spin text-violet-600" /> : <ImagePlus className="text-violet-600 dark:text-violet-400" />}
             <span>{uploading ? 'Uploading…' : resolvedUploadLabel}</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
             type="button"
             disabled={disabled || uploading}
             onClick={openCamera}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-violet-700 hover:bg-violet-800 px-3.5 text-xs font-semibold text-white shadow-xs transition disabled:opacity-60 sm:text-sm"
           >
-            <Camera className="h-4 w-4" />
+            <Camera />
             <span>{captureLabel}</span>
-          </button>
+          </Button>
         </div>
       )}
 
@@ -281,7 +281,7 @@ function CameraCaptureModal({
       onClick={onClose}
     >
       <div
-        className="flex w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-[#131122] text-white shadow-2xl ring-1 ring-white/10 sm:rounded-2xl"
+        className="dark flex w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-[#131122] text-white shadow-2xl ring-1 ring-white/10 sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5">
@@ -294,14 +294,15 @@ function CameraCaptureModal({
               <p className="text-[11px] text-slate-400">Snap directly and upload immediately</p>
             </div>
           </div>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onClose}
             aria-label="Close camera"
-            className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-slate-200 transition hover:bg-white/20"
           >
-            <X className="h-4 w-4" />
-          </button>
+            <X />
+          </Button>
         </div>
 
         <div className="relative aspect-[4/3] w-full overflow-hidden bg-black sm:aspect-[16/11]">
@@ -311,14 +312,14 @@ function CameraCaptureModal({
             <div className="flex h-full flex-col items-center justify-center px-6 text-center">
               <Camera className="h-8 w-8 text-violet-400" />
               <p className="mt-3 text-sm font-medium text-white">{cameraError}</p>
-              <button
+              <Button
                 type="button"
                 onClick={onFallbackToNative}
-                className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-violet-700 hover:bg-violet-800 px-4 text-xs font-semibold text-white"
+                className="mt-4"
               >
-                <Camera className="h-4 w-4" />
+                <Camera />
                 Open device camera
-              </button>
+              </Button>
             </div>
           ) : (
             <>
@@ -342,34 +343,38 @@ function CameraCaptureModal({
         <div className="flex items-center justify-between gap-3 px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
           {previewUrl && capturedFile ? (
             <>
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="lg"
                 onClick={retake}
-                className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 text-sm font-semibold text-white transition hover:bg-white/15"
+                className="flex-1"
               >
-                <RotateCcw className="h-4 w-4" />
+                <RotateCcw />
                 Retake
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                size="lg"
                 onClick={() => void onCaptured(capturedFile)}
-                className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-violet-700 hover:bg-violet-800 px-4 text-sm font-semibold text-white shadow-lg transition hover:brightness-110"
+                className="flex-1"
               >
-                <Check className="h-4 w-4" />
+                <Check />
                 Use photo
-              </button>
+              </Button>
             </>
           ) : (
             <>
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="lg"
                 onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
                 disabled={starting || Boolean(cameraError)}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3.5 text-xs font-semibold text-white transition hover:bg-white/15 disabled:opacity-40"
               >
-                <RefreshCw className="h-4 w-4" />
+                <RefreshCw />
                 Flip
-              </button>
+              </Button>
 
               <button
                 type="button"
@@ -383,13 +388,14 @@ function CameraCaptureModal({
                 </span>
               </button>
 
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="lg"
                 onClick={onFallbackToNative}
-                className="inline-flex h-11 items-center justify-center rounded-xl border border-white/15 bg-white/10 px-3.5 text-xs font-semibold text-slate-200 transition hover:bg-white/15"
               >
                 Device cam
-              </button>
+              </Button>
             </>
           )}
         </div>

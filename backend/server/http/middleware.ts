@@ -16,6 +16,20 @@ import {uuidSchema} from './schemas.ts';
 
 export type ClientKind = 'web' | 'mobile';
 
+/** Read endpoints behind the demo's locked pages (Rent & payments, co-managers). */
+export const DEMO_LOCKED_ROUTES: ReadonlySet<string> = new Set([
+  '/landlord/meter-readings',
+  '/landlord/paybill-transactions',
+  '/landlord/owner-payouts',
+  '/landlord/owner-statements',
+  '/landlord/owner-statements.csv',
+  '/landlord/reports/summary',
+  '/landlord/reports/:kind.csv',
+  '/landlord/co-managers',
+]);
+
+export const isDemoLockedRoute = (routePath: unknown) => typeof routePath === 'string' && DEMO_LOCKED_ROUTES.has(routePath);
+
 export function asyncHandler(
   handler: (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<void>,
 ) {
@@ -240,6 +254,12 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
   // The shared demo account is strictly read-only.
   if (profile.isDemo && req.method !== 'GET') {
     res.status(403).json({error: 'This is a read-only demo. Create a free account to make changes.', code: 'demo_read_only'});
+    return;
+  }
+  // ...and cannot read the People and Finance & operations pages at all; the app shows
+  // them locked, and this keeps them locked for anyone calling the API directly.
+  if (profile.isDemo && isDemoLockedRoute(req.route?.path)) {
+    res.status(403).json({error: 'Create a free account to view this page.', code: 'demo_locked'});
     return;
   }
 

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Building2, ChevronRight, Home, MapPin, MoreVertical, Pencil, Plus, Trash2, UserPlus, Users } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { resolveMediaUrl } from '../../lib/fileUrl';
@@ -127,14 +128,15 @@ export default function PropertiesTab(props: PropertiesTabProps) {
       {openBuilding && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
           <div className="flex min-w-0 items-center gap-2">
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               onClick={() => setBuilding('all')}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
               aria-label="Back to all buildings"
             >
-              <ArrowLeft className="h-4 w-4" />
-            </button>
+              <ArrowLeft />
+            </Button>
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">{openBuilding.name}</p>
               <p className="truncate text-xs text-zinc-500">
@@ -223,7 +225,7 @@ export default function PropertiesTab(props: PropertiesTabProps) {
 function BuildingMenu({ building, onEdit, onDelete }: { building: Building; onEdit: (b: Building) => void; onDelete: (b: Building) => void }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<button type="button" aria-label={`Options for ${building.name}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"><MoreVertical className="h-4 w-4" /></button>} />
+      <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" aria-label={`Options for ${building.name}`}><MoreVertical /></Button>} />
       <DropdownMenuContent align="end">
         <DropdownMenuItem onClick={() => onEdit(building)}><Pencil className="h-4 w-4" /> Edit building, photo & units</DropdownMenuItem>
         <DropdownMenuItem onClick={() => onDelete(building)} className="text-red-600"><Trash2 className="h-4 w-4" /> Delete building</DropdownMenuItem>
@@ -252,7 +254,7 @@ function UnitCard({ property, buildings, ...props }: { property: Property; build
             </p>
           </div>
           <DropdownMenu>
-            <DropdownMenuTrigger render={<button type="button" aria-label={`Options for ${property.title}`} className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"><MoreVertical className="h-4 w-4" /></button>} />
+            <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`Options for ${property.title}`} className="-mr-1"><MoreVertical /></Button>} />
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => props.onEdit(property)}><Pencil className="h-4 w-4" /> Edit</DropdownMenuItem>
               {property.status !== 'rented' && property.type !== 'bnb' && <DropdownMenuItem onClick={() => props.onAssign(property)}><UserPlus className="h-4 w-4" /> Assign tenant</DropdownMenuItem>}
@@ -270,9 +272,9 @@ function UnitCard({ property, buildings, ...props }: { property: Property; build
           {property.status === 'rented' && property.tenantId ? (
             <span className="truncate text-[11px] text-zinc-500 sm:text-xs">{props.tenantName(property.tenantId)}</span>
           ) : property.status === 'available' ? (
-            <button type="button" onClick={() => props.onAssign(property)} className="self-start text-[11px] font-semibold text-zinc-950 underline-offset-4 hover:underline sm:self-auto sm:text-xs dark:text-white">
+            <Button type="button" variant="link" size="xs" onClick={() => props.onAssign(property)} className="h-auto self-start p-0 text-[11px] sm:self-auto sm:text-xs">
               Assign tenant
-            </button>
+            </Button>
           ) : null}
         </div>
       </div>

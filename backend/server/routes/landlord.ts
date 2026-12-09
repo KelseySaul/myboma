@@ -471,6 +471,10 @@ export function registerLandlordRoutes(bffRouter: Router) {
         escalationPercent: Number(l.escalationPercent ?? 0),
       });
 
+      // The public demo only shows Overview and Properties; the People and Finance &
+      // operations pages are locked, so the data that only they use is never sent.
+      const unlessDemo = <T,>(rows: T[]): T[] => (req.profile!.isDemo ? [] : rows);
+
       res.json({
         buildings,
         properties: properties.map((p) => ({
@@ -487,24 +491,24 @@ export function registerLandlordRoutes(bffRouter: Router) {
           depositPortion: Number(p.depositPortion ?? 0),
           receiptUrl: p.receiptUrl ? normalizeStoredFileUrl(req, p.receiptUrl) : p.receiptUrl,
         })),
-        bookings,
-        expenses: expenses.map((e) => ({
+        bookings: unlessDemo(bookings),
+        expenses: unlessDemo(expenses).map((e) => ({
           ...e,
           amount: Number(e.amount),
           receiptUrl: e.receiptUrl ? normalizeStoredFileUrl(req, e.receiptUrl) : e.receiptUrl,
         })),
-        invitations,
-        notifications,
-        leases: leases.map(normalizeLeaseRow),
-        endedLeases: endedLeases.map(normalizeLeaseRow),
-        registeredEmails,
-        caretakers: caretakers.map((c) => ({
+        invitations: unlessDemo(invitations),
+        notifications: unlessDemo(notifications),
+        leases: unlessDemo(leases).map(normalizeLeaseRow),
+        endedLeases: unlessDemo(endedLeases).map(normalizeLeaseRow),
+        registeredEmails: unlessDemo(registeredEmails),
+        caretakers: unlessDemo(caretakers).map((c) => ({
           ...c,
           avatarUrl: c.avatarUrl ? normalizeStoredFileUrl(req, c.avatarUrl) : null,
           // Empty means the caretaker covers all of the landlord's properties.
           assignedPropertyIds: caretakerLinks.filter((link) => link.userId === c.uid).map((link) => link.propertyId),
         })),
-        caretakerReports: caretakerReportRows.map((rep) => ({
+        caretakerReports: unlessDemo(caretakerReportRows).map((rep) => ({
           ...rep,
           images: normalizeMediaArray(req, rep.images),
           caretakerName: caretakerByUid.get(rep.caretakerId)?.displayName ?? null,

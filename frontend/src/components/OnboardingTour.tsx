@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ArrowLeft, ArrowRight, Compass, X } from 'lucide-react';
 import type { UserRole } from '../App';
+import { Button } from '@/components/ui/button';
 
 export type TourPersona = 'superadmin' | 'agency' | 'landlord' | 'caretaker' | 'tenant' | 'hunter';
 
@@ -493,14 +494,15 @@ export default function OnboardingTour({
                 {current.sectionLabel || PERSONA_LABELS[persona]}
               </span>
             </div>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-xs"
               onClick={finish}
               aria-label="Close tour"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-white"
             >
-              <X className="h-4 w-4" />
-            </button>
+              <X className="size-4" />
+            </Button>
           </div>
 
           <div className="px-4 pb-4 pt-3.5">
@@ -540,31 +542,25 @@ export default function OnboardingTour({
             </div>
 
             <div className="mt-3.5 flex items-center justify-between gap-2">
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={prev}
                 disabled={step === 0}
-                className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-950 disabled:invisible dark:text-zinc-300 dark:hover:bg-zinc-800"
+                className="disabled:invisible"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft />
                 Back
-              </button>
+              </Button>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={finish}
-                  className="h-9 rounded-lg px-3 text-xs font-medium text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800"
-                >
+                <Button type="button" variant="ghost" size="sm" onClick={finish}>
                   Skip
-                </button>
-                <button
-                  type="button"
-                  onClick={next}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#5B21B6] px-4 text-xs font-semibold text-white transition hover:bg-[#4C1D95] active:scale-[0.98]"
-                >
+                </Button>
+                <Button type="button" size="sm" onClick={next}>
                   {isLast ? 'Finish' : 'Next'}
-                  {!isLast && <ArrowRight className="h-3.5 w-3.5" />}
-                </button>
+                  {!isLast && <ArrowRight />}
+                </Button>
               </div>
             </div>
           </div>

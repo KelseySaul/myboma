@@ -13,6 +13,9 @@ import {
   Wallet,
   XCircle,
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { IconTile, type TileTone } from '@/components/ui/icon-tile';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { nonDepositBilled, nonDepositCollected } from '../../../../shared/billing';
 import type { Property, RentPayment } from './types';
@@ -358,13 +361,9 @@ export default function UnitRentBoard({
             )}
 
             {compact && onViewAll && (
-              <button
-                type="button"
-                onClick={onViewAll}
-                className="text-xs font-semibold text-violet-700 hover:text-violet-900 dark:text-violet-400"
-              >
+              <Button type="button" variant="link" size="sm" onClick={onViewAll}>
                 Full ledger →
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -397,7 +396,7 @@ export default function UnitRentBoard({
                 active={filter === 'paid'}
                 onClick={() => setFilter(filter === 'paid' ? 'all' : 'paid')}
                 icon={CheckCircle2}
-                tone="violet"
+                tone="payments"
                 label="Paid units"
                 count={paidRows.length}
                 amount={kes(totals.collected)}
@@ -406,7 +405,7 @@ export default function UnitRentBoard({
                 active={filter === 'overdue'}
                 onClick={() => setFilter(filter === 'overdue' ? 'all' : 'overdue')}
                 icon={AlertTriangle}
-                tone="rose"
+                tone="danger"
                 label="Overdue"
                 count={overdueRows.length}
                 amount={kes(totals.overdue)}
@@ -415,7 +414,7 @@ export default function UnitRentBoard({
                 active={filter === 'due-soon'}
                 onClick={() => setFilter(filter === 'due-soon' ? 'all' : 'due-soon')}
                 icon={Clock}
-                tone="amber"
+                tone="maintenance"
                 label="Due soon"
                 count={dueSoonRows.length}
                 amount={kes(totals.dueSoon)}
@@ -427,7 +426,7 @@ export default function UnitRentBoard({
                   setFilter(filter === target ? 'all' : target);
                 }}
                 icon={verifyingRows.length > 0 ? Sparkles : Home}
-                tone={verifyingRows.length > 0 ? 'amber' : 'slate'}
+                tone={verifyingRows.length > 0 ? 'maintenance' : 'neutral'}
                 label={verifyingRows.length > 0 ? 'To confirm' : 'Vacant units'}
                 count={verifyingRows.length > 0 ? verifyingRows.length : vacantRows.length}
                 amount={verifyingRows.length > 0 ? 'Codes to check' : 'Ready to let'}
@@ -440,7 +439,7 @@ export default function UnitRentBoard({
 
       {/* Filter Pills + Search */}
       <div className="flex flex-col gap-2 border-b border-[#221844]/[0.06] px-4 py-2.5 dark:border-white/[0.06] sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3">
-        <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5" role="tablist" aria-label="Filter units by rent status">
+        <div className="no-scrollbar inline-flex max-w-full self-start overflow-x-auto rounded-lg bg-zinc-100 sm:self-auto p-0.5 dark:bg-white/[0.06]" role="tablist" aria-label="Filter units by rent status">
           {(
             [
               { id: 'all', label: 'All occupied', count: occupiedRows.length },
@@ -462,10 +461,10 @@ export default function UnitRentBoard({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setFilter(chip.id)}
-                className={`${hideOnMobile ? 'hidden sm:inline-flex' : 'inline-flex'} h-8 shrink-0 items-center rounded-lg px-2.5 text-xs font-semibold transition ${
+                className={`${hideOnMobile ? 'hidden sm:inline-flex' : 'inline-flex'} shrink-0 cursor-pointer items-center rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                   active
-                    ? 'bg-zinc-900 dark:bg-zinc-700 text-white shadow-2xs'
-                    : 'border border-[#221844]/[0.09] bg-white text-[#5D5A73] hover:border-violet-300 hover:text-[#161426] dark:border-white/[0.08] dark:bg-[#181922] dark:text-slate-300'
+                    ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                 }`}
               >
                 {chip.label}
@@ -616,6 +615,7 @@ export default function UnitRentBoard({
                         </ActionButton>
                         <ActionButton
                           size="sm"
+                          variant="success"
                           loading={isBusy(`cash-${p.id}`)}
                           onClick={() => (onRecordPayment ? onRecordPayment(p) : onRecordCash(p))}
                         >
@@ -639,6 +639,7 @@ export default function UnitRentBoard({
                         )}
                         <ActionButton
                           size="sm"
+                          variant="success"
                           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
                           loading={isBusy(`cash-${p.id}`)}
                           onClick={() => onRecordCash(p)}
@@ -666,13 +667,9 @@ export default function UnitRentBoard({
 
           {compact && filtered.length > 6 && onViewAll && (
             <div className="border-t border-[#221844]/[0.06] px-4 py-3 text-center dark:border-white/[0.06]">
-              <button
-                type="button"
-                onClick={onViewAll}
-                className="text-xs font-semibold text-violet-700 hover:text-violet-900 dark:text-violet-400"
-              >
+              <Button type="button" variant="link" size="sm" onClick={onViewAll}>
                 View all {filtered.length} units in Rent &amp; payments →
-              </button>
+              </Button>
             </div>
           )}
 
@@ -690,7 +687,7 @@ export default function UnitRentBoard({
 function SummaryTile({
   active,
   onClick,
-  icon: Icon,
+  icon,
   tone,
   label,
   count,
@@ -698,34 +695,25 @@ function SummaryTile({
 }: {
   active: boolean;
   onClick: () => void;
-  icon: typeof CheckCircle2;
-  tone: 'violet' | 'rose' | 'amber' | 'slate';
+  icon: LucideIcon;
+  tone: TileTone;
   label: string;
   count: number;
   amount: string;
 }) {
-  const toneStyles = {
-    violet: 'bg-violet-50 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300',
-    rose: 'bg-rose-50 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
-    amber: 'bg-amber-50 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
-    slate: 'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300',
-  }[tone];
-
   return (
     <button
       type="button"
       onClick={onClick}
       className={`rounded-xl border p-2.5 text-left transition sm:p-3 ${
         active
-          ? 'border-violet-600 bg-violet-50/70 ring-1 ring-violet-600/20 dark:border-violet-400 dark:bg-violet-500/15'
+          ? 'border-[#5B21B6] bg-violet-50/60 ring-2 ring-violet-500/20 dark:border-violet-400 dark:bg-violet-500/10'
           : 'border-[#221844]/[0.08] bg-white hover:border-violet-300 dark:border-white/[0.08] dark:bg-[#181922]'
       }`}
     >
       <div className="flex items-center justify-between gap-1.5">
         <span className="truncate text-[11px] font-medium text-[#5D5A73] dark:text-slate-400">{label}</span>
-        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${toneStyles}`}>
-          <Icon className="h-3.5 w-3.5" />
-        </span>
+        <IconTile icon={icon} tone={tone} size="sm" />
       </div>
       <p className="mt-1.5 text-lg font-bold tabular-nums leading-none text-[#161426] dark:text-white">{count}</p>
       <p className="mt-1 truncate text-[11px] font-medium tabular-nums text-[#5D5A73] dark:text-slate-400">{amount}</p>

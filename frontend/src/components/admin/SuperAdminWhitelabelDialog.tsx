@@ -251,13 +251,14 @@ export default function SuperAdminWhitelabelDialog({
                     onFiles={handleUploadLogo}
                   />
                   {brandLogoUrl && (
-                    <button
+                    <Button
                       type="button"
+                      variant="destructive"
+                      size="xs"
                       onClick={() => setBrandLogoUrl('')}
-                      className="text-xs font-medium text-rose-600 hover:underline"
                     >
                       Remove
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -349,7 +350,7 @@ export default function SuperAdminWhitelabelDialog({
                     onClick={() => setBrandFont(font.id)}
                     className={`flex items-start justify-between gap-2 rounded-xl border p-3 text-left transition ${
                       selected
-                        ? 'border-zinc-950 bg-zinc-950/[0.04] ring-1 ring-zinc-950 dark:border-white dark:bg-white/[0.06] dark:ring-white'
+                        ? 'border-[#5B21B6] ring-2 ring-violet-500/20 dark:border-violet-400'
                         : 'border-zinc-200 hover:border-zinc-400 dark:border-zinc-800'
                     }`}
                   >
@@ -427,7 +428,7 @@ export default function SuperAdminWhitelabelDialog({
             onClick={handleSave}
             disabled={saving || uploading || Boolean(primaryError || secondaryError)}
           >
-            {saving && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+            {saving && <Loader2 className="animate-spin" />}
             Save whitelabel branding
           </Button>
         </DialogFooter>

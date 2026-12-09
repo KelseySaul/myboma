@@ -49,6 +49,7 @@ import PendingInvitesTab from './landlord/PendingInvitesTab';
 import PaymentsTab from './landlord/PaymentsTab';
 import MaintenanceTab from './landlord/MaintenanceTab';
 import NotificationsTab from './landlord/NotificationsTab';
+import DemoLockedPage, { isDemoLockedTab } from './DemoLockedPage';
 import { SuperAdminAccountFilterBar, SuperAdminAccountGate } from './admin/SuperAdminAccountFilter';
 import PropertyFormDialog, { type PropertyFormValues } from './landlord/PropertyFormDialog';
 import {
@@ -769,6 +770,8 @@ export default function LandlordDashboard({
           pageLabel={SUPER_ADMIN_TAB_GATE_LABEL[tab]}
           onSelectIds={onChangeSuperAdminAccountIds!}
         />
+      ) : profile.isDemo && isDemoLockedTab(tab) ? (
+        <DemoLockedPage tab={tab} />
       ) : (
         <>
           {tab === 'dashboard' && (
