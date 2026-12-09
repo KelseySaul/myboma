@@ -91,7 +91,7 @@ select string_agg(line, E'\n' order by line) from (
   union all select 'rls-tables ' || count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relrowsecurity
   union all select 'grants ' || grantee || ' ' || count(*) from information_schema.role_table_grants where table_schema = 'public' group by grantee
   union all select 'indexes ' || count(*) from pg_indexes where schemaname = 'public'
-  union all select 'default-acl ' || d.defaclobjtype::text || ' ' || coalesce(array_to_string(d.defaclacl, ','), '-') from pg_default_acl d where d.defaclnamespace = 'public'::regnamespace and d.defaclrole = 'neondb_owner'::regrole
+  union all select 'default-acl ' || d.defaclobjtype::text || ' ' || coalesce((select string_agg(item::text, ',' order by item::text) from unnest(d.defaclacl) item), '-') from pg_default_acl d where d.defaclnamespace = 'public'::regnamespace and d.defaclrole = 'neondb_owner'::regrole
   union all select 'constraints ' || count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace where n.nspname = 'public'
 ) s
 SQL
