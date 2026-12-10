@@ -6,6 +6,7 @@ import compression from 'compression';
 import cors from 'cors';
 import express, {type ErrorRequestHandler} from 'express';
 import helmet from 'helmet';
+import {readFileSync} from 'fs';
 import path from 'path';
 import {toNodeHandler} from 'better-auth/node';
 import cron from 'node-cron';
@@ -23,6 +24,7 @@ import {
 } from './server/http/middleware.ts';
 import {runDailyJobs} from './server/services/dailyJobs.ts';
 import {staticCacheControl} from './server/http/cache.ts';
+import {renderSpaShell} from './server/http/seo.ts';
 import {stripeWebhookHandler} from './server/services/payments.ts';
 import {registerPublicRoutes} from './server/routes/public.ts';
 import {registerInviteRoutes} from './server/routes/invites.ts';
@@ -250,8 +252,17 @@ app.use('/api/mobile', bffRouter);
 
 if (process.env.VERCEL !== '1') {
   const distPath = path.join(process.cwd(), 'frontend', 'dist');
+  // Read once in production (the file only changes on deploy, which restarts the process).
+  let spaShell: string | undefined;
+  const readSpaShell = () => {
+    if (spaShell && isProduction) return spaShell;
+    spaShell = readFileSync(path.join(distPath, 'index.html'), 'utf8');
+    return spaShell;
+  };
   app.use(
     express.static(distPath, {
+      // index.html is served by the fallback below so it gets per-route meta tags.
+      index: false,
       // Cache-Control is set per file below; express's default maxAge would override it.
       cacheControl: false,
       setHeaders: (res, filePath) => {
@@ -271,7 +282,11 @@ if (process.env.VERCEL !== '1') {
     }
     // The SPA shell must always revalidate so a new deploy's asset hashes are picked up.
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(path.join(distPath, 'index.html'));
+    try {
+      res.type('html').send(renderSpaShell(readSpaShell(), req.path));
+    } catch {
+      res.sendFile(path.join(distPath, 'index.html'));
+    }
   });
 } else {
   // On Vercel, just return 404 for unmatched API routes
