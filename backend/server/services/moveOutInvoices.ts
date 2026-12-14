@@ -22,11 +22,12 @@ export const cancelOrCloseOpenInvoicesOnMoveOut = async (
       amount: sql`${schema.rentPayments.amountPaid}`,
       status: 'paid',
       paidAt: sql`coalesce(${schema.rentPayments.paidAt}, now())`,
+      // Bound values need explicit casts: jsonb_build_object takes "any", so Postgres cannot infer them.
       paymentMetadata: sql`coalesce(${schema.rentPayments.paymentMetadata}, '{}'::jsonb) || jsonb_build_object(
         'closedOnMoveOut', true,
-        'closedOnMoveOutReason', ${reason},
+        'closedOnMoveOutReason', ${reason}::text,
         'writtenOffBalance', greatest(0, ${schema.rentPayments.amount} - ${schema.rentPayments.amountPaid}),
-        'closedOnMoveOutAt', ${new Date().toISOString()}
+        'closedOnMoveOutAt', ${new Date().toISOString()}::text
       )`,
     })
     .where(and(scopeWhere, ne(schema.rentPayments.status, 'paid'), gt(schema.rentPayments.amountPaid, '0')));

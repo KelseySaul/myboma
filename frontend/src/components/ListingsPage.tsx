@@ -36,10 +36,10 @@ export default function ListingsPage({ onLoginRequired }: { onLoginRequired: () 
           <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
             <BadgeCheck className="h-3.5 w-3.5" /> Every listing is verified by the MyBoma team
           </p>
-          <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-zinc-950 sm:text-5xl">Rentals in Kenya</h1>
+          <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-zinc-950 sm:text-5xl">Listings</h1>
           <p className="mt-2.5 text-sm leading-6 text-zinc-600 sm:text-base sm:leading-7">
-            Houses, apartments, offices and short stays listed directly by landlords and property managers. Search by area,
-            budget or type and contact the landlord directly.
+            All verified houses, apartments, offices and short stays in Kenya, listed directly by landlords and property
+            managers. Search by area, budget or type and contact the landlord directly.
           </p>
         </header>
         <div className="mt-6 sm:mt-8">

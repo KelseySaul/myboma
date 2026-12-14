@@ -21,10 +21,10 @@ export const PUBLIC_PAGES: Record<string, PageMeta> = {
     heading: 'Property management software for Kenyan landlords',
   },
   '/listings': {
-    title: 'Houses and Apartments to Rent in Kenya | MY-BOMA CLOUD',
+    title: 'Listings | Houses and Apartments to Rent in Kenya | MY-BOMA CLOUD',
     description:
       'Browse verified houses, apartments, offices and short stays to rent across Kenya, with real photos, monthly rent and direct contact with the landlord.',
-    heading: 'Verified rentals in Kenya',
+    heading: 'Listings: verified rentals in Kenya',
   },
   '/signup': {
     title: 'List Your Property Free | MY-BOMA CLOUD',

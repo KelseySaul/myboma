@@ -37,7 +37,7 @@ export default function Footer({ variant = 'app' }: FooterProps) {
     {
       title: 'Explore',
       links: [
-        { label: 'Find a house', href: '/listings' },
+        { label: 'Listings', href: '/listings' },
         { label: 'For landlords', href: '/#workspace-demo' },
         { label: 'Pricing', href: '/#pricing' },
         { label: 'About MyBoma', href: '/about' },
