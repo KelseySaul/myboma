@@ -10,6 +10,7 @@ import {
   inviteExpiry,
   inviteIdentifier,
   isInviteExpired,
+  isInviteSignupInProgress,
   isWellFormedInviteToken,
   maskEmail,
   parseInvitePayload,
@@ -146,6 +147,9 @@ describe('suppressing duplicate verification email on invite signup', () => {
     beginInviteVerifiedSignup('Invitee@Example.com');
     assert.equal(shouldSkipVerificationEmail('invitee@example.com', false), true);
     assert.equal(shouldSkipVerificationEmail('other@example.com', false), false);
+    // The signup alert waits for the invited role instead of reporting the interim 'hunter'.
+    assert.equal(isInviteSignupInProgress('invitee@example.com'), true);
+    assert.equal(isInviteSignupInProgress(null), false);
 
     endInviteVerifiedSignup('INVITEE@example.com');
     assert.equal(shouldSkipVerificationEmail('invitee@example.com', false), false);

@@ -29,10 +29,13 @@ export const endInviteVerifiedSignup = (email: string) => {
   else activeInviteSignupEmails.delete(key);
 };
 
+/** True while an account for this email is being created from a verified invite link. */
+export const isInviteSignupInProgress = (email: string | null | undefined) =>
+  Boolean(email) && (activeInviteSignupEmails.get(email!.trim().toLowerCase()) ?? 0) > 0;
+
 export const shouldSkipVerificationEmail = (email: string | null | undefined, emailVerified?: boolean | null) => {
   if (emailVerified) return true;
-  if (!email) return false;
-  return (activeInviteSignupEmails.get(email.trim().toLowerCase()) ?? 0) > 0;
+  return isInviteSignupInProgress(email);
 };
 
 export type InviteRole = 'tenant' | 'landlord' | 'hunter' | 'admin' | 'caretaker';

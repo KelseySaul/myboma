@@ -93,7 +93,10 @@ export const handleProvisionUser = async (
   assertCanProvision(actor, body, isAgencyAdmin);
 
   const email = body.email.toLowerCase();
-  const platformId = actor.isSuperAdmin ? (body.platformId ?? actor.platformId ?? null) : (actor.platformId ?? null);
+  // A super admin's invitee joins only the platform they explicitly picked; with none picked
+  // (the "All platforms" view sends null) they stay on the root platform. Falling back to the
+  // super admin's own platformId silently put every invitee on that white-label platform.
+  const platformId = actor.isSuperAdmin ? (body.platformId ?? null) : (actor.platformId ?? null);
   // Every invitation records who created it, so the creator (and RLS) can see it later.
   const landlordId =
     body.role === 'tenant' || body.role === 'caretaker'
