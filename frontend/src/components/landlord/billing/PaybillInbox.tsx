@@ -131,7 +131,7 @@ export default function PaybillInbox({
                   >
                     <option value="">Choose the unit…</option>
                     {letUnits.map((unit) => (
-                      <option key={unit.id} value={unit.id}>{propertyName(unit.id)} — {tenantName(unit.tenantId!)}</option>
+                      <option key={unit.id} value={unit.id}>{propertyName(unit.id)} ({tenantName(unit.tenantId!)})</option>
                     ))}
                   </select>
                   <div className="flex gap-2">

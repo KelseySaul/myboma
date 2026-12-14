@@ -76,7 +76,7 @@ export default class ErrorBoundary extends React.Component<Props, State> {
               </div>
               <CardTitle className="text-xl font-bold text-zinc-900">Something went wrong</CardTitle>
               <CardDescription>
-                This page hit a problem. Reloading usually fixes it — your data is safe.
+                This page hit a problem. Reloading usually fixes it, and your data is safe.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">

@@ -45,7 +45,7 @@ const formatKes = (value: number | null | undefined) =>
 const formatDate = (iso?: string | null) =>
   iso
     ? new Date(iso).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })
-    : '—';
+    : '-';
 
 const ACCOUNT_TYPE_LABELS: Record<SuperAdminRevenueUser['accountType'], string> = {
   superadmin: 'Super Admin',
@@ -437,7 +437,7 @@ export default function SuperAdminRevenueView() {
                         <p className="truncate text-[11px] text-zinc-500">{u.email}</p>
                       </div>
                       <p className="shrink-0 text-xs font-bold tabular-nums text-zinc-950 dark:text-white">
-                        {u.totalPaidKes > 0 ? formatKes(u.totalPaidKes) : '—'}
+                        {u.totalPaidKes > 0 ? formatKes(u.totalPaidKes) : '-'}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -543,12 +543,12 @@ export default function SuperAdminRevenueView() {
                               </p>
                             </div>
                           ) : (
-                            <span className="text-xs text-zinc-400">—</span>
+                            <span className="text-xs text-zinc-400">-</span>
                           )}
                         </TableCell>
                         <TableCell className="px-4 py-3 text-right">
                           <p className="text-xs font-semibold tabular-nums text-zinc-950 dark:text-white">
-                            {u.totalPaidKes > 0 ? formatKes(u.totalPaidKes) : '—'}
+                            {u.totalPaidKes > 0 ? formatKes(u.totalPaidKes) : '-'}
                           </p>
                           {u.paymentCount > 0 && (
                             <p className="text-[11px] text-zinc-400">
@@ -568,7 +568,7 @@ export default function SuperAdminRevenueView() {
                               {busyId === `remind-${u.uid}` ? 'Sending…' : 'Remind'}
                             </Button>
                           ) : (
-                            <span className="text-[11px] text-zinc-400">—</span>
+                            <span className="text-[11px] text-zinc-400">-</span>
                           )}
                         </TableCell>
                       </TableRow>
@@ -845,7 +845,7 @@ export default function SuperAdminRevenueView() {
                         <p className="truncate text-[11px] text-zinc-500">{u.email}</p>
                       </div>
                       <p className="shrink-0 text-xs font-bold tabular-nums text-zinc-950 dark:text-white">
-                        {u.totalPaidKes > 0 ? formatKes(u.totalPaidKes) : '—'}
+                        {u.totalPaidKes > 0 ? formatKes(u.totalPaidKes) : '-'}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -936,7 +936,7 @@ export default function SuperAdminRevenueView() {
                             </Button>
                           </div>
                         ) : (
-                          <span className="text-[11px] text-zinc-400">—</span>
+                          <span className="text-[11px] text-zinc-400">-</span>
                         )}
                       </TableCell>
                     </TableRow>

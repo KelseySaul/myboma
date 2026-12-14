@@ -26,7 +26,7 @@ const LINE: [number, number, number] = [228, 228, 231];
 
 const kes = (amount: number) => `KSh ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
 const longDate = (value?: string | null) =>
-  value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
 
 let logoPromise: Promise<string | null> | null = null;
 function loadLogo() {
@@ -187,7 +187,7 @@ export async function downloadReceiptPdf(input: ReceiptPdfInput) {
       doc.setTextColor(...MUTED);
       doc.text(label, left, y);
       doc.setTextColor(...INK);
-      doc.text(String(value || '—'), left + 45, y);
+      doc.text(String(value || '-'), left + 45, y);
       y += 5.5;
     });
   }

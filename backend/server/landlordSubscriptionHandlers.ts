@@ -228,7 +228,7 @@ export const activateLandlordSubscription = async (
   // Always send the official client/property manager receipt with printable attachment.
   await deps.sendEmail({
     to: input.landlordEmail,
-    subject: `MyBoma payment receipt — ${receiptNumber}`,
+    subject: `MY-BOMA CLOUD payment receipt: ${receiptNumber}`,
     text: landlordReceipt,
     attachments: [officialReceiptAttachment],
     template: {
@@ -483,7 +483,7 @@ export const activateExtraUnitsPurchase = async (
   });
   await deps.sendEmail({
     to: input.landlordEmail,
-    subject: `MyBoma payment receipt — ${receiptNumber}`,
+    subject: `MY-BOMA CLOUD payment receipt: ${receiptNumber}`,
     text: result.receiptText,
     attachments: [
       buildOfficialReceiptAttachment({
@@ -807,7 +807,7 @@ export const resendSubscriptionReceipt = async (
     }),
     deps.sendEmail({
       to: user.email,
-      subject: `MyBoma payment receipt — ${payment.receiptNumber}`,
+      subject: `MY-BOMA CLOUD payment receipt: ${payment.receiptNumber}`,
       text: receiptText,
       attachments: [officialReceiptAttachment],
       template: {

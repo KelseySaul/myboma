@@ -6,7 +6,7 @@ import type { PropertyStatus, RentPayment } from './types';
 export const kes = (amount: number) => `KSh ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
 
 export const shortDate = (value?: string | null) =>
-  value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
 
 export const daysLate = (dueDate: string) =>
   Math.max(0, Math.floor((Date.now() - new Date(dueDate).getTime()) / 86_400_000));

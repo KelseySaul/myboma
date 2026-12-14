@@ -282,7 +282,7 @@ export default function BillingSetup({
                     <input
                       className={`${inputClass} h-9 w-full uppercase ${duplicate ? 'border-rose-400' : ''}`}
                       value={draft.accountRef}
-                      placeholder={property.unitNumber || '—'}
+                      placeholder={property.unitNumber || '-'}
                       maxLength={20}
                       onChange={(e) => setDrafts({ ...drafts, [property.id]: { ...draft, accountRef: e.target.value } })}
                     />
@@ -330,7 +330,7 @@ export default function BillingSetup({
                       <input
                         className={`${inputClass} h-9 w-28 uppercase ${duplicate ? 'border-rose-400' : ''}`}
                         value={draft.accountRef}
-                        placeholder={property.unitNumber || '—'}
+                        placeholder={property.unitNumber || '-'}
                         maxLength={20}
                         onChange={(e) => setDrafts({ ...drafts, [property.id]: { ...draft, accountRef: e.target.value } })}
                         aria-label={`Paybill account number for ${propertyName(property.id)}`}

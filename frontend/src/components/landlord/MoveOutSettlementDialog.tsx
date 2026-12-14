@@ -125,7 +125,7 @@ export function MoveOutSettlementDialog({
     <FormDialog
       open={Boolean(tenant)}
       onClose={onClose}
-      title={`Move out & settle deposit — ${tenant.name || tenant.email}`}
+      title={`Move out & settle deposit: ${tenant.name || tenant.email}`}
       description={`Vacate ${tenant.units.map((u) => u.title).join(', ') || 'unit'}, calculate damage/bill deductions against the security deposit, and email an official settlement statement.`}
       submitLabel={
         summary.refundDue > 0 && refundStatus === 'refunded'

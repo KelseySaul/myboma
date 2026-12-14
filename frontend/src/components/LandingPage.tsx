@@ -6,7 +6,9 @@ import {
   LandlordFeatures,
   ListingsSection,
   PricingPreviewSection,
+  PublicFaqSection,
   RentCollectionStrip,
+  TrustGuaranteesStrip,
 } from './landing/LandingSections';
 import { SEARCH_EVENT } from './search/searchEvents';
 import { SHOW_SAVED_EVENT } from './PublicNavbar';
@@ -250,6 +252,7 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
               requestAnimationFrame(() => scrollToHomes());
             }}
           />
+          <TrustGuaranteesStrip />
           <ListingsSection>
             <Suspense fallback={<ListingsSkeleton />}>
               <HunterDashboard
@@ -260,13 +263,14 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
                 externalSearchTerm={listingSearch}
                 onExternalSearchChange={setListingSearch}
                 variant="embedded"
-                previewLimit={15}
+                previewLimit={12}
               />
             </Suspense>
           </ListingsSection>
           <LandlordFeatures onStartLandlord={() => openLandlordSignup()} />
           <RentCollectionStrip />
           <PricingPreviewSection onStartLandlord={() => openLandlordSignup()} />
+          <PublicFaqSection />
           <GetStarted onStartLandlord={() => openLandlordSignup()} onSignIn={openSignIn} />
         </>
       )}

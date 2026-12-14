@@ -47,7 +47,7 @@ export const buildContactEmails = (params: {
   const toSupport: SendEmailInput = {
     to: supportEmail,
     replyTo: input.email,
-    subject: `[${ticketRef}] ${input.topic} — ${input.name}`,
+    subject: `[${ticketRef}] ${input.topic}: ${input.name}`,
     template: {
       preheader: `${input.name} (${input.role}) contacted MyBoma Support about ${input.topic}.`,
       heading: `New support enquiry (${ticketRef})`,
@@ -69,7 +69,7 @@ export const buildContactEmails = (params: {
   const toSender: SendEmailInput = {
     to: input.email,
     replyTo: supportEmail,
-    subject: `We received your enquiry (${ticketRef}) — MyBoma Support`,
+    subject: `We received your enquiry (${ticketRef}) | MY-BOMA CLOUD Support`,
     template: {
       preheader: `Our team received your enquiry (${ticketRef}) and will be in touch shortly.`,
       heading: 'We received your message',

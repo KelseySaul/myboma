@@ -116,7 +116,7 @@ export const buildSubscriptionReminderContent = (input: {
 
   return {
     title,
-    subject: `${title} — ${label}`,
+    subject: `${title}: ${label}`,
     message: formattedAmount ? `${paragraph} Renewal amount: ${formattedAmount}.` : paragraph,
     template: {
       preheader: `${label} ${input.daysLeft < 0 ? 'expired' : 'expires'} ${expiryStr}.`,

@@ -59,7 +59,7 @@ export default function MapPicker({ value, onChange, onClear }: MapPickerProps) 
         <label className="text-sm font-medium text-zinc-800 dark:text-zinc-100">Pin on map</label>
         <div className="flex items-center gap-3">
           <span className="text-xs text-zinc-500">
-            {value ? `${value.latitude.toFixed(6)}, ${value.longitude.toFixed(6)}` : 'Optional — tap the exact building location'}
+            {value ? `${value.latitude.toFixed(6)}, ${value.longitude.toFixed(6)}` : 'Optional: tap the exact building location'}
           </span>
           {value && onClear && (
             <Button type="button" variant="link" size="xs" onClick={onClear} className="h-auto px-0">

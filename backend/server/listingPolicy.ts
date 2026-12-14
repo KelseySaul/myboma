@@ -47,9 +47,9 @@ export const buildSignupAlertEmail = (input: {
       heading: 'New user signed up',
       paragraphs: [`${name} just created a MyBoma account.`],
       details: [
-        ['Name', input.displayName?.trim() || '—'],
+        ['Name', input.displayName?.trim() || '-'],
         ['Email', input.email],
-        ['Phone', input.phone?.trim() || '—'],
+        ['Phone', input.phone?.trim() || '-'],
         ['Account type', role],
         ['Signed up with', input.method],
         ['Source', input.invited ? 'Invited' : 'Self-registered'],
@@ -108,7 +108,7 @@ export const buildListingReviewEmail = (input: {
     ],
     details: [
       ['Landlord', `${input.landlordName} <${input.landlordEmail}>`],
-      ['Contact phone', input.listings.find((p) => p.contactPhone)?.contactPhone || input.landlordPhone || '—'],
+      ['Contact phone', input.listings.find((p) => p.contactPhone)?.contactPhone || input.landlordPhone || '-'],
       ...input.listings.slice(0, 10).map((p): [string, string] => [unitLabel(p), `${p.location} · ${p.images.length} photo${p.images.length === 1 ? '' : 's'}`]),
     ],
     button: {label: 'Review listings', url: input.adminUrl},

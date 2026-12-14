@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type MouseEvent, type TouchEvent } from 'react';
-import { BadgeCheck, Bookmark, CheckCircle2, ChevronLeft, ChevronRight, Heart, Home, Loader2, MapPin, X } from 'lucide-react';
+import { BadgeCheck, Bookmark, CheckCircle2, ChevronLeft, ChevronRight, Flag, Heart, Home, Loader2, MapPin, ShieldCheck, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { submitEnquiry } from '../../lib/api';
@@ -160,6 +160,11 @@ function ListingDetail({
   const [currency] = useDisplayCurrency();
   const displayTitle = normalizeDisplayText(listing.title);
   const displayLocation = normalizeDisplayText(listing.location);
+  const verifiedDateLabel = listing.listingVerifiedAt
+    ? new Date(listing.listingVerifiedAt).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' })
+    : null;
+  const landlordDisplay = listing.landlordName?.trim() || null;
+  const reportHref = `/contact?topic=report&listing=${encodeURIComponent(`${displayTitle} (${displayLocation})`)}`;
   const isBnb = listing.type === 'bnb';
   const today = toDateInputValue(new Date());
   const [name, setName] = useState(prefill?.name ?? '');
@@ -235,15 +240,22 @@ function ListingDetail({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-500">{TYPE_LABELS[listing.type] ?? listing.type}</p>
-            <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300">
-              <BadgeCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              Verified Direct
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#173663]/15 bg-[#EDF3FC] px-2 py-0.5 text-[11px] font-medium text-[#173663] dark:border-white/10 dark:bg-white/5 dark:text-slate-200">
+              <BadgeCheck className="h-3.5 w-3.5 text-[#173663] dark:text-sky-400" />
+              {verifiedDateLabel ? `Verified ${verifiedDateLabel}` : 'Verified by MY-BOMA CLOUD'}
             </span>
           </div>
           <DialogTitle className="mt-1.5 text-xl font-bold leading-tight text-zinc-950 dark:text-white sm:text-2xl">{displayTitle}</DialogTitle>
-          <DialogDescription className="mt-1.5 flex items-center gap-1.5 text-sm text-zinc-500">
-            <MapPin className="h-4 w-4 shrink-0" />
-            {displayLocation}
+          <DialogDescription className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-zinc-500">
+            <span className="inline-flex items-center gap-1.5">
+              <MapPin className="h-4 w-4 shrink-0" />
+              {displayLocation}
+            </span>
+            {landlordDisplay && (
+              <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                Listed by {landlordDisplay}
+              </span>
+            )}
           </DialogDescription>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <p className="text-2xl font-bold tabular-nums text-zinc-950 dark:text-white">
@@ -370,6 +382,22 @@ function ListingDetail({
                 {sending ? 'Sending…' : 'Send enquiry'}
               </Button>
               <p className="text-center text-xs text-zinc-500">We'll email you a copy. Your details go only to this landlord.</p>
+
+              <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 text-xs leading-5 text-zinc-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-zinc-300">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <p>
+                    <strong className="font-semibold text-zinc-950 dark:text-white">Rent safely:</strong> MY-BOMA CLOUD never charges viewing fees and never holds rent. Inspect the property in person before paying any deposit.
+                  </p>
+                  <a
+                    href={reportHref}
+                    className="mt-1.5 inline-flex items-center gap-1 font-semibold text-amber-900 underline decoration-amber-400 underline-offset-4 hover:text-zinc-950 dark:text-amber-300"
+                  >
+                    <Flag className="h-3 w-3" aria-hidden />
+                    Report this listing
+                  </a>
+                </div>
+              </div>
             </form>
           )}
         </div>

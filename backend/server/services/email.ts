@@ -211,7 +211,7 @@ export const buildOfficialReceiptAttachment = (input: {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Receipt ${escapeHtml(input.receiptNumber)} — MyBoma</title>
+<title>Receipt ${escapeHtml(input.receiptNumber)} | MY-BOMA CLOUD</title>
 </head>
 <body style="margin:0;padding:32px 16px;background:#f4f4f5;font-family:${FONT};color:#111827;">
   <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden;">

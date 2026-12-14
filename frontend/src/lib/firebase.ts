@@ -34,7 +34,7 @@ let recaptchaHostEl: HTMLElement | null = null;
 async function getFirebaseAuth() {
   if (!isFirebasePhoneConfigured()) {
     throw new Error(
-      `Firebase Phone OTP is almost ready — add VITE_FIREBASE_API_KEY and VITE_FIREBASE_APP_ID from Firebase project "${FIREBASE_PROJECT_ID}" to enable SMS codes.`,
+      `Firebase Phone OTP is almost ready. Add VITE_FIREBASE_API_KEY and VITE_FIREBASE_APP_ID from Firebase project "${FIREBASE_PROJECT_ID}" to enable SMS codes.`,
     );
   }
   const [{ initializeApp, getApps, getApp }, { getAuth }] = await Promise.all([

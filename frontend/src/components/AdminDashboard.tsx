@@ -900,7 +900,7 @@ export default function AdminDashboard({
     try {
       const { url } = await uploadFile(file, file.name, 'avatar');
       setAdminProfile((prev) => ({ ...prev, avatarUrl: url }));
-      toast.success('Photo ready — save changes to update');
+      toast.success('Photo ready. Save changes to update.');
     } catch {
       toast.error('Failed to upload profile picture');
     } finally {
@@ -1479,7 +1479,7 @@ export default function AdminDashboard({
                                           : `${formatPlanPrice(info.monthlyPriceKes)}/mo`;
                                       return (
                                         <option key={info.id} value={info.id}>
-                                          {info.label} — {priceLabel}
+                                          {info.label}: {priceLabel}
                                         </option>
                                       );
                                     })}
@@ -1810,7 +1810,7 @@ export default function AdminDashboard({
                             const inviterName =
                               inv.landlordId === profile.uid
                                 ? `${profile.displayName || 'You'} (You)`
-                                : inviter?.displayName || inviter?.email || '—';
+                                : inviter?.displayName || inviter?.email || '-';
                             return (
                               <TableRow key={inv.email ?? i} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
                                 <TableCell className="px-4 py-3 text-xs font-semibold text-slate-900 dark:text-white">
@@ -2390,7 +2390,7 @@ export default function AdminDashboard({
                                 {platformName}
                               </span>
                             ) : (
-                              <span className="text-xs text-[#8A94A6]">—</span>
+                              <span className="text-xs text-[#8A94A6]">-</span>
                             )}
                           </TableCell>
                         )}
@@ -2489,7 +2489,7 @@ export default function AdminDashboard({
                     return (
                       <TableRow key={b.id}>
                         <TableCell className="px-4 py-3 font-semibold text-[#1C2B33] sm:px-5 dark:text-white">{b.name}</TableCell>
-                        <TableCell className="hidden text-xs text-[#5F6C7B] sm:table-cell dark:text-slate-400">{b.address || '—'}</TableCell>
+                        <TableCell className="hidden text-xs text-[#5F6C7B] sm:table-cell dark:text-slate-400">{b.address || '-'}</TableCell>
                         <TableCell className="hidden text-right text-xs font-semibold tabular-nums text-[#1C2B33] sm:table-cell dark:text-slate-200">{unitCount}</TableCell>
                         <TableCell className="px-4 py-3 text-right sm:px-5">
                           <div className="flex items-center justify-end gap-1">
@@ -2783,7 +2783,7 @@ export default function AdminDashboard({
                           </div>
                           <div className="flex items-center justify-between gap-2 text-xs">
                             <span className="truncate font-medium text-slate-700 dark:text-slate-200">{email}</span>
-                            <span className="shrink-0 capitalize text-slate-500">{log.resource || '—'}</span>
+                            <span className="shrink-0 capitalize text-slate-500">{log.resource || '-'}</span>
                           </div>
                           {log.metadata && Object.keys(log.metadata).length > 0 && (
                             <details className="cursor-pointer">
@@ -2845,7 +2845,7 @@ export default function AdminDashboard({
                               </span>
                             </TableCell>
                             <TableCell className="px-4 py-3 text-xs text-slate-500 capitalize">
-                              {log.resource || '—'}
+                              {log.resource || '-'}
                             </TableCell>
                             <TableCell className="px-4 py-3 text-right">
                               {log.metadata && Object.keys(log.metadata).length > 0 ? (
@@ -2858,7 +2858,7 @@ export default function AdminDashboard({
                                   </pre>
                                 </details>
                               ) : (
-                                <span className="text-slate-300 text-xs">—</span>
+                                <span className="text-slate-300 text-xs">-</span>
                               )}
                             </TableCell>
                           </TableRow>
@@ -2979,7 +2979,7 @@ export default function AdminDashboard({
                 <div className="divide-y divide-[#1C2B33]/[0.07] rounded-xl border border-[#1C2B33]/[0.08] dark:divide-white/[0.07] dark:border-white/[0.08]">
                   <div className="flex items-center justify-between px-4 py-3 text-xs">
                     <span className="text-[#5F6C7B] dark:text-slate-400">Location</span>
-                    <span className="font-medium text-[#1C2B33] dark:text-slate-100">{p.location || '—'}</span>
+                    <span className="font-medium text-[#1C2B33] dark:text-slate-100">{p.location || '-'}</span>
                   </div>
                   <div className="flex items-center justify-between px-4 py-3 text-xs">
                     <span className="text-[#5F6C7B] dark:text-slate-400">Landlord</span>

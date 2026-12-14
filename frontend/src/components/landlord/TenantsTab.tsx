@@ -209,7 +209,7 @@ export default function TenantsTab({
                         )}
                       </>
                     ) : (
-                      <span className="text-zinc-400">—</span>
+                      <span className="text-zinc-400">-</span>
                     )}
                   </p>
                   <div className="flex flex-wrap items-center justify-between gap-2 md:flex-col md:items-end">

@@ -136,7 +136,7 @@ export default function OwnerStatementsPanel({ accountIds, currentUid }: { accou
                               )}
                             </div>
                           ) : (
-                            <span className="text-[#8A86A1]">—</span>
+                            <span className="text-[#8A86A1]">-</span>
                           )}
                         </td>
                       )}

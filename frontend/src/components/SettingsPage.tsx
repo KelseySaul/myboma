@@ -746,7 +746,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
     <div className="space-y-5">
       <SectionCard
         title="Direct rent collection"
-        description="Tenants pay rent directly into your M-Pesa, bank account, or in cash — MyBoma never holds your rent. Tenants submit their code or transfer reference for your 1-tap confirmation."
+        description="Tenants pay rent directly into your M-Pesa, bank account, or in cash. MyBoma never holds your rent. Tenants submit their code or transfer reference for your 1-tap confirmation."
         badge={
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30">
             <CheckCircle2 className="h-3 w-3" /> Direct to your account
@@ -755,7 +755,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
         footer={
           <>
             <span className="text-xs text-zinc-500">
-              {error || 'Never shown publicly on listings — visible only to your assigned tenants.'}
+              {error || 'Never shown publicly on listings. Visible only to your assigned tenants.'}
             </span>
             <SaveButton saving={saving} saved={saved} disabled={Boolean(error)} onClick={save}>
               Save collection settings
@@ -1023,7 +1023,7 @@ function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; a
   return (
     <SectionCard
       title="M-Pesa prompts to your own account"
-      description={`Optional: tenants get a PIN prompt on their phone and rent is marked paid automatically. Money goes straight into your ${accountLabel}${accountNumber ? ` ${accountNumber}` : ''} — MyBoma never holds it.`}
+      description={`Optional: tenants get a PIN prompt on their phone and rent is marked paid automatically. Money goes straight into your ${accountLabel}${accountNumber ? ` ${accountNumber}` : ''}, and MyBoma never holds it.`}
       badge={
         <span
           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
@@ -1072,7 +1072,7 @@ function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; a
             <Field
               label={accountLabel === 'Till' ? 'Store / Head Office number' : 'Paybill number'}
               htmlFor="stk-shortcode"
-              hint={accountLabel === 'Till' ? 'The shortcode the passkey was issued for — often different from the Till number.' : undefined}
+              hint={accountLabel === 'Till' ? 'The shortcode the passkey was issued for (often different from the Till number).' : undefined}
             >
               <Input
                 id="stk-shortcode"
@@ -1135,7 +1135,7 @@ function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; a
           )}
           {form.passkey.trim() !== '' && form.passkey.trim().length < 20 && (
             <p className="text-xs text-rose-600">
-              That passkey looks too short — Safaricom passkeys are usually 64 characters. Check your browser didn&apos;t auto-fill a saved password.
+              That passkey looks too short. Safaricom passkeys are usually 64 characters. Check your browser didn&apos;t auto-fill a saved password.
             </p>
           )}
           <div className="flex justify-end gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">

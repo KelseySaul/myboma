@@ -101,7 +101,7 @@ export const parseDate = (value: string) => {
 };
 
 export const formatDate = (value?: string | null) =>
-  value ? parseDate(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  value ? parseDate(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
 
 /** Whole days from today until the date (negative = in the past). */
 export const daysUntil = (value: string) => {
@@ -203,7 +203,7 @@ export function paymentMethod(payment: RentPayment): { label: string; reference?
 export const invoiceLabel = (payment: RentPayment) => {
   if (payment.invoiceType === 'deposit') return 'Security deposit';
   if (payment.invoiceType === 'move_in') return 'Move-in (rent + deposit)';
-  return `Rent — ${new Date(payment.dueDate).toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}`;
+  return `Rent (${new Date(payment.dueDate).toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })})`;
 };
 
 /** Downloads a branded MyBoma PDF receipt itemising what the tenant paid for. */
@@ -222,10 +222,10 @@ export function downloadRentReceipt(payment: RentPayment, tenantName: string, te
       ? [{ description: 'Security deposit', detail: home, amount: payment.amount }]
       : deposit > 0
         ? [
-            { description: `Rent — ${month}`, detail: home, amount: payment.amount - deposit },
+            { description: `Rent (${month})`, detail: home, amount: payment.amount - deposit },
             { description: 'Security deposit', detail: home, amount: deposit },
           ]
-        : [{ description: `Rent — ${month}`, detail: home, amount: payment.amount }];
+        : [{ description: `Rent (${month})`, detail: home, amount: payment.amount }];
   return downloadReceiptPdf({
     title: 'Rent receipt',
     receiptNumber: receiptReference(payment),

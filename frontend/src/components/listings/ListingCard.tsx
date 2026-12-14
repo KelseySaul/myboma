@@ -106,9 +106,9 @@ export default function ListingCard({ listing, liked, saved, onToggleLike, onTog
             {formattedPrice}
             <span className="ml-0.5 text-[11px] font-normal text-zinc-500 sm:ml-1 sm:text-xs">/{listing.type === 'bnb' ? 'night' : 'mo'}</span>
           </p>
-          <span className="hidden items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-1.5 sm:inline-flex py-0.5 text-[10px] font-medium text-zinc-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300">
-            <BadgeCheck className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            <span>Verified Direct</span>
+          <span className="inline-flex items-center gap-1 rounded-full border border-[#173663]/15 bg-[#EDF3FC] px-1.5 py-0.5 text-[10px] font-semibold text-[#173663] dark:border-white/10 dark:bg-white/5 dark:text-slate-200">
+            <BadgeCheck className="h-3 w-3 shrink-0 text-[#173663] dark:text-sky-400" />
+            <span>Verified</span>
           </span>
         </div>
         <h3 className="mt-1 line-clamp-1 text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 sm:text-sm">{displayTitle}</h3>
