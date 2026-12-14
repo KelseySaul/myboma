@@ -11,6 +11,7 @@ import {appBaseUrl} from './http/config.ts';
 import {addPlatformMembership, membershipRoleFor} from './memberships.ts';
 import {buildInviteEmail, sendEmail} from './services/email.ts';
 import {ensureAccountLifecycleColumns} from './services/accountLifecycleSchema.ts';
+import {alertSupportOfSignup} from './services/supportAlerts.ts';
 import {
   INVITE_IDENTIFIER_PREFIX,
   beginInviteVerifiedSignup,
@@ -186,6 +187,15 @@ export const acceptInvite = async (input: {token: string; name: string; phone?: 
 
   await db.update(schema.authUser).set({emailVerified: true}).where(eq(schema.authUser.id, uid));
   await applyInvitationToAccount(uid, payload, {name: input.name, phone: input.phone});
+  // Sent here rather than at account creation, where the profile is still a plain 'hunter'.
+  alertSupportOfSignup({
+    email: payload.email,
+    displayName: input.name.trim() || payload.displayName,
+    role: payload.profile?.agencyAdmin ? 'admin' : payload.role,
+    phone: input.phone?.trim() || payload.phone,
+    method: 'Invite link',
+    invited: true,
+  });
 
   // Sign in explicitly: signup may not open a session when email verification is required.
   const signIn = await auth.api.signInEmail({

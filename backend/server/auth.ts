@@ -9,7 +9,7 @@ import { rootDb as db } from '../db/client.js';
 import * as schema from '../db/schema/index.js';
 import {sendEmail} from './services/email.ts';
 import {deploymentOrigins} from './http/config.ts';
-import {resolveSignupProfile, shouldSkipVerificationEmail} from './invitePolicy.ts';
+import {isInviteSignupInProgress, resolveSignupProfile, shouldSkipVerificationEmail} from './invitePolicy.ts';
 import {ensureAccountLifecycleColumns} from './services/accountLifecycleSchema.ts';
 import {CLIENT_IP_HEADER} from './http/rateLimits.ts';
 import {alertSupportOfSignup} from './services/supportAlerts.ts';
@@ -98,14 +98,18 @@ async function seedProfileForNewAuthUser(
     registrationSource: isInvitedSignup ? 'invited' : 'self_registered',
     invitedByUserId: isInvitedSignup ? (invited?.landlordId ?? null) : null,
   });
-  alertSupportOfSignup({
-    email: normalizedEmail,
-    displayName,
-    role: resolvedRole,
-    phone,
-    method: signupMethod,
-    invited: isInvitedSignup,
-  });
+  // An invite-link signup is created as a plain 'hunter' and only gets its real role once
+  // the invitation is applied, so inviteService.acceptInvite sends that alert instead.
+  if (!isInviteSignupInProgress(normalizedEmail)) {
+    alertSupportOfSignup({
+      email: normalizedEmail,
+      displayName,
+      role: resolvedRole,
+      phone,
+      method: signupMethod,
+      invited: isInvitedSignup,
+    });
+  }
 
   if (!resolved.linkLeases) return;
   // Tenancies created by email invitation now point at the real account (uid).
