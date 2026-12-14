@@ -20,6 +20,24 @@ export const PUBLIC_PAGES: Record<string, PageMeta> = {
       'Property management software for Kenyan landlords, agents and caretakers. Invoice tenants, collect rent by M-Pesa Paybill, Till or bank, track arrears, repairs and listings. Free up to 2 units.',
     heading: 'Property management software for Kenyan landlords',
   },
+  '/listings': {
+    title: 'Houses and Apartments to Rent in Kenya | MY-BOMA CLOUD',
+    description:
+      'Browse verified houses, apartments, offices and short stays to rent across Kenya, with real photos, monthly rent and direct contact with the landlord.',
+    heading: 'Verified rentals in Kenya',
+  },
+  '/signup': {
+    title: 'List Your Property Free | MY-BOMA CLOUD',
+    description:
+      'Landlords, agents and property managers: create a free MY-BOMA CLOUD account, list your vacant units and manage up to 2 units free.',
+    heading: 'List your property on MY-BOMA CLOUD',
+  },
+  '/login': {
+    title: 'Login | MY-BOMA CLOUD',
+    description:
+      'Log in to your MY-BOMA CLOUD account to manage your properties, tenants, rent invoices, M-Pesa payments and repairs.',
+    heading: 'Log in to MY-BOMA CLOUD',
+  },
   '/about': {
     title: 'About MY-BOMA CLOUD | Rental Management System for Kenya',
     description:

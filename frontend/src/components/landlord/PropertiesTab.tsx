@@ -5,6 +5,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { resolveMediaUrl } from '../../lib/fileUrl';
 import type { Building, Property } from './types';
+import { MIN_LISTING_PHOTOS } from './PropertyFormDialog';
 import { ActionButton, EmptyBlock, FilterChips, Panel, SearchInput, StatusPill, kes } from './ui';
 
 type StatusFilter = 'all' | 'available' | 'rented' | 'booked';
@@ -152,7 +153,7 @@ export default function PropertiesTab(props: PropertiesTabProps) {
       {nothingToShow ? (
         <Panel>
           {properties.length === 0 && buildings.length === 0 ? (
-            <EmptyBlock icon={<Home className="h-5 w-5" />} title="No properties yet" body="Add your first house or unit. Vacant ones appear on the public listings." action={<ActionButton icon={<Plus className="h-4 w-4" />} onClick={props.onAdd}>Add property</ActionButton>} />
+            <EmptyBlock icon={<Home className="h-5 w-5" />} title="No properties yet" body="Add your first house or unit with at least 2 photos. Once the MyBoma team verifies it, vacant units appear on the public listings." action={<ActionButton icon={<Plus className="h-4 w-4" />} onClick={props.onAdd}>Add property</ActionButton>} />
           ) : openBuilding && properties.every((p) => p.buildingId !== openBuilding.id) ? (
             <EmptyBlock icon={<Building2 className="h-5 w-5" />} title="No units in this building yet" body="Edit the building to add units in one go." action={<ActionButton icon={<Plus className="h-4 w-4" />} onClick={() => props.onEditBuilding(openBuilding)}>Add units</ActionButton>} />
           ) : (
@@ -234,6 +235,24 @@ function BuildingMenu({ building, onEdit, onDelete }: { building: Building; onEd
   );
 }
 
+/** Why a vacant unit is (not yet) on the public homepage listings. */
+function ListingBadge({ property }: { property: Property }) {
+  const photosNeeded = Math.max(0, MIN_LISTING_PHOTOS - (property.images?.length ?? 0));
+  const label = photosNeeded > 0
+    ? `Add ${photosNeeded} ${photosNeeded === 1 ? 'photo' : 'photos'} to list`
+    : !property.contactPhone && !property.listingVerifiedAt
+      ? 'Add a contact phone to list'
+      : !property.listingVerifiedAt
+        ? 'Awaiting verification'
+        : null;
+  if (!label) return null;
+  return (
+    <span className="absolute bottom-2 left-2 right-2 truncate rounded-full bg-amber-100/95 px-2 py-0.5 text-center text-[11px] font-medium text-amber-900 dark:bg-amber-900/90 dark:text-amber-100">
+      {label}
+    </span>
+  );
+}
+
 function UnitCard({ property, buildings, ...props }: { property: Property; buildings: Building[] } & PropertiesTabProps) {
   return (
     <article className="group overflow-hidden rounded-xl border border-zinc-200 bg-white transition hover:shadow-md hover:shadow-zinc-900/5 dark:border-zinc-800 dark:bg-zinc-900">
@@ -244,6 +263,7 @@ function UnitCard({ property, buildings, ...props }: { property: Property; build
           <span className="flex h-full items-center justify-center text-xs text-zinc-400">No photo yet</span>
         )}
         <span className="absolute left-2 top-2"><StatusPill status={property.status} /></span>
+        {property.status === 'available' && <ListingBadge property={property} />}
       </button>
       <div className="p-2.5 sm:p-3">
         <div className="flex items-start justify-between gap-1">

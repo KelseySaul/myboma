@@ -33,6 +33,9 @@ import {
   PLAN_SLUG_RE,
 } from '../../../shared/landlordSubscription.ts';
 import {COMPLIMENTARY_EXPIRY} from '../provisionPolicy.ts';
+import {buildListingVerifiedEmail, MIN_LISTING_PHOTOS} from '../listingPolicy.ts';
+
+const listingVerificationSchema = z.object({verified: z.boolean()}).strict();
 
 const adminPlanUpdateSchema = z
   .object({
@@ -1770,6 +1773,99 @@ export function registerAdminRoutes(bffRouter: Router) {
       const result = await deleteSubscriptionPlan(req.params.id);
       await recordAudit(req.profile!, 'SUBSCRIPTION_PLAN_DELETE', 'subscription_plan', req.params.id);
       res.json(result);
+    }),
+  );
+  /**
+   * Listing verification queue (listingPolicy.ts). `pending` lists vacant units the team has
+   * not verified yet; `verified` lists vacant units that are verified. Demo units are excluded.
+   */
+  bffRouter.get(
+    '/admin/listings/verification',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      const pending = req.query.status !== 'verified';
+      const rows = await db.query.properties.findMany({
+        where: and(
+          eq(schema.properties.status, 'available'),
+          pending ? isNull(schema.properties.listingVerifiedAt) : sql`${schema.properties.listingVerifiedAt} IS NOT NULL`,
+          sql`${schema.properties.landlordId} NOT IN (SELECT uid FROM public.users WHERE "isDemo")`,
+        ),
+        orderBy: desc(schema.properties.createdAt),
+        columns: {
+          id: true, landlordId: true, title: true, unitNumber: true, location: true, type: true, price: true,
+          images: true, contactPhone: true, listingVerifiedAt: true, createdAt: true,
+        },
+        limit: 300,
+      });
+      const landlordIds = [...new Set(rows.map((r) => r.landlordId))];
+      const landlords = landlordIds.length
+        ? await db.query.users.findMany({
+            where: inArray(schema.users.uid, landlordIds),
+            columns: {uid: true, email: true, displayName: true, phone: true},
+          })
+        : [];
+      const byId = new Map(landlords.map((l) => [l.uid, l]));
+      res.json(
+        rows.map((r) => {
+          const landlord = byId.get(r.landlordId);
+          return {
+            ...r,
+            price: Number(r.price),
+            images: normalizeMediaArray(req, r.images),
+            landlordName: landlord?.displayName ?? null,
+            landlordEmail: landlord?.email ?? null,
+            landlordPhone: landlord?.phone ?? null,
+            meetsPhotoRule: r.images.length >= MIN_LISTING_PHOTOS,
+          };
+        }),
+      );
+    }),
+  );
+
+  /** Super Admin verifies (or withdraws verification of) a listing for the homepage feed. */
+  bffRouter.post(
+    '/admin/listings/:id/verification',
+    requireAuth,
+    requireSuperAdmin,
+    validateBody(listingVerificationSchema),
+    asyncHandler(async (req, res) => {
+      if (!uuidSchema.safeParse(req.params.id).success) {
+        res.status(400).json({error: 'Invalid listing id'});
+        return;
+      }
+      const {verified} = getValidatedBody<z.infer<typeof listingVerificationSchema>>(req);
+      const property = await db.query.properties.findFirst({where: eq(schema.properties.id, req.params.id)});
+      if (!property) {
+        res.status(404).json({error: 'Not found'});
+        return;
+      }
+      const [updated] = await db
+        .update(schema.properties)
+        .set({listingVerifiedAt: verified ? (property.listingVerifiedAt ?? new Date()) : null})
+        .where(eq(schema.properties.id, property.id))
+        .returning({id: schema.properties.id, listingVerifiedAt: schema.properties.listingVerifiedAt});
+      invalidatePublicListings();
+      await recordAudit(req.profile!, verified ? 'LISTING_VERIFIED' : 'LISTING_UNVERIFIED', 'property', property.id);
+
+      // Tell the landlord the first time it goes live (only if it will actually show).
+      if (verified && !property.listingVerifiedAt && property.images.length >= MIN_LISTING_PHOTOS) {
+        const landlord = await db.query.users.findFirst({
+          where: eq(schema.users.uid, property.landlordId),
+          columns: {email: true, displayName: true},
+        });
+        if (landlord?.email) {
+          void sendEmail(
+            buildListingVerifiedEmail({
+              to: landlord.email,
+              name: landlord.displayName?.trim() || landlord.email,
+              listing: property,
+              listingsUrl: `${appBaseUrl}/`,
+            }),
+          ).catch((error) => console.error('[Listing] Verified email failed:', error));
+        }
+      }
+      res.json(updated);
     }),
   );
 }

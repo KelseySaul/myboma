@@ -32,6 +32,9 @@ export interface Property {
   tenantId?: string | null;
   recurringCharges?: RecurringCharge[];
   accountRef?: string | null;
+  contactPhone?: string | null;
+  /** Set once the MyBoma team verifies the listing for the homepage feed. */
+  listingVerifiedAt?: string | null;
 }
 
 export type RequestStatus = 'pending' | 'in-progress' | 'resolved';

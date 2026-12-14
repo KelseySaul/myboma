@@ -314,6 +314,7 @@ export default function LandlordDashboard({
       description: values.description.trim(),
       amenities: values.amenities.split(',').map((a) => a.trim()).filter(Boolean),
       images: values.images,
+      contactPhone: values.contactPhone.trim() || null,
     };
     try {
       if (propertyDialog.property) {
@@ -322,7 +323,7 @@ export default function LandlordDashboard({
         toast.success('Property updated');
       } else {
         await createProperties([body]);
-        toast.success('Property added');
+        toast.success('Property added. The MyBoma team will call you to verify it before it appears on the homepage listings.');
       }
       await refresh();
       setPropertyDialog({ open: false, property: null });
@@ -925,6 +926,7 @@ export default function LandlordDashboard({
         property={propertyDialog.property}
         buildings={buildings}
         allowBuildings={allowBuildings}
+        defaultContactPhone={profile.phone}
         onClose={() => setPropertyDialog({ open: false, property: null })}
         onSubmit={saveProperty}
       />

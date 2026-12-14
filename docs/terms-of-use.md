@@ -1,7 +1,7 @@
 # MyBoma Terms of Use
 
-Effective: December 9, 2026
-Version: 2026-12-09
+Effective: December 14, 2026
+Version: 2026-12-14
 
 ## 1. About these terms
 
@@ -17,7 +17,7 @@ You must be at least 18 years old to open an account. Give accurate information,
 
 ## 4. Landlords, property managers and agencies
 
-If you list or manage property on MyBoma, you confirm that you own it or are authorised to let it, and that your listings, prices and photos are accurate and kept up to date. You remain responsible for complying with Kenyan tenancy, property and tax law, including the Land Act 2012, the Rent Restriction Act (Cap. 296), the Landlord and Tenant (Shops, Hotels and Catering Establishments) Act (Cap. 301), and the Distress for Rent Act (Cap. 293), where they apply. You must not use MyBoma to evict, threaten or unlawfully pressure a tenant. You are responsible for your own taxes, including any residential rental-income tax, returns and record keeping required by KRA. Rates, thresholds and deadlines can change; check current KRA guidance or obtain professional advice. MyBoma does not file or pay tax on your behalf.
+If you list or manage property on MyBoma, you confirm that you own it or are authorised to let it, and that your listings, prices and photos are accurate and kept up to date. You remain responsible for complying with Kenyan tenancy, property and tax law, including the Land Act 2012, the Rent Restriction Act (Cap. 296), the Landlord and Tenant (Shops, Hotels and Catering Establishments) Act (Cap. 301), and the Distress for Rent Act (Cap. 293), where they apply. You must not use MyBoma to evict, threaten or unlawfully pressure a tenant. You are responsible for your own taxes, including any residential rental-income tax, returns and record keeping required by KRA. Rates, thresholds and deadlines can change; check current KRA guidance or obtain professional advice. MyBoma does not file or pay tax on your behalf. Listings appear on the MyBoma homepage only after they are verified. To be listed, each property must have at least two clear, genuine photos of the property and a reachable contact phone number for the landlord or property manager. The MyBoma team may call that number to confirm the listing before it is published, and may remove a listing from the homepage at any time if it no longer meets these requirements. Verification only affects public homepage listings; you can keep managing your properties, tenants and rent in your dashboard either way.
 
 ## 5. Tenants
 

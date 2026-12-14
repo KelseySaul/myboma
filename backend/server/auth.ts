@@ -11,6 +11,7 @@ import {sendEmail} from './services/email.ts';
 import {deploymentOrigins} from './http/config.ts';
 import {resolveSignupProfile, shouldSkipVerificationEmail} from './invitePolicy.ts';
 import {ensureAccountLifecycleColumns} from './services/accountLifecycleSchema.ts';
+import {alertSupportOfSignup} from './services/supportAlerts.ts';
 
 // Roles a person may pick for themselves at signup. 'admin' is deliberately absent:
 // admin rights are only ever granted by a super admin (provisioning / role endpoint)
@@ -29,6 +30,7 @@ type Role = (typeof SELF_SIGNUP_ROLES)[number] | 'admin' | 'caretaker';
 async function seedProfileForNewAuthUser(
   authUser: { id: string; email?: string | null; name?: string | null; emailVerified?: boolean | null },
   requestBody: Record<string, unknown> | undefined,
+  signupMethod: string,
 ) {
   if (!authUser.email) throw new Error(`New auth user ${authUser.id} has no email; cannot provision a profile.`);
   const normalizedEmail = authUser.email.trim().toLowerCase();
@@ -94,6 +96,14 @@ async function seedProfileForNewAuthUser(
     privacyVersion,
     registrationSource: isInvitedSignup ? 'invited' : 'self_registered',
     invitedByUserId: isInvitedSignup ? (invited?.landlordId ?? null) : null,
+  });
+  alertSupportOfSignup({
+    email: normalizedEmail,
+    displayName,
+    role: resolvedRole,
+    phone,
+    method: signupMethod,
+    invited: isInvitedSignup,
   });
 
   if (!resolved.linkLeases) return;
@@ -254,7 +264,9 @@ export const auth = betterAuth({
       create: {
         after: async (user, context) => {
           const body = context?.body as Record<string, unknown> | undefined;
-          await seedProfileForNewAuthUser(user, body);
+          // OAuth accounts are created on the provider callback; everything else is email/password.
+          const method = context?.path?.includes('callback') ? 'Google' : 'Email & password';
+          await seedProfileForNewAuthUser(user, body, method);
         },
       },
     },
