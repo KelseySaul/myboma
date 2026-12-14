@@ -242,30 +242,6 @@ export function LandingHero({ onBrowse, onStartLandlord, onExploreDemo, onSearch
 
 /* Public Listings Section (Clean — Category Image Cards Removed) ----------- */
 
-interface ListingsProps {
-  children: ReactNode;
-}
-
-export function ListingsSection({ children }: ListingsProps) {
-  return (
-    <section id="homes" className="scroll-mt-20 bg-white px-2 py-12 sm:px-6 sm:py-20">
-      <div className="mx-auto max-w-7xl">
-        <Reveal className="max-w-2xl px-2 sm:px-0">
-          <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-zinc-950 sm:text-4xl">
-            Find a rental
-          </h2>
-          <p className="mt-2.5 text-sm leading-6 text-zinc-600 sm:text-base sm:leading-7">
-            Homes, offices, and short stays listed directly by landlords and managers.
-          </p>
-        </Reveal>
-        <Reveal delay={60} className="mt-6 sm:mt-8">
-          {children}
-        </Reveal>
-      </div>
-    </section>
-  );
-}
-
 const PREVIEW_SLIDES = [
   { phone: 6, desktop: 2, label: 'Portfolio overview' },
   { phone: 1, desktop: 3, label: 'Rent and payments' },
