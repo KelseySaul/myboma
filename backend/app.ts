@@ -87,9 +87,11 @@ app.use(
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
         imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-        // cdn.onesignal.com: web push SDK; google.com / gstatic.com: Firebase Phone Auth reCAPTCHA.
+        // cdn.onesignal.com: web push SDK; google.com / gstatic.com: Firebase Phone Auth reCAPTCHA;
+        // static.cloudflareinsights.com: the Cloudflare Web Analytics beacon Cloudflare injects.
         scriptSrc: [
           "'self'",
+          'https://static.cloudflareinsights.com',
           'https://cdn.onesignal.com',
           'https://api.onesignal.com',
           'https://www.google.com',
@@ -125,6 +127,8 @@ app.use(
           'https://*.firebaseapp.com',
           // Address search in the building form (OpenStreetMap geocoder, no API key).
           'https://nominatim.openstreetmap.org',
+          // Cloudflare Web Analytics beacon reports.
+          'https://cloudflareinsights.com',
         ].filter(Boolean),
       },
     },

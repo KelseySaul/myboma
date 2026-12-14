@@ -44,6 +44,7 @@ export default function HunterDashboard({
   variant = 'default',
   externalSearchTerm,
   onExternalSearchChange,
+  previewLimit,
 }: {
   profile: UserProfile | null;
   onLoginRequired?: () => void;
@@ -52,6 +53,8 @@ export default function HunterDashboard({
   variant?: 'default' | 'embedded';
   externalSearchTerm?: string;
   onExternalSearchChange?: (v: string) => void;
+  /** Homepage preview: show this many listings and link to /listings instead of paging. */
+  previewLimit?: number;
 }) {
   const [currency] = useDisplayCurrency();
   const { data: availableProperties, isPending: loading, error: propertiesError } = useAvailableProperties();
@@ -192,7 +195,7 @@ export default function HunterDashboard({
     return items;
   })();
 
-  const listingsPager = usePagination(gridItems, 12);
+  const listingsPager = usePagination(gridItems, previewLimit ?? 12);
 
   const filterCount = Number(locationFilter !== 'all') + Number(maxBudgetKes > 0);
   const segmentedFilterBar = (
@@ -408,16 +411,29 @@ export default function HunterDashboard({
                 );
               })}
             </div>
-            <div className="mt-6">
-              <Pagination
-                page={listingsPager.page}
-                pageCount={listingsPager.pageCount}
-                total={listingsPager.total}
-                pageSize={listingsPager.pageSize}
-                onPageChange={listingsPager.setPage}
-                label="listings"
-              />
-            </div>
+            {previewLimit ? (
+              gridItems.length > 0 && (
+                <div className="mt-8 flex justify-center">
+                  <a
+                    href="/listings"
+                    className="inline-flex h-11 items-center justify-center rounded-xl bg-zinc-950 px-6 text-sm font-semibold text-white transition hover:bg-zinc-800"
+                  >
+                    View all {filteredProperties.length} listings
+                  </a>
+                </div>
+              )
+            ) : (
+              <div className="mt-6">
+                <Pagination
+                  page={listingsPager.page}
+                  pageCount={listingsPager.pageCount}
+                  total={listingsPager.total}
+                  pageSize={listingsPager.pageSize}
+                  onPageChange={listingsPager.setPage}
+                  label="listings"
+                />
+              </div>
+            )}
           </>
         )}
 
