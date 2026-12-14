@@ -34,6 +34,7 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from 'sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import ListingVerificationPanel from './admin/ListingVerificationPanel';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from '@/components/ui/input';
@@ -1885,6 +1886,7 @@ export default function AdminDashboard({
         {/* ── ASSETS TAB ── */}
         {activeTab === 'properties' && (
           <div className="space-y-5 animate-in fade-in duration-300">
+          {profile.isSuperAdmin && <ListingVerificationPanel />}
           <Card className="overflow-hidden py-0 gap-0">
             <CardHeader className="border-b border-[#1C2B33]/[0.07] px-4 py-3.5 dark:border-white/[0.07] sm:px-5">
               <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">

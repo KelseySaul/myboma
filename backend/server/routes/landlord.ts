@@ -39,8 +39,12 @@ import {
   FREE_PLAN_BUILDING_ERROR,
   validateBody,
 } from '../http/middleware.ts';
-import {emailSchema, mediaUrlSchema, parseAccountIdsParam} from '../http/schemas.ts';
+import {emailSchema, mediaUrlSchema, parseAccountIdsParam, phoneSchema} from '../http/schemas.ts';
 import {invalidatePublicListings} from '../http/cache.ts';
+import {appBaseUrl} from '../http/config.ts';
+import {buildListingSubmittedEmail, MIN_LISTING_PHOTOS} from '../listingPolicy.ts';
+import {sendEmail} from '../services/email.ts';
+import {alertSupportOfNewListings} from '../services/supportAlerts.ts';
 import {createAndSendInvite, revokeInvitesForEmail} from '../inviteService.ts';
 import {INVITE_IDENTIFIER_PREFIX, parseInvitePayload, type InvitePayload} from '../invitePolicy.ts';
 
@@ -141,6 +145,8 @@ const propertyInputSchema = z.object({
   location: z.string().min(1).max(280),
   amenities: z.array(z.string()).default([]),
   images: z.array(z.string()).default([]),
+  // The number MyBoma calls to verify the listing before it goes on the homepage.
+  contactPhone: phoneSchema,
 });
 
 const propertyCreateBatchSchema = z
@@ -165,6 +171,27 @@ const propertyUpdateSchema = propertyInputSchema
     landlordId: z.string().uuid().optional(),
   })
   .strict();
+
+type ListingOwner = {uid: string; email?: string | null; displayName?: string | null; phone?: string | null};
+type ListingRow = {title: string; location: string; unitNumber: string | null; images: string[]; contactPhone: string | null};
+
+/** New or newly qualifying listings wait for the MyBoma team to verify them (listingPolicy.ts). */
+const requestListingVerification = (owner: ListingOwner, listings: ListingRow[]) => {
+  if (!listings.length || !owner.email) return;
+  const name = owner.displayName?.trim() || owner.email;
+  alertSupportOfNewListings({
+    landlordName: name,
+    landlordEmail: owner.email,
+    landlordPhone: owner.phone,
+    listings,
+  });
+  void sendEmail(buildListingSubmittedEmail({to: owner.email, name, listings, dashboardUrl: `${appBaseUrl}/?tab=properties`})).catch(
+    (error) => console.error('[Listing] Verification notice failed:', error),
+  );
+};
+
+const meetsListingRequirements = (p: {images: string[]; contactPhone: string | null}) =>
+  p.images.length >= MIN_LISTING_PHOTOS && Boolean(p.contactPhone);
 
 const caretakerAssignmentsSchema = z.object({propertyIds: z.array(z.string().uuid()).max(2000)}).strict();
 
@@ -798,10 +825,14 @@ export function registerLandlordRoutes(bffRouter: Router) {
             platformId,
             status: 'available' as const,
             price: String(p.price),
+            contactPhone: p.contactPhone || owner.owner.phone || null,
+            // The MyBoma team verifies listings; a super admin adding units has done so already.
+            listingVerifiedAt: req.profile!.isSuperAdmin ? new Date() : null,
           })),
         )
         .returning();
       invalidatePublicListings();
+      if (!req.profile!.isSuperAdmin) requestListingVerification(owner.owner, inserted);
       res.status(201).json(inserted);
     }),
   );
@@ -885,12 +916,22 @@ export function registerLandlordRoutes(bffRouter: Router) {
         .update(schema.properties)
         .set({
           ...body,
+          contactPhone: body.contactPhone === undefined ? undefined : body.contactPhone || null,
           tenantId: body.tenantId === undefined ? undefined : body.tenantId ? body.tenantId.trim().toLowerCase() : null,
           price: body.price !== undefined ? String(body.price) : undefined,
         })
         .where(eq(schema.properties.id, req.params.id))
         .returning();
       invalidatePublicListings();
+
+      // An unverified listing that now has its photos and phone goes to the team for review.
+      if (!updated.listingVerifiedAt && updated.status === 'available' && meetsListingRequirements(updated) && !meetsListingRequirements(property)) {
+        const owner = await db.query.users.findFirst({
+          where: eq(schema.users.uid, updated.landlordId),
+          columns: {uid: true, email: true, displayName: true, phone: true},
+        });
+        if (owner) requestListingVerification(owner, [updated]);
+      }
 
       if (reassigning) {
         // Unpaid invoices and the running lease follow the unit, so the new owner collects them.

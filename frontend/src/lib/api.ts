@@ -1029,6 +1029,33 @@ export interface SubscriptionPlanWritePayload {
   isActive: boolean;
 }
 
+export interface ListingForVerification {
+  id: string;
+  landlordId: string;
+  title: string;
+  unitNumber: string | null;
+  location: string;
+  type: 'residential' | 'commercial' | 'bnb';
+  price: number;
+  images: string[];
+  contactPhone: string | null;
+  listingVerifiedAt: string | null;
+  createdAt: string;
+  landlordName: string | null;
+  landlordEmail: string | null;
+  landlordPhone: string | null;
+  meetsPhotoRule: boolean;
+}
+
+export const getListingsForVerification = (status: 'pending' | 'verified') =>
+  bffRequest<ListingForVerification[]>(`/admin/listings/verification?status=${status}`);
+
+export const setListingVerified = (id: string, verified: boolean) =>
+  bffRequest<{id: string; listingVerifiedAt: string | null}>(`/admin/listings/${encodeURIComponent(id)}/verification`, {
+    method: 'POST',
+    body: {verified},
+  });
+
 export const getAdminSubscriptionPlans = () => bffRequest<DynamicSubscriptionPlan[]>('/admin/plans');
 
 export const createAdminSubscriptionPlan = (body: SubscriptionPlanWritePayload) =>

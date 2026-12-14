@@ -1,5 +1,5 @@
 import {randomUUID, timingSafeEqual} from 'node:crypto';
-import {and, desc, eq, inArray, sql} from 'drizzle-orm';
+import {and, desc, eq, inArray, isNotNull, sql} from 'drizzle-orm';
 import {handlePaystackCallback, paystackConfigured} from '../services/paystack.ts';
 import {type Express, type Request, type Response} from 'express';
 import {z} from 'zod';
@@ -40,6 +40,7 @@ import {
 } from '../services/payments.ts';
 import {handleC2bConfirmation, handleC2bValidation} from '../services/paybill.ts';
 import {listSubscriptionPlans} from '../services/subscriptionPlans.ts';
+import {MIN_LISTING_PHOTOS} from '../listingPolicy.ts';
 
 const waitlistSignupSchema = z
   .object({
@@ -89,7 +90,13 @@ const notDemoLandlord = sql`${schema.properties.landlordId} NOT IN (SELECT uid F
 
 const loadAvailableListings = async (limit: number, offset: number) => {
   const rows = await db.query.properties.findMany({
-    where: and(eq(schema.properties.status, 'available'), notDemoLandlord),
+    // Listing policy (listingPolicy.ts): verified by the MyBoma team and at least two photos.
+    where: and(
+      eq(schema.properties.status, 'available'),
+      notDemoLandlord,
+      isNotNull(schema.properties.listingVerifiedAt),
+      sql`cardinality(${schema.properties.images}) >= ${MIN_LISTING_PHOTOS}`,
+    ),
     orderBy: desc(schema.properties.createdAt),
     columns: {
       id: true, landlordId: true, platformId: true, buildingId: true, unitNumber: true, title: true,

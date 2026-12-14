@@ -18,6 +18,7 @@ import {
 } from '../http/middleware.ts';
 import {INVITE_IDENTIFIER_PREFIX, parseInvitePayload} from '../invitePolicy.ts';
 import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
+import {alertSupportOfSignup} from '../services/supportAlerts.ts';
 import {
   FirebaseTokenError,
   phoneLookupVariants,
@@ -327,6 +328,14 @@ export function registerFirebaseAuthRoutes(app: Express) {
           await tx.delete(schema.authVerification).where(eq(schema.authVerification.id, consumedPhoneVerificationId));
         }
       });
+      alertSupportOfSignup({
+        email: candidateEmail,
+        displayName,
+        role: phoneInviteProfile.agencyAdmin ? 'admin' : resolvedRole,
+        phone: verified.phoneNumber,
+        method: 'Phone (SMS code)',
+        invited: Boolean(pendingInvite),
+      });
 
       const session = await createBetterAuthSessionForUser(uid, req, body.rememberMe);
       res.setHeader('Set-Cookie', session.setCookies);
@@ -554,6 +563,14 @@ export function registerFirebaseAuthRoutes(app: Express) {
         if (consumedGoogleVerificationId) {
           await tx.delete(schema.authVerification).where(eq(schema.authVerification.id, consumedGoogleVerificationId));
         }
+      });
+      alertSupportOfSignup({
+        email,
+        displayName,
+        role: inviteProfile.agencyAdmin && !isEnvSuper ? 'admin' : resolvedRole,
+        phone: pendingInvite?.phone ?? null,
+        method: 'Google',
+        invited: Boolean(pendingInvite),
       });
 
       const session = await createBetterAuthSessionForUser(uid, req, body.rememberMe);

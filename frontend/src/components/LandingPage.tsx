@@ -147,6 +147,14 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
     }
   };
 
+  // Crawlable entry points (search-result sitelinks): /login, /signup and /listings.
+  useEffect(() => {
+    const path = window.location.pathname.replace(/\/+$/, '');
+    if (path === '/login') openSignIn();
+    else if (path === '/signup') openLandlordSignup();
+    else if (path === '/listings') window.setTimeout(scrollToHomes, 300);
+  }, []);
+
   // "Create free account" from the demo lands here with the landlord sign-up open.
   useEffect(() => {
     const url = new URL(window.location.href);

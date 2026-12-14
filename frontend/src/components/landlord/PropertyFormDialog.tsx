@@ -9,6 +9,10 @@ import PropertyDescriptionPresets from '../PropertyDescriptionPresets';
 import type { Building, Property, PropertyStatus, PropertyType } from './types';
 import { ActionButton, Field, inputClass } from './ui';
 
+/** Homepage listing policy: photos and a reachable number, then MyBoma verifies (see backend listingPolicy.ts). */
+export const MIN_LISTING_PHOTOS = 2;
+const PHONE_RE = /^\+?\d{9,15}$/;
+
 export interface PropertyFormValues {
   title: string;
   unitNumber: string;
@@ -19,6 +23,7 @@ export interface PropertyFormValues {
   description: string;
   amenities: string;
   images: string[];
+  contactPhone: string;
   status: PropertyStatus;
 }
 
@@ -32,6 +37,7 @@ const EMPTY: PropertyFormValues = {
   description: '',
   amenities: '',
   images: [],
+  contactPhone: '',
   status: 'available',
 };
 
@@ -45,6 +51,7 @@ const fromProperty = (p: Property): PropertyFormValues => ({
   description: p.description ?? '',
   amenities: (p.amenities ?? []).join(', '),
   images: p.images ?? [],
+  contactPhone: p.contactPhone ?? '',
   status: p.status,
 });
 
@@ -53,11 +60,13 @@ interface PropertyFormDialogProps {
   property: Property | null;
   buildings: Building[];
   allowBuildings: boolean;
+  /** Prefills the contact phone for new properties (the landlord's profile number). */
+  defaultContactPhone?: string | null;
   onClose: () => void;
   onSubmit: (values: PropertyFormValues) => Promise<void>;
 }
 
-export default function PropertyFormDialog({ open, property, buildings, allowBuildings, onClose, onSubmit }: PropertyFormDialogProps) {
+export default function PropertyFormDialog({ open, property, buildings, allowBuildings, defaultContactPhone, onClose, onSubmit }: PropertyFormDialogProps) {
   const [values, setValues] = useState<PropertyFormValues>(EMPTY);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -65,10 +74,11 @@ export default function PropertyFormDialog({ open, property, buildings, allowBui
 
   useEffect(() => {
     if (open) {
-      setValues(property ? fromProperty(property) : EMPTY);
+      const initial = property ? fromProperty(property) : EMPTY;
+      setValues({ ...initial, contactPhone: initial.contactPhone || defaultContactPhone || '' });
       setError(null);
     }
-  }, [open, property]);
+  }, [open, property, defaultContactPhone]);
 
   const set = <K extends keyof PropertyFormValues>(key: K, value: PropertyFormValues[K]) => setValues((v) => ({ ...v, [key]: value }));
 
@@ -102,6 +112,14 @@ export default function PropertyFormDialog({ open, property, buildings, allowBui
     if (!values.title.trim()) return setError('Give the property a name, for example "2 bedroom, Kilimani".');
     if (!Number(values.price) || Number(values.price) <= 0) return setError('Enter the monthly rent (or nightly price for short stays).');
     if (!values.location.trim()) return setError('Enter the area or address.');
+    const phone = values.contactPhone.replace(/[\s\-().]/g, '');
+    // New listings must meet the homepage policy; existing ones can still be edited freely.
+    if (!property || phone) {
+      if (!PHONE_RE.test(phone)) return setError('Enter a contact phone number the MyBoma team can call to verify this property, for example 0712 345 678.');
+    }
+    if (!property && values.images.length < MIN_LISTING_PHOTOS) {
+      return setError(`Add at least ${MIN_LISTING_PHOTOS} photos of the property.`);
+    }
     setError(null);
     setSaving(true);
     try {
@@ -112,6 +130,8 @@ export default function PropertyFormDialog({ open, property, buildings, allowBui
   };
 
   const isEdit = Boolean(property);
+  const missingPhotos = Math.max(0, MIN_LISTING_PHOTOS - values.images.length);
+  const verified = Boolean(property?.listingVerifiedAt);
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !saving && onClose()}>
@@ -119,7 +139,11 @@ export default function PropertyFormDialog({ open, property, buildings, allowBui
         <DialogHeader>
           <DialogTitle>{isEdit ? 'Edit property' : 'Add property'}</DialogTitle>
           <DialogDescription>
-            {isEdit ? 'Changes show on your listing straight away.' : 'Vacant properties appear on the public listings so house hunters can enquire.'}
+            {isEdit
+              ? verified
+                ? 'Changes show on your listing straight away.'
+                : 'This property is not on the homepage listings yet. Add at least 2 photos and a contact phone number; the MyBoma team will call you to verify it.'
+              : 'Add at least 2 photos and a contact phone number. The MyBoma team will call you to verify the property, and once verified it appears on the homepage listings.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -149,6 +173,22 @@ export default function PropertyFormDialog({ open, property, buildings, allowBui
               <input className={inputClass} value={values.unitNumber} onChange={(e) => set('unitNumber', e.target.value)} placeholder="e.g. B4" maxLength={40} />
             </Field>
           </div>
+
+          <Field
+            label="Contact phone number"
+            hint="The MyBoma team calls this number to verify the property before it appears on the homepage listings."
+          >
+            <input
+              className={inputClass}
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              value={values.contactPhone}
+              onChange={(e) => set('contactPhone', e.target.value)}
+              placeholder="e.g. 0712 345 678"
+              maxLength={20}
+            />
+          </Field>
 
           {allowBuildings && buildings.length > 0 && (
             <Field label="Building (optional)">
@@ -194,7 +234,7 @@ export default function PropertyFormDialog({ open, property, buildings, allowBui
 
           <div className="grid gap-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Photos</span>
+              <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Photos <span className="font-normal text-zinc-500">(at least {MIN_LISTING_PHOTOS})</span></span>
               {values.images.length > 0 && (
                 <span className="text-xs font-medium text-zinc-500">{values.images.length} attached</span>
               )}
@@ -216,6 +256,11 @@ export default function PropertyFormDialog({ open, property, buildings, allowBui
                   </div>
                 ))}
               </div>
+            )}
+            {missingPhotos > 0 && (
+              <p className="text-xs text-amber-700 dark:text-amber-300">
+                Add {missingPhotos} more {missingPhotos === 1 ? 'photo' : 'photos'} so this property can appear on the homepage listings.
+              </p>
             )}
             <PhotoCaptureControl
               variant="tile"

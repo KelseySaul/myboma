@@ -173,6 +173,11 @@ export const properties = pgTable('properties', {
   recurringCharges: jsonb('recurringCharges').$type<RecurringCharge[]>().notNull().default(sql`'[]'::jsonb`),
   // The account number tenants type on the landlord's Paybill; matched by the C2B webhook.
   accountRef: text('accountRef'),
+  // Reachable number the MyBoma team calls to verify the listing before it goes public.
+  contactPhone: text('contactPhone'),
+  // Set by a super admin once the listing is verified; only verified units with at least
+  // two photos appear on the public homepage feed. Everything else works without it.
+  listingVerifiedAt: timestamp('listingVerifiedAt', { withTimezone: true }),
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index('properties_landlord_idx').on(t.landlordId),
@@ -183,6 +188,7 @@ export const properties = pgTable('properties', {
   index('properties_landlord_status_idx').on(t.landlordId, t.status),
   index('properties_platform_status_created_idx').on(t.platformId, t.status, t.createdAt),
   index('properties_type_status_idx').on(t.type, t.status),
+  index('properties_pending_verification_idx').on(t.createdAt).where(sql`"listingVerifiedAt" IS NULL`),
 ]);
 
 export const maintenanceRequests = pgTable('maintenanceRequests', {
