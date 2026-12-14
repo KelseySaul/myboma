@@ -59,6 +59,7 @@ import { shouldShowOnboarding } from './components/onboardingVersion';
 import type { PlatformBranding } from '../../shared/whitelabel';
 import { isLandlordSubscriptionActive } from '../../shared/landlordSubscription';
 import { resolveAppScreen } from '../../shared/accountLifecycle';
+import { useInAppLinks, usePathname } from './lib/navigation';
 import { queryClient, clearQueryCache } from './lib/queryClient';
 import { queryKeys, useSessionProfile, useUnreadCount } from './lib/queries';
 export type UserRole = 'landlord' | 'tenant' | 'hunter' | 'admin' | 'caretaker';
@@ -142,6 +143,7 @@ export default function App() {
   };
   const user = sessionState.data?.user ?? null;
   const sessionPending = sessionState.isPending;
+  const pathname = usePathname();
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   // Logged-out visitors see the landing page immediately; only a browser that was signed in
@@ -625,7 +627,7 @@ export default function App() {
   // Explicit top-level screen state machine (shared/accountLifecycle.ts) — replaces
   // implicit overlapping boolean branches across boot, public routes, paywall, and workspace.
   const resolvedScreen = resolveAppScreen({
-    pathname: window.location.pathname,
+    pathname,
     loading,
     sessionPending,
     hadSession,
@@ -638,7 +640,25 @@ export default function App() {
   });
   // Visitors to the homepage always see the homepage, never a spinner, while a returning
   // session is checked; the workspace replaces it once the profile has loaded.
-  const screen = resolvedScreen === 'boot_loading' && window.location.pathname === '/' ? 'public_page' : resolvedScreen;
+  const screen = resolvedScreen === 'boot_loading' && pathname === '/' ? 'public_page' : resolvedScreen;
+  useInAppLinks(screen === 'public_page' || screen === 'contact_page' || screen === 'invite_page');
+  const onPublicScreen = screen === 'public_page' || screen === 'contact_page';
+  // Fetch the other public pages' code while idle so switching between them never waits.
+  useEffect(() => {
+    if (!onPublicScreen) return;
+    const prefetch = () => {
+      void import('./components/AboutPage');
+      void import('./components/ContactPage');
+      void import('./components/ListingsPage');
+      void import('./components/PublicLegalPage');
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(prefetch, { timeout: 4000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = setTimeout(prefetch, 2500);
+    return () => clearTimeout(timer);
+  }, [onPublicScreen]);
 
   if (switchingAccountEmail) {
     return (
@@ -743,14 +763,14 @@ export default function App() {
 
   if (screen === 'public_page') {
     const legalPageType =
-      window.location.pathname === '/terms'
+      pathname === '/terms'
         ? 'terms'
-        : window.location.pathname === '/privacy'
+        : pathname === '/privacy'
           ? 'privacy'
           : null;
-    const isAboutPage = window.location.pathname === '/about';
-    const isResetPage = window.location.pathname === '/reset-password';
-    const isListingsPage = window.location.pathname.replace(/\/+$/, '') === '/listings';
+    const isAboutPage = pathname === '/about';
+    const isResetPage = pathname === '/reset-password';
+    const isListingsPage = pathname.replace(/\/+$/, '') === '/listings';
     // The landing page renders its own sign-in dialog; every other public page uses this one.
     const isLanding = !legalPageType && !isAboutPage && !isResetPage && !isListingsPage;
     const openAuth = (intent: AuthIntent) => {

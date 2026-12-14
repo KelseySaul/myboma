@@ -33,6 +33,7 @@ import {
 import {mediaUrlSchema, uuidSchema} from '../http/schemas.ts';
 import {streamStoredObject} from '../services/files.ts';
 import {ImageRejectedError, imageKindForSubpath, MAX_UPLOAD_BYTES, toWebp} from '../services/images.ts';
+import {isScanRequired, scanBuffer} from '../services/malwareScan.ts';
 import {insertNotification, sendEmail} from '../services/notify.ts';
 import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
 import {
@@ -135,6 +136,23 @@ export function registerUserRoutes(bffRouter: Router) {
         res.status(400).json({error: 'No file provided'});
         return;
       }
+      // Every upload is scanned by ClamAV before anything else reads the bytes.
+      const scan = await scanBuffer(file.buffer);
+      if (scan.status === 'infected') {
+        console.warn(`[Upload] Blocked malware from ${req.profile!.uid}: ${scan.signature}`);
+        await recordAudit(req.profile!, 'UPLOAD_MALWARE_BLOCKED', 'upload', null, {signature: scan.signature, bytes: file.size});
+        res.status(422).json({error: 'This file was flagged as unsafe by our malware scanner and was not uploaded.'});
+        return;
+      }
+      if (scan.status === 'unavailable') {
+        if (isScanRequired()) {
+          console.error(`[Upload] Malware scanner unavailable, upload refused: ${scan.reason}`);
+          res.status(503).json({error: 'Uploads are paused for a moment while our security scanner restarts. Please try again shortly.'});
+          return;
+        }
+        console.warn(`[Upload] Malware scan skipped: ${scan.reason}`);
+      }
+
       const subpath = sanitizeUploadSubpath(req.body?.subpath);
       // The client-declared type is never trusted: sharp decodes the bytes, and anything
       // that is not a real image is rejected before it reaches storage.
