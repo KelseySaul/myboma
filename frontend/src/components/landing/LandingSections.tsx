@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowRight,
   BadgeCheck,
@@ -366,8 +366,8 @@ const WORKSPACE_TABS = [
       'Separate status tracking for paid, partial, due soon, and overdue units',
       'One-click branded PDF receipts and full exportable CSV ledger',
     ],
-    phone: 1,
-    desktop: 3,
+    phone: 5,
+    desktop: 4,
   },
   {
     id: 'overview',
@@ -396,8 +396,8 @@ const WORKSPACE_TABS = [
       'Scoped caretaker permissions for repairs, inspections, and meters',
       'Built-in listing verification checks before vacant units go public',
     ],
-    phone: 7,
-    desktop: 5,
+    phone: 1,
+    desktop: 3,
   },
 ] as const;
 
@@ -406,10 +406,20 @@ export function LandlordFeatures({ onStartLandlord }: { onStartLandlord?: () => 
   const [device, setDevice] = useState<'phone' | 'desktop'>(() =>
     typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches ? 'phone' : 'desktop',
   );
+  const manualDeviceRef = useRef(false);
+
+  const selectDevice = (next: 'phone' | 'desktop') => {
+    manualDeviceRef.current = true;
+    setDevice(next);
+  };
 
   useEffect(() => {
     const size = window.matchMedia('(max-width: 639px)');
-    const update = () => setDevice(size.matches ? 'phone' : 'desktop');
+    const update = () => {
+      if (!manualDeviceRef.current) {
+        setDevice(size.matches ? 'phone' : 'desktop');
+      }
+    };
     size.addEventListener('change', update);
     return () => size.removeEventListener('change', update);
   }, []);
@@ -438,7 +448,7 @@ export function LandlordFeatures({ onStartLandlord }: { onStartLandlord?: () => 
           >
             <button
               type="button"
-              onClick={() => setDevice('desktop')}
+              onClick={() => selectDevice('desktop')}
               aria-pressed={device === 'desktop'}
               className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
                 device === 'desktop' ? 'bg-[#173663] text-white' : 'text-slate-600 hover:text-slate-950'
@@ -449,7 +459,7 @@ export function LandlordFeatures({ onStartLandlord }: { onStartLandlord?: () => 
             </button>
             <button
               type="button"
-              onClick={() => setDevice('phone')}
+              onClick={() => selectDevice('phone')}
               aria-pressed={device === 'phone'}
               className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
                 device === 'phone' ? 'bg-[#173663] text-white' : 'text-slate-600 hover:text-slate-950'
@@ -542,10 +552,10 @@ export function LandlordFeatures({ onStartLandlord }: { onStartLandlord?: () => 
                   </div>
                   <img
                     key={`desktop-${current.id}`}
-                    src={`/screenshots/myboma%20(${current.desktop}).png`}
+                    src={`/screenshots/bomanew%20(${current.desktop}).png`}
                     alt={`MY-BOMA CLOUD desktop screen showing ${current.label}`}
                     loading="lazy"
-                    className="block aspect-[1919/908] w-full bg-white object-contain"
+                    className="block aspect-[1902/908] w-full bg-white object-contain"
                   />
                 </div>
               ) : (
@@ -553,10 +563,10 @@ export function LandlordFeatures({ onStartLandlord }: { onStartLandlord?: () => 
                   <div className="w-[min(74vw,270px)] overflow-hidden rounded-[1.75rem] border-[6px] border-[#0B1A30] bg-white shadow-md">
                     <img
                       key={`phone-${current.id}`}
-                      src={`/screenshots/myboma%20(${current.phone}).png`}
+                      src={`/screenshots/bomanew%20(${current.phone}).png`}
                       alt={`MY-BOMA CLOUD mobile screen showing ${current.label}`}
                       loading="lazy"
-                      className="block aspect-[375/823] w-full object-contain"
+                      className="block aspect-[371/820] w-full object-contain"
                     />
                   </div>
                 </div>
