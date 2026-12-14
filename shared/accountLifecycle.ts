@@ -5,6 +5,9 @@
  */
 import { isFreePlan } from './landlordSubscription';
 
+/** Days an account stays archived after its owner deletes it, before it is deleted for good. */
+export const ACCOUNT_DELETION_GRACE_DAYS = 30;
+
 export type StoredRegistrationSource = 'self_registered' | 'invited' | 'admin_provisioned';
 export type UserAttributionOrigin = 'self_registered' | 'created_by_me' | 'invited_by_other';
 

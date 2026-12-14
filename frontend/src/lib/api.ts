@@ -107,11 +107,33 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
         message = `${message} (${details})`;
       }
     }
-    throw new Error(message);
+    throw new ApiError(message, response.status, typeof payload === 'object' && payload ? payload : {});
   }
 
   return payload as T;
 };
+
+/** A failed BFF call, keeping the status and the server's machine-readable `code`. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly payload: Record<string, unknown>;
+
+  constructor(message: string, status: number, payload: Record<string, unknown>) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.payload = payload;
+    this.code = typeof payload.code === 'string' ? payload.code : undefined;
+  }
+}
+
+/** Archives the signed-in account; it is deleted for good after the grace period. */
+export const requestAccountDeletion = () =>
+  bffRequest<{deletionScheduledFor: string}>('/me/account/delete', {method: 'POST', body: {confirm: 'DELETE'}});
+
+/** Cancels a pending deletion while the account is still archived. */
+export const restoreAccount = () => bffRequest<{restored: boolean}>('/me/account/restore', {method: 'POST'});
 
 /** Uploads a file to Cloudflare R2 via the server (replaces supabase.storage). `subpath`
  * mirrors the old bucket's optional `${uid}/platforms/${platformId}/...` nesting. */
@@ -275,8 +297,8 @@ export const createMaintenanceRequest = (body: {
   priority: 'low' | 'medium' | 'high' | 'urgent';
 }) => bffRequest<Record<string, any>>('/tenant/maintenance-requests', {method: 'POST', body});
 
-export const markAllNotificationsRead = () =>
-  bffRequest<{updated: boolean}>('/notifications/mark-all-read', {method: 'POST'});
+export const markAllNotificationsRead = (type?: string) =>
+  bffRequest<{updated: boolean}>('/notifications/mark-all-read', {method: 'POST', ...(type ? {body: {type}} : {})});
 
 export const deleteNotification = (id: string) => bffRequest<{deleted: boolean}>(`/notifications/${id}`, {method: 'DELETE'});
 
@@ -1044,6 +1066,10 @@ export interface ListingForVerification {
   landlordName: string | null;
   landlordEmail: string | null;
   landlordPhone: string | null;
+  description: string | null;
+  amenities: string[];
+  recurringCharges: {kind: string; description?: string; amount: number}[];
+  building: {id: string; name: string; address: string | null; latitude: string | null; longitude: string | null} | null;
   meetsPhotoRule: boolean;
 }
 

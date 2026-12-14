@@ -1,5 +1,4 @@
-import type { LucideIcon } from 'lucide-react';
-import { IconTile, TILE_TONES, type TileTone } from '@/components/ui/icon-tile';
+import { TILE_TONES } from '@/components/ui/icon-tile';
 import { MaterialSymbol, type MaterialSymbolName } from '@/components/ui/material-symbol';
 import { cn } from '@/lib/utils';
 import type { UserRole } from '../App';
@@ -17,7 +16,7 @@ interface MobileTabBarProps {
   role?: UserRole;
   /** Tab ids that show an unread dot. */
   dotIds?: string[];
-  /** A trailing "Menu" tab that opens the drawer. */
+  /** A trailing "Menu" tab that opens the Menu page. */
   menu?: { active: boolean; onOpen: () => void };
 }
 
@@ -105,45 +104,5 @@ export function MobileTabBar({ tabs, activeId, onSelect, role, dotIds = [], menu
         )}
       </div>
     </nav>
-  );
-}
-
-/** A drawer row: the destination's tile and label. Pass `icon`/`tone` for rows that aren't tabs. */
-export function DrawerNavItem({
-  id,
-  label,
-  active = false,
-  onClick,
-  icon,
-  tone,
-  danger = false,
-}: {
-  id?: string;
-  label: string;
-  active?: boolean;
-  onClick: () => void;
-  icon?: LucideIcon;
-  tone?: TileTone;
-  danger?: boolean;
-}) {
-  const meta = id ? navMeta(id) : undefined;
-  const Icon = icon ?? meta?.icon;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? 'page' : undefined}
-      className={cn(
-        'flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors',
-        active
-          ? 'bg-violet-50 font-semibold text-[#5B21B6] dark:bg-violet-500/15 dark:text-violet-300'
-          : danger
-            ? 'font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/25'
-            : 'font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]',
-      )}
-    >
-      {Icon && <IconTile icon={Icon} tone={tone ?? meta?.tone} size="sm" />}
-      <span className="truncate">{label}</span>
-    </button>
   );
 }

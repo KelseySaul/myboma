@@ -124,6 +124,11 @@ export const users = pgTable('users', {
   customBuildingLimit: integer('customBuildingLimit'),
   // The shared public demo landlord: strictly read-only (blocked in requireAuth and /api/auth).
   isDemo: boolean('isDemo').notNull().default(false),
+  // Self-service account deletion: the account is archived (signed out, hidden from listings)
+  // when requested and permanently deleted by the daily job once deletionScheduledFor passes.
+  // Signing back in before then offers to restore it.
+  deletionRequestedAt: timestamp('deletionRequestedAt', { withTimezone: true }),
+  deletionScheduledFor: timestamp('deletionScheduledFor', { withTimezone: true }),
 }, (t) => [
   index('users_platform_idx').on(t.platformId),
   index('users_managed_by_idx').on(t.managedByAdminId),
@@ -132,6 +137,7 @@ export const users = pgTable('users', {
   index('users_platform_created_idx').on(t.platformId, t.createdAt),
   index('users_phone_idx').on(t.phone),
   index('users_sub_status_expires_idx').on(t.subscriptionStatus, t.subscriptionExpiresAt),
+  index('users_deletion_scheduled_idx').on(t.deletionScheduledFor).where(sql`"deletionScheduledFor" IS NOT NULL`),
 ]);
 
 export const buildings = pgTable('buildings', {

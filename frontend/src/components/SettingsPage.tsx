@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { Capacitor } from '@capacitor/core';
 import { toast } from 'sonner';
 import {
   Bell,
@@ -22,6 +23,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Trash2,
   User,
   Wallet,
   Minus,
@@ -39,6 +41,7 @@ import {
   getMyMpesaStk,
   getPlatformBranding,
   removeMyMpesaStk,
+  requestAccountDeletion,
   saveMyMpesaStk,
   updateMyProfile,
   uploadFile,
@@ -66,7 +69,7 @@ import {
 import type { MpesaAccountType } from '../../../shared/depositSettlement';
 import { useSubscriptionPlans } from '../lib/queries';
 import { getBrandFontOption } from '../../../shared/whitelabel';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { IconTile, type TileTone } from '@/components/ui/icon-tile';
 import { SectionTabs } from '@/components/ui/section-tabs';
 import { Input } from '@/components/ui/input';
@@ -76,6 +79,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import LandlordSubscriptionPay from './LandlordSubscriptionPay';
 import AddUnitsDialog from './AddUnitsDialog';
 import PhotoCaptureControl from './PhotoCaptureControl';
+import { tenantConfig } from '../config/tenant';
+import { ACCOUNT_DELETION_GRACE_DAYS } from '../../../shared/accountLifecycle';
 
 /** Profile columns the API returns beyond the minimal base UserProfile. */
 type SettingsProfile = UserProfile & {
@@ -88,7 +93,7 @@ type SettingsProfile = UserProfile & {
   subscriptionPlan?: string | null;
 };
 
-type SettingsSectionId = 'profile' | 'payouts' | 'billing' | 'team' | 'security' | 'preferences' | 'branding';
+type SettingsSectionId = 'profile' | 'payouts' | 'billing' | 'team' | 'security' | 'preferences' | 'app' | 'branding';
 
 const isValidPhone = (value: string) => {
   const cleaned = value.trim().replace(/[\s\-().]/g, '');
@@ -259,6 +264,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
       : []),
     { id: 'security', label: 'Security', hint: 'Password & session', icon: Lock, tone: 'audit' },
     { id: 'preferences', label: 'Preferences', hint: 'Start page & alerts', icon: SlidersHorizontal, tone: 'settings' },
+    { id: 'app', label: 'Mobile app', hint: 'Download for Android', icon: Smartphone, tone: 'brand' },
     ...(showReadOnlyBranding
       ? [{ id: 'branding' as const, label: 'Branding', hint: 'Whitelabel theme', icon: Palette, tone: 'platforms' as const }]
       : []),
@@ -436,9 +442,11 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
             <>
               <PasswordSection />
               <SignOutCard email={profile.email} signingOut={signingOut} onSignOut={signOut} />
+              {!profile.isSuperAdmin && !profile.isDemo && <DeleteAccountSection email={profile.email} />}
             </>
           )}
           {activeSection === 'preferences' && <PreferencesSection profile={profile} />}
+          {activeSection === 'app' && <MobileAppSection />}
           {activeSection === 'branding' && showReadOnlyBranding && <ReadOnlyBrandingSection profile={profile} />}
           </>)}
         </main>
@@ -458,6 +466,105 @@ function SignOutCard({ email, signingOut, onSignOut }: { email: string; signingO
           {signingOut ? <Loader2 className="animate-spin" /> : <LogOut />} Sign out
         </Button>
       </div>
+    </SectionCard>
+  );
+}
+
+/* Mobile app -------------------------------------------------------------- */
+
+function MobileAppSection() {
+  const onAndroidApp = Capacitor.getPlatform() === 'android';
+  const version = tenantConfig.androidAppVersion;
+  return (
+    <SectionCard
+      title="MyBoma for Android"
+      description={`Version ${version}: every feature of the web app, with push alerts for rent, repairs and listings.`}
+    >
+      {onAndroidApp ? (
+        <p className="text-sm text-zinc-600 dark:text-zinc-400">
+          You are using the Android app. Download the file below to update it to version {version}.
+        </p>
+      ) : (
+        <ol className="list-decimal space-y-1 pl-5 text-sm text-zinc-600 dark:text-zinc-400">
+          <li>Open this page on your Android phone and tap Download.</li>
+          <li>Open the downloaded file. If asked, allow your browser to install apps.</li>
+          <li>Sign in with the same account you use here.</li>
+        </ol>
+      )}
+      <a href={tenantConfig.appLinks.android} download rel="noopener" className={buttonVariants({ className: 'w-fit' })}>
+        <Download /> Download Android app (APK)
+      </a>
+    </SectionCard>
+  );
+}
+
+/* Delete account ---------------------------------------------------------- */
+
+function DeleteAccountSection({ email }: { email: string }) {
+  const [open, setOpen] = useState(false);
+  const [confirmText, setConfirmText] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const confirmed = confirmText.trim().toUpperCase() === 'DELETE';
+
+  const deleteAccount = async () => {
+    if (!confirmed) return;
+    setDeleting(true);
+    try {
+      const { deletionScheduledFor } = await requestAccountDeletion();
+      const when = new Date(deletionScheduledFor).toLocaleDateString('en-KE', { day: 'numeric', month: 'long', year: 'numeric' });
+      toast.success(`Your account is archived and will be deleted on ${when}.`);
+      // The server already ended every session; clear this device too.
+      await authClient.signOut({}).catch(() => undefined);
+      clearQueryCache();
+      window.location.assign('/');
+    } catch (error: any) {
+      toast.error(error.message || 'Could not delete your account.');
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <SectionCard title="Delete account" description="Permanently remove your MyBoma account and its data.">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-md text-sm text-zinc-600 dark:text-zinc-400">
+          Your account is archived for {ACCOUNT_DELETION_GRACE_DAYS} days first. Sign in during that time to restore it; after that it is
+          deleted for good.
+        </p>
+        <Button variant="destructive" onClick={() => setOpen(true)}>
+          <Trash2 /> Delete account
+        </Button>
+      </div>
+
+      <Dialog open={open} onOpenChange={(next) => !deleting && setOpen(next)}>
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>Delete your account?</DialogTitle>
+            <DialogDescription>
+              {email} will be signed out everywhere and archived for {ACCOUNT_DELETION_GRACE_DAYS} days, and your listings leave the
+              homepage straight away. After that, your account, properties, records and files are permanently deleted.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="delete-account-confirm">Type DELETE to confirm</Label>
+            <Input
+              id="delete-account-confirm"
+              value={confirmText}
+              onChange={(event) => setConfirmText(event.target.value)}
+              autoComplete="off"
+              autoCapitalize="characters"
+              placeholder="DELETE"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" disabled={deleting} onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" disabled={!confirmed || deleting} onClick={deleteAccount}>
+              {deleting ? <Loader2 className="animate-spin" /> : <Trash2 />} Delete my account
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </SectionCard>
   );
 }

@@ -11,6 +11,7 @@ import {sendEmail} from './services/email.ts';
 import {deploymentOrigins} from './http/config.ts';
 import {resolveSignupProfile, shouldSkipVerificationEmail} from './invitePolicy.ts';
 import {ensureAccountLifecycleColumns} from './services/accountLifecycleSchema.ts';
+import {CLIENT_IP_HEADER} from './http/rateLimits.ts';
 import {alertSupportOfSignup} from './services/supportAlerts.ts';
 
 // Roles a person may pick for themselves at signup. 'admin' is deliberately absent:
@@ -235,6 +236,9 @@ export const auth = betterAuth({
       '/request-password-reset': { window: 300, max: 3 },
       '/send-verification-email': { window: 300, max: 3 },
       '/reset-password': { window: 300, max: 5 },
+      // Read-only and called right after every sign-in. The app's per-session apiLimiter
+      // already covers it, so a 429 here can never leave a fresh sign-in looking signed out.
+      '/get-session': false,
     },
   },
   session: {
@@ -254,6 +258,8 @@ export const auth = betterAuth({
       }
     : undefined,
   advanced: {
+    // Set by app.ts from the same resolver our own limiters use (Cloudflare-aware, not spoofable).
+    ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
     database: {
       // Keep ids as real UUIDs so public.users.uid can reference user.id directly.
       generateId: 'uuid',

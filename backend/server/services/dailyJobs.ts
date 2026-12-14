@@ -4,6 +4,29 @@ import {syncAllRentInvoices} from '../rentInvoiceSync.ts';
 import {insertNotification, sendEmail} from './notify.ts';
 import {applyLateFees} from './ledger.ts';
 import {processRentEscalations} from './agency.ts';
+import {and, isNotNull, lte} from 'drizzle-orm';
+import {db, schema} from '../../db/client.ts';
+import {purgeUserAccount} from '../adminHandlers.ts';
+
+/** Permanently deletes accounts whose 30-day self-service deletion window has passed. */
+const purgeDeletedAccounts = async () => {
+  const due = await db.query.users.findMany({
+    where: and(isNotNull(schema.users.deletionScheduledFor), lte(schema.users.deletionScheduledFor, new Date())),
+    columns: {uid: true, email: true, isSuperAdmin: true},
+    limit: 200,
+  });
+  let purged = 0;
+  for (const user of due) {
+    if (user.isSuperAdmin) continue;
+    try {
+      await purgeUserAccount(user.uid, user.email);
+      purged++;
+    } catch (error) {
+      console.error('[DailyJobs] Account purge failed:', user.uid, error);
+    }
+  }
+  return purged;
+};
 
 /**
  * Daily scheduled work. On Render / Vercel this is invoked by GitHub Actions Cron hitting
@@ -20,5 +43,6 @@ export const runDailyJobs = async () => {
   // After overdue statuses are refreshed by the sync, before reminders quote balances.
   const lateFees = await applyLateFees();
   await processAutomatedRentReminders({sendEmail, insertNotification});
-  return {expiredSubscriptions, subscriptionReminders, escalations, invoices, lateFees};
+  const purgedAccounts = await purgeDeletedAccounts();
+  return {expiredSubscriptions, subscriptionReminders, escalations, invoices, lateFees, purgedAccounts};
 };

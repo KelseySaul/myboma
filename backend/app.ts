@@ -11,6 +11,7 @@ import path from 'path';
 import {toNodeHandler} from 'better-auth/node';
 import cron from 'node-cron';
 import {auth} from './server/auth.ts';
+import {CLIENT_IP_HEADER, clientIpAddress} from './server/http/rateLimits.ts';
 import {HOST, PORT, deploymentOrigins, isProduction, nonSecretConfigStatus} from './server/http/config.ts';
 import {
   apiLimiter,
@@ -183,6 +184,14 @@ app.use(
   codeResendLimiter,
   codeResendHourlyLimiter,
 );
+// Better Auth's own limiter keys on the client IP. Behind Cloudflare + the reverse proxy,
+// X-Forwarded-For carries several hops, which Better Auth refuses to trust, so every visitor
+// fell into one shared bucket and sign-ins (and the session check right after) were refused
+// with 429s. Hand it the IP our own limiters already resolve, overwriting anything the client sent.
+app.use('/api/auth', (req, _res, next) => {
+  req.headers[CLIENT_IP_HEADER] = clientIpAddress(req);
+  next();
+});
 app.all('/api/auth/*', toNodeHandler(auth));
 
 // Stripe requires the raw body for signature verification, so this route stays before express.json().
