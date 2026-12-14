@@ -16,6 +16,7 @@ interface PublicNavbarProps {
 
 const LINKS = [
   { label: 'Home', href: '/' },
+  { label: 'Rentals', href: '/listings' },
   { label: 'About', href: '/about' },
   { label: 'Contact', href: '/contact' },
 ];

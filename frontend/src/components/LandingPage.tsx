@@ -4,12 +4,10 @@ import {
   GetStarted,
   LandingHero,
   LandlordFeatures,
-  ListingsSection,
   PricingPreviewSection,
   RentCollectionStrip,
 } from './landing/LandingSections';
-import { SEARCH_EVENT } from './search/searchEvents';
-import { SHOW_SAVED_EVENT } from './PublicNavbar';
+import FeaturedListings from './landing/FeaturedListings';
 import AuthDialog from './auth/LazyAuthDialog';
 import type { AuthIntent } from './auth/AuthDialog';
 import {unsubscribeFromWaitlist} from '../lib/waitlist';
@@ -43,7 +41,6 @@ interface LandingPageProps {
 export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthIntent }: LandingPageProps) {
   const isNative = Capacitor.isNativePlatform();
   const [propertyFilter, setPropertyFilter] = useState('all');
-  const [listingSearch, setListingSearch] = useState('');
   const [mobileSearchTerm, setMobileSearchTerm] = useState('');
   const [pwaPrompt, setPwaPrompt] = useState<any>(null);
   const [pwaVisible, setPwaVisible] = useState(false);
@@ -135,7 +132,6 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
     setIsAuthOpen(true);
   };
 
-  const scrollToHomes = () => document.getElementById('homes')?.scrollIntoView({ behavior: 'smooth' });
   /** Signs in to the shared read-only demo landlord account and opens its dashboard. */
   const tryDemo = async () => {
     const pending = toast.loading('Opening the live demo…');
@@ -147,12 +143,11 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
     }
   };
 
-  // Crawlable entry points (search-result sitelinks): /login, /signup and /listings.
+  // Crawlable entry points (search-result sitelinks): /login and /signup.
   useEffect(() => {
     const path = window.location.pathname.replace(/\/+$/, '');
     if (path === '/login') openSignIn();
     else if (path === '/signup') openLandlordSignup();
-    else if (path === '/listings') window.setTimeout(scrollToHomes, 300);
   }, []);
 
   // "Create free account" from the demo lands here with the landlord sign-up open.
@@ -165,43 +160,15 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
     setIsAuthOpen(true);
   }, [setIsAuthOpen]);
 
-  // Navbar search: "Show all results" filters the listings here (or arrives as ?q= from another page).
+  // Old links to /?q= or /?saved= now belong to the /listings page; deep #anchors still scroll here.
   useEffect(() => {
-    const show = (query: string) => {
-      setListingSearch(query);
-      setPropertyFilter('all');
-      requestAnimationFrame(() => scrollToHomes());
-    };
     const params = new URLSearchParams(window.location.search);
-    const initial = params.get('q');
-    const openSaved = params.get('saved');
-    const hashId = window.location.hash.replace(/^#/, '');
-    if (initial) {
-      show(initial);
-      const url = new URL(window.location.href);
-      url.searchParams.delete('q');
-      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-    } else if (openSaved) {
-      setPropertyFilter('saved');
-      const url = new URL(window.location.href);
-      url.searchParams.delete('saved');
-      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-      requestAnimationFrame(() => scrollToHomes());
-    } else if (hashId) {
-      requestAnimationFrame(() => document.getElementById(hashId)?.scrollIntoView({ behavior: 'smooth' }));
+    if (params.get('q') || params.get('saved')) {
+      window.location.replace(`/listings?${params.toString()}`);
+      return;
     }
-    const onSearch = (event: Event) => show(String((event as CustomEvent<string>).detail ?? ''));
-    const onShowSaved = () => {
-      setPropertyFilter('saved');
-      setListingSearch('');
-      requestAnimationFrame(() => scrollToHomes());
-    };
-    window.addEventListener(SEARCH_EVENT, onSearch);
-    window.addEventListener(SHOW_SAVED_EVENT, onShowSaved);
-    return () => {
-      window.removeEventListener(SEARCH_EVENT, onSearch);
-      window.removeEventListener(SHOW_SAVED_EVENT, onShowSaved);
-    };
+    const hashId = window.location.hash.replace(/^#/, '');
+    if (hashId) requestAnimationFrame(() => document.getElementById(hashId)?.scrollIntoView({ behavior: 'smooth' }));
   }, []);
 
   return (
@@ -242,28 +209,12 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
       ) : (
         <>
           <LandingHero
-            onBrowse={scrollToHomes}
+            onBrowse={() => window.location.assign('/listings')}
             onStartLandlord={() => openLandlordSignup()}
             onExploreDemo={() => void tryDemo()}
-            onSearch={(query) => {
-              setListingSearch(query);
-              setPropertyFilter('all');
-              requestAnimationFrame(() => scrollToHomes());
-            }}
+            onSearch={(query) => window.location.assign(`/listings?q=${encodeURIComponent(query)}`)}
           />
-          <ListingsSection>
-            <Suspense fallback={<ListingsSkeleton />}>
-              <HunterDashboard
-                profile={null}
-                onLoginRequired={() => setIsAuthOpen(true)}
-                activeTab={propertyFilter}
-                setActiveTab={setPropertyFilter}
-                externalSearchTerm={listingSearch}
-                onExternalSearchChange={setListingSearch}
-                variant="embedded"
-              />
-            </Suspense>
-          </ListingsSection>
+          <FeaturedListings onLoginRequired={openSignIn} />
           <LandlordFeatures onStartLandlord={() => openLandlordSignup()} />
           <RentCollectionStrip />
           <PricingPreviewSection onStartLandlord={() => openLandlordSignup()} />

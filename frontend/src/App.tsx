@@ -23,6 +23,7 @@ const HunterDashboard = lazy(() => import('./components/HunterDashboard'));
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 const SettingsPage = lazy(() => import('./components/SettingsPage'));
 const AboutPage = lazy(() => import('./components/AboutPage'));
+const ListingsPage = lazy(() => import('./components/ListingsPage'));
 const ContactPage = lazy(() => import('./components/ContactPage'));
 const PublicLegalPage = lazy(() => import('./components/PublicLegalPage'));
 const InvitePage = lazy(() => import('./components/InvitePage'));
@@ -746,8 +747,9 @@ export default function App() {
           : null;
     const isAboutPage = window.location.pathname === '/about';
     const isResetPage = window.location.pathname === '/reset-password';
+    const isListingsPage = window.location.pathname.replace(/\/+$/, '') === '/listings';
     // The landing page renders its own sign-in dialog; every other public page uses this one.
-    const isLanding = !legalPageType && !isAboutPage && !isResetPage;
+    const isLanding = !legalPageType && !isAboutPage && !isResetPage && !isListingsPage;
     const openAuth = (intent: AuthIntent) => {
       setPublicAuthIntent(intent);
       setIsAuthOpen(true);
@@ -757,7 +759,7 @@ export default function App() {
       <div className="db app-shell app-shell-public min-h-screen bg-white">
         <PublicNavbar
           onLoginClick={() => openAuth({ mode: 'signin' })}
-          overHero={!legalPageType && !isResetPage && !(isNative && isLanding)}
+          overHero={!legalPageType && !isResetPage && !isListingsPage && !(isNative && isLanding)}
         />
         <main>
           <Suspense
@@ -773,6 +775,8 @@ export default function App() {
               <AboutPage onSignUp={() => openAuth({ mode: 'signup', role: 'landlord' })} />
             ) : isResetPage ? (
               <ResetPasswordPage onSignIn={() => openAuth({ mode: 'signin' })} />
+            ) : isListingsPage ? (
+              <ListingsPage onLoginRequired={() => openAuth({ mode: 'signin' })} />
             ) : (
               <LandingPage
                 isAuthOpen={isAuthOpen}
