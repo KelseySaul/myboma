@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { authClient, clearStoredToken } from './lib/auth-client';
-import { getSession, completePasswordReset, bffRequest, setImpersonatedUser, getPlatformBranding, updateMyProfile, acceptCoManagerInvite, setActingAs } from './lib/api';
+import { ApiError, getSession, completePasswordReset, bffRequest, setImpersonatedUser, getPlatformBranding, updateMyProfile, acceptCoManagerInvite, setActingAs, restoreAccount } from './lib/api';
 import LandingPage from './components/LandingPage';
 import AccountMenu from './components/AccountMenu';
 import PublicNavbar from './components/PublicNavbar';
@@ -47,8 +47,9 @@ const DashboardFallback = () => (
 );
 
 import { logAudit } from './lib/audit';
-import { Compass, LogOut, RefreshCw, Settings, TriangleAlert, X } from 'lucide-react';
-import { MobileTabBar, DrawerNavItem } from './components/MobileNav';
+import { RefreshCw, Settings, TriangleAlert } from 'lucide-react';
+import { MobileTabBar } from './components/MobileNav';
+import MobileMenuPage, { type MobileMenuSection } from './components/MobileMenuPage';
 import { Toaster, toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -155,11 +156,13 @@ export default function App() {
   const [publicAuthIntent, setPublicAuthIntent] = useState<AuthIntent>({ mode: 'signin' });
   const [activeView, setActiveView] = useState<UserRole | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Set when the signed-in account was deleted by its owner and is waiting out its archive window. */
+  const [pendingDeletionAt, setPendingDeletionAt] = useState<string | null>(null);
+  const [restoringAccount, setRestoringAccount] = useState(false);
   const [impersonatedProfile, setImpersonatedProfile] = useState<UserProfile | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   // Lifted tab state — shared between Sidebar and the active dashboard
   const [activeTab, setActiveTab] = useState<string>('');
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   // Super-admin multi-account filter shared across gated AdminDashboard + LandlordDashboard pages
   const [superAdminAccountIds, setSuperAdminAccountIds] = useState<string[]>([]);
   // Active whitelabel branding (Super Admin configured per client platform)
@@ -395,6 +398,11 @@ export default function App() {
       } catch (err: any) {
         console.error('App: Profile handling error:', err);
         if (!isMounted) return;
+        if (err instanceof ApiError && err.code === 'account_pending_deletion') {
+          setPendingDeletionAt(String(err.payload.deletionScheduledFor ?? ''));
+          setError(err.message);
+          return;
+        }
         if (retryCount < 1) {
           await loadProfile(retryCount + 1);
           return;
@@ -427,6 +435,7 @@ export default function App() {
       setProfile(null);
       setActiveView(null);
       setError(null);
+      setPendingDeletionAt(null);
       // Signed out (by any path): drop every cached query so nothing leaks to the next user.
       clearQueryCache();
       syncOneSignalIdentity(null).catch(() => undefined);
@@ -660,6 +669,52 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [onPublicScreen]);
 
+  const mobileMenuSections: MobileMenuSection[] =
+    currentRole === 'admin'
+      ? [
+          {
+            title: 'Rent & operations',
+            items: [
+              { id: 'finances', label: 'Rent & payments', description: 'Invoices, receipts and collections' },
+              { id: 'tenants', label: 'Tenants', description: 'Leases and tenant records' },
+              { id: 'caretakers', label: 'Caretakers & reports', description: 'Site staff and their reports' },
+              { id: 'maintenance', label: 'Maintenance', description: 'Repair requests' },
+              { id: 'automations', label: 'Notifications', description: 'Alerts and reminders' },
+            ],
+          },
+          ...(profile?.isSuperAdmin
+            ? [
+                {
+                  title: 'Platform governance',
+                  items: [
+                    { id: 'revenue', label: 'Revenue & accounts', description: 'Subscriptions and earnings' },
+                    { id: 'plans', label: 'Plans & pricing', description: 'Subscription plans' },
+                    { id: 'platforms', label: 'Platforms', description: 'White-label clients' },
+                    { id: 'audit', label: 'Activity log', description: 'Security and audit trail' },
+                  ],
+                },
+              ]
+            : []),
+        ]
+      : currentRole === 'landlord'
+        ? [
+            {
+              title: 'People',
+              items: [
+                { id: 'caretakers', label: 'Caretakers & reports', description: 'Site staff and their reports' },
+                { id: 'pending', label: 'Pending invites', description: 'Invitations not accepted yet' },
+              ],
+            },
+            {
+              title: 'Finance & operations',
+              items: [
+                { id: 'maintenance', label: 'Maintenance', description: 'Repair requests from tenants' },
+                { id: 'automations', label: 'Notifications', description: 'Alerts and rent reminders' },
+              ],
+            },
+          ]
+        : [];
+
   if (switchingAccountEmail) {
     return (
       <div className="flex h-screen w-full flex-col items-center justify-center gap-3 bg-white dark:bg-zinc-950" role="status" aria-label="Switching account">
@@ -845,6 +900,58 @@ export default function App() {
           />
         </div>
         <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Authenticating Session...</p>
+        <Toaster />
+      </div>
+    );
+  }
+
+  if (screen === 'profile_error' && pendingDeletionAt) {
+    const deletionDate = new Date(pendingDeletionAt);
+    const when = Number.isNaN(deletionDate.getTime())
+      ? 'in a few days'
+      : `on ${deletionDate.toLocaleDateString('en-KE', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+    return (
+      <div className="flex min-h-screen w-full flex-col items-center justify-center bg-[#F4F3F8] p-6 text-center dark:bg-[#0F1016]">
+        <div className="w-full max-w-sm space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-sm dark:border-white/10 dark:bg-[#181922]">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-200/80 bg-amber-50 text-amber-600">
+            <TriangleAlert className="h-6 w-6" />
+          </div>
+          <div>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Your account is scheduled for deletion</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              You asked us to delete this account. It is archived and will be permanently deleted {when}. Restore it to keep using MyBoma with everything as you left it.
+            </p>
+          </div>
+          <Button
+            className="w-full"
+            disabled={restoringAccount}
+            onClick={async () => {
+              setRestoringAccount(true);
+              try {
+                await restoreAccount();
+                toast.success('Your account has been restored.');
+                window.location.reload();
+              } catch (err: any) {
+                toast.error(err?.message || 'Could not restore your account. Try again.');
+                setRestoringAccount(false);
+              }
+            }}
+          >
+            {restoringAccount ? 'Restoring…' : 'Restore my account'}
+          </Button>
+          <Button
+            variant="outline"
+            className="w-full"
+            disabled={restoringAccount}
+            onClick={async () => {
+              await authClient.signOut({}).catch(() => undefined);
+              clearQueryCache();
+              window.location.assign('/');
+            }}
+          >
+            Sign out
+          </Button>
+        </div>
         <Toaster />
       </div>
     );
@@ -1105,7 +1212,37 @@ export default function App() {
                 {/* Settings page — rendered for all roles when activeTab === 'settings' */}
                 {activeTab === 'settings' && <SettingsPage profile={activeProfile!} />}
 
-                {activeTab !== 'settings' && (
+                {activeTab === 'menu' && (
+                  <MobileMenuPage
+                    profile={activeProfile!}
+                    roleLabel={
+                      activeProfile!.isSuperAdmin
+                        ? 'Super admin'
+                        : activeProfile!.isAdmin
+                          ? 'Platform admin'
+                          : currentRole === 'admin'
+                            ? 'Property manager'
+                            : 'Landlord'
+                    }
+                    sections={mobileMenuSections}
+                    unreadCount={typeof liveUnreadCount === 'number' ? liveUnreadCount : 0}
+                    onOpen={(id) => {
+                      setActiveTab(id);
+                      window.scrollTo({ top: 0 });
+                    }}
+                    onTour={() => {
+                      setActiveTab('dashboard');
+                      setShowOnboarding(true);
+                    }}
+                    onSignOut={async () => {
+                      await authClient.signOut({});
+                      clearQueryCache();
+                      toast.success('Signed out');
+                    }}
+                  />
+                )}
+
+                {activeTab !== 'settings' && activeTab !== 'menu' && (
                   <>
                     {landlordNeedsSubscription && activeTab !== 'settings' && (
                       <LandlordSubscriptionGate
@@ -1182,175 +1319,36 @@ export default function App() {
         </main>
       </div>
 
-      {(currentRole === 'admin' || currentRole === 'landlord') && (() => {
-        const isAdmin = currentRole === 'admin';
-        const drawerSections: { title: string; items: { id: string; label: string }[] }[] = isAdmin
-          ? [
-              {
-                title: 'Rent & operations',
-                items: [
-                  { id: 'finances', label: 'Rent & payments' },
+      {(currentRole === 'admin' || currentRole === 'landlord') && (
+        <MobileTabBar
+          role={currentRole}
+          activeId={activeTab || 'dashboard'}
+          onSelect={setActiveTab}
+          tabs={
+            currentRole === 'admin'
+              ? [
+                  { id: 'dashboard', label: 'Home' },
+                  { id: 'registered', label: 'Users' },
+                  { id: 'pending', label: 'Pending' },
+                  { id: 'properties', label: 'Properties' },
+                ]
+              : [
+                  { id: 'dashboard', label: 'Home' },
+                  { id: 'properties', label: 'Properties' },
+                  { id: 'finances', label: 'Payments' },
                   { id: 'tenants', label: 'Tenants' },
-                  { id: 'caretakers', label: 'Caretakers & reports' },
-                  { id: 'maintenance', label: 'Maintenance' },
-                  { id: 'automations', label: 'Notifications' },
-                ],
-              },
-              ...(profile?.isSuperAdmin
-                ? [
-                    {
-                      title: 'Platform governance',
-                      items: [
-                        { id: 'revenue', label: 'Revenue & accounts' },
-                        { id: 'plans', label: 'Plans & pricing' },
-                        { id: 'platforms', label: 'Platforms' },
-                        { id: 'audit', label: 'Activity log' },
-                      ],
-                    },
-                  ]
-                : []),
-            ]
-          : [
-              {
-                title: 'People',
-                items: [
-                  { id: 'caretakers', label: 'Caretakers & reports' },
-                  { id: 'pending', label: 'Pending invites' },
-                ],
-              },
-              {
-                title: 'Finance & operations',
-                items: [
-                  { id: 'maintenance', label: 'Maintenance' },
-                  { id: 'automations', label: 'Notifications' },
-                ],
-              },
-            ];
-        const openTab = (id: string) => {
-          setActiveTab(id);
-          setIsMobileMenuOpen(false);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        };
-        return (
-          <>
-            <MobileTabBar
-              role={currentRole}
-              activeId={activeTab || 'dashboard'}
-              onSelect={setActiveTab}
-              tabs={
-                isAdmin
-                  ? [
-                      { id: 'dashboard', label: 'Home' },
-                      { id: 'registered', label: 'Users' },
-                      { id: 'pending', label: 'Pending' },
-                      { id: 'properties', label: 'Properties' },
-                    ]
-                  : [
-                      { id: 'dashboard', label: 'Home' },
-                      { id: 'properties', label: 'Properties' },
-                      { id: 'finances', label: 'Payments' },
-                      { id: 'tenants', label: 'Tenants' },
-                    ]
-              }
-              menu={{
-                active: [...drawerSections.flatMap((s) => s.items.map((i) => i.id)), 'settings'].includes(activeTab),
-                onOpen: () => setIsMobileMenuOpen(true),
-              }}
-            />
-
-            {/* Mobile slide-out menu */}
-            {isMobileMenuOpen && (
-              <div
-                className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-150 sm:hidden"
-                onClick={() => setIsMobileMenuOpen(false)}
-              />
-            )}
-
-            <aside
-              aria-label="Mobile navigation menu"
-              className={`fixed inset-y-0 right-0 z-50 flex w-[82vw] max-w-[300px] flex-col border-l border-zinc-200/80 bg-white shadow-2xl transition-transform duration-200 ease-out dark:border-white/[0.08] dark:bg-[#181922] sm:hidden ${
-                isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full'
-              }`}
-            >
-              {/* Profile Header */}
-              <div className="flex items-center justify-between gap-2.5 border-b border-zinc-100 px-4 py-3.5 dark:border-white/[0.07]">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
-                    {activeProfile?.avatarUrl ? (
-                      <img src={resolveMediaUrl(activeProfile.avatarUrl)} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      activeProfile?.displayName?.charAt(0).toUpperCase() || (isAdmin ? 'A' : 'L')
-                    )}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">
-                      {activeProfile?.displayName || (isAdmin ? 'Account' : 'Landlord')}
-                    </p>
-                    <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {isAdmin
-                        ? activeProfile?.isSuperAdmin ? 'Super admin' : activeProfile?.isAdmin ? 'Platform admin' : 'Property manager'
-                        : activeProfile?.email}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Close menu"
-                  onClick={() => setIsMobileMenuOpen(false)}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500 hover:bg-zinc-200 dark:bg-white/10 dark:text-zinc-300 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3.5">
-                {drawerSections.map((section) => (
-                  <div key={section.title}>
-                    <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">{section.title}</p>
-                    <div className="space-y-0.5">
-                      {section.items.map((item) => (
-                        <DrawerNavItem
-                          key={item.id}
-                          id={item.id}
-                          label={item.label}
-                          active={activeTab === item.id}
-                          onClick={() => openTab(item.id)}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </nav>
-
-              {/* Anchored Footer Actions */}
-              <div className="border-t border-zinc-100 bg-zinc-50/70 p-3 space-y-1 dark:border-white/[0.07] dark:bg-white/[0.02]">
-                <DrawerNavItem
-                  label="Show me around"
-                  icon={Compass}
-                  tone="help"
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    setShowOnboarding(true);
-                  }}
-                />
-                <DrawerNavItem id="settings" label="Settings" active={activeTab === 'settings'} onClick={() => openTab('settings')} />
-                <DrawerNavItem
-                  label="Sign out"
-                  icon={LogOut}
-                  tone="danger"
-                  danger
-                  onClick={async () => {
-                    setIsMobileMenuOpen(false);
-                    await authClient.signOut({});
-                    clearQueryCache();
-                    toast.success('Signed out');
-                  }}
-                />
-              </div>
-            </aside>
-          </>
-        );
-      })()}
+                ]
+          }
+          menu={{
+            // Anything that is not a bottom tab is reached from the Menu page.
+            active: ['menu', 'settings', ...mobileMenuSections.flatMap((s) => s.items.map((i) => i.id))].includes(activeTab),
+            onOpen: () => {
+              setActiveTab('menu');
+              window.scrollTo({ top: 0 });
+            },
+          }}
+        />
+      )}
 
       {currentRole === 'tenant' && (
         <MobileTabBar
@@ -1393,10 +1391,7 @@ export default function App() {
             isSuperAdmin={Boolean(profile.isSuperAdmin)}
             isAdmin={Boolean(profile.isAdmin)}
             activeTab={activeTab || 'dashboard'}
-            onNavigateTab={(tab) => {
-              setIsMobileMenuOpen(false);
-              setActiveTab(tab);
-            }}
+            onNavigateTab={(tab) => setActiveTab(tab)}
             onComplete={(seenVersion) => {
               setShowOnboarding(false);
               setProfile((prev) => (prev ? { ...prev, onboardingTourVersion: seenVersion } : prev));

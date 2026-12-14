@@ -151,6 +151,9 @@ const OWNER_ONLY_ROUTE = /^\/(me(\/|$)|landlord\/subscription|landlord\/co-manag
 export const isOwnerOnlyRoute = (path: string, ownerUid: string) =>
   OWNER_ONLY_ROUTE.test(path) || path === `/users/${ownerUid}` || path.startsWith(`/users/${ownerUid}/`);
 
+/** The one route an account archived for deletion may still call. */
+export const ACCOUNT_RESTORE_PATH = '/me/account/restore';
+
 export const requireAuth = asyncHandler(async (req, res, next) => {
   // Native clients send `Authorization: Bearer <token>` (resolved by the bearer
   // plugin); web clients send the Better-Auth session cookie instead — both are
@@ -176,6 +179,16 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
   // instead (server/adminHandlers.ts's handleSuspendUser only flips this DB column).
   if (profileRow.status === 'suspended') {
     res.status(403).json({error: 'This account has been suspended'});
+    return;
+  }
+
+  // Archived for deletion (routes/users.ts): the only thing the owner can do is restore it.
+  if (profileRow.deletionScheduledFor && req.path !== ACCOUNT_RESTORE_PATH) {
+    res.status(403).json({
+      error: 'This account is scheduled for deletion.',
+      code: 'account_pending_deletion',
+      deletionScheduledFor: profileRow.deletionScheduledFor,
+    });
     return;
   }
 
@@ -243,7 +256,7 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
       return;
     }
     const owner = await db.query.users.findFirst({where: eq(schema.users.uid, actAsUid)});
-    if (!owner || owner.status === 'suspended') {
+    if (!owner || owner.status === 'suspended' || owner.deletionScheduledFor) {
       res.status(403).json({error: 'This account is not available.'});
       return;
     }

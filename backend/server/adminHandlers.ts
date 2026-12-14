@@ -311,6 +311,44 @@ export const handleSuspendUser = async (req: AuthenticatedRequest, res: Response
   res.json({uid: targetUid, status});
 };
 
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Deletes an account for good: ends its leases, frees the units it rented, closes its open
+ * invoices and removes the auth user (which cascades to the profile and everything it owns).
+ * Shared by admin deletion and the 30-day self-service deletion purge.
+ */
+const deleteUserRecords = async (tx: DbTransaction, targetUid: string, email: string) => {
+  await tx
+    .update(schema.leases)
+    .set({status: 'ended', endDate: new Date().toISOString().slice(0, 10), endedAt: new Date()})
+    .where(
+      and(
+        eq(schema.leases.status, 'active'),
+        or(eq(schema.leases.tenantUserId, targetUid), sql`lower(${schema.leases.tenantEmail}) = ${email}`),
+      ),
+    );
+  await tx.delete(schema.authUser).where(eq(schema.authUser.id, targetUid));
+  // Exact (case-insensitive) matches: ilike treated '_' in emails as a wildcard and
+  // could wipe other people's tenancies and invoices.
+  await tx.delete(schema.invitations).where(sql`lower(${schema.invitations.email}) = ${email}`);
+  await tx
+    .update(schema.properties)
+    .set({tenantId: null, status: 'available'})
+    .where(or(sql`lower(${schema.properties.tenantId}) = ${email}`, eq(schema.properties.tenantId, targetUid)));
+  await cancelOrCloseOpenInvoicesOnMoveOut(
+    tx,
+    or(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, eq(schema.rentPayments.tenantId, targetUid)),
+    'user_deleted',
+  );
+};
+
+/** Permanently deletes an account whose 30-day deletion window has passed. */
+export const purgeUserAccount = async (uid: string, email: string) => {
+  await withSystemAccess(() => db.transaction((tx) => deleteUserRecords(tx, uid, email.trim().toLowerCase())));
+  invalidatePublicListings();
+};
+
 export const handleDeleteUser = async (req: AuthenticatedRequest, res: Response, audit?: AuditRecorder) => {
   const targetUid = req.params.uid;
   const actor = req.profile!;
@@ -438,28 +476,7 @@ export const handleDeleteUser = async (req: AuthenticatedRequest, res: Response,
         }
       }
 
-      await tx
-        .update(schema.leases)
-        .set({status: 'ended', endDate: new Date().toISOString().slice(0, 10), endedAt: new Date()})
-        .where(
-          and(
-            eq(schema.leases.status, 'active'),
-            or(eq(schema.leases.tenantUserId, targetUid), sql`lower(${schema.leases.tenantEmail}) = ${email}`),
-          ),
-        );
-      await tx.delete(schema.authUser).where(eq(schema.authUser.id, targetUid));
-      // Exact (case-insensitive) matches: ilike treated '_' in emails as a wildcard and
-      // could wipe other people's tenancies and invoices.
-      await tx.delete(schema.invitations).where(sql`lower(${schema.invitations.email}) = ${email}`);
-      await tx
-        .update(schema.properties)
-        .set({tenantId: null, status: 'available'})
-        .where(or(sql`lower(${schema.properties.tenantId}) = ${email}`, eq(schema.properties.tenantId, targetUid)));
-      await cancelOrCloseOpenInvoicesOnMoveOut(
-        tx,
-        or(sql`lower(${schema.rentPayments.tenantId}) = ${email}`, eq(schema.rentPayments.tenantId, targetUid)),
-        'user_deleted',
-      );
+      await deleteUserRecords(tx, targetUid, email);
     }));
     invalidatePublicListings();
     await audit?.(actor, unlinkedOnly ? 'USER_UNLINKED_SHARED' : 'USER_DELETE', 'user', targetUid);

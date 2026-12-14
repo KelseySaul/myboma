@@ -27,7 +27,14 @@ export async function ensureAccountLifecycleColumns(): Promise<void> {
         ADD COLUMN IF NOT EXISTS "complimentary" boolean NOT NULL DEFAULT false,
         ADD COLUMN IF NOT EXISTS "customUnitLimit" integer,
         ADD COLUMN IF NOT EXISTS "customBuildingLimit" integer,
-        ADD COLUMN IF NOT EXISTS "isDemo" boolean NOT NULL DEFAULT false
+        ADD COLUMN IF NOT EXISTS "isDemo" boolean NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS "deletionRequestedAt" timestamptz,
+        ADD COLUMN IF NOT EXISTS "deletionScheduledFor" timestamptz
+    `);
+    // Self-service account deletion (backend/migrations/23-account-deletion.sql).
+    await rootDb.execute(sql`
+      CREATE INDEX IF NOT EXISTS users_deletion_scheduled_idx
+        ON public.users ("deletionScheduledFor") WHERE "deletionScheduledFor" IS NOT NULL
     `);
     // Landlord co-managers (backend/migrations/20-complimentary-comanagers-demo.sql).
     await rootDb.execute(sql`

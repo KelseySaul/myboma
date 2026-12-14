@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BadgeCheck, Loader2, Phone, ShieldAlert } from 'lucide-react';
+import { BadgeCheck, Eye, Loader2, Phone, ShieldAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import ListingReviewDialog from './ListingReviewDialog';
 import { SectionTabs } from '@/components/ui/section-tabs';
-import { getListingsForVerification, setListingVerified, type ListingForVerification } from '../../lib/api';
+import { getListingsForVerification, markAllNotificationsRead, setListingVerified, type ListingForVerification } from '../../lib/api';
 import { resolveMediaUrl } from '../../lib/fileUrl';
 
 type View = 'pending' | 'verified';
@@ -18,6 +19,7 @@ export default function ListingVerificationPanel() {
   const queryClient = useQueryClient();
   const [view, setView] = useState<View>('pending');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState<ListingForVerification | null>(null);
   const pending = useQuery({ queryKey: ['admin', 'listing-verification', 'pending'], queryFn: () => getListingsForVerification('pending') });
   const verified = useQuery({
     queryKey: ['admin', 'listing-verification', 'verified'],
@@ -25,6 +27,13 @@ export default function ListingVerificationPanel() {
     enabled: view === 'verified',
   });
   const active = view === 'pending' ? pending : verified;
+
+  // Opening the queue is reading the "new listing to verify" alerts.
+  useEffect(() => {
+    markAllNotificationsRead('listing_review')
+      .then(() => queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] }))
+      .catch(() => undefined);
+  }, [queryClient]);
 
   const toggle = async (listing: ListingForVerification, next: boolean) => {
     setBusyId(listing.id);
@@ -37,6 +46,7 @@ export default function ListingVerificationPanel() {
             : `${listing.title} is verified; it will show once it has 2 photos`
           : `${listing.title} was removed from the homepage`,
       );
+      setReviewing(null);
       await queryClient.invalidateQueries({ queryKey: ['admin', 'listing-verification'] });
     } catch (err: any) {
       toast.error(err.message || 'Could not update the listing');
@@ -77,14 +87,14 @@ export default function ListingVerificationPanel() {
               const phone = listing.contactPhone || listing.landlordPhone;
               return (
                 <li key={listing.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center">
-                  <div className="flex shrink-0 gap-1.5">
+                  <button type="button" onClick={() => setReviewing(listing)} aria-label={`Review ${listing.title}`} className="flex shrink-0 gap-1.5 rounded-md text-left">
                     {listing.images.slice(0, 3).map((src) => (
                       <img key={src} src={resolveMediaUrl(src)} alt="" loading="lazy" className="h-14 w-16 rounded-md bg-zinc-100 object-cover dark:bg-zinc-800" />
                     ))}
                     {listing.images.length === 0 && (
                       <span className="flex h-14 w-16 items-center justify-center rounded-md bg-zinc-100 text-[11px] text-zinc-400 dark:bg-zinc-800">No photos</span>
                     )}
-                  </div>
+                  </button>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">
                       {listing.title}{listing.unitNumber ? ` (${listing.unitNumber})` : ''}
@@ -107,6 +117,9 @@ export default function ListingVerificationPanel() {
                     ) : (
                       <span className="text-xs text-amber-700 dark:text-amber-300">No phone</span>
                     )}
+                    <Button type="button" size="sm" variant="outline" onClick={() => setReviewing(listing)}>
+                      <Eye className="h-3.5 w-3.5" /> Review
+                    </Button>
                     <Button
                       type="button"
                       size="sm"
@@ -124,6 +137,16 @@ export default function ListingVerificationPanel() {
           </ul>
         )}
       </CardContent>
+      {reviewing && (
+        <ListingReviewDialog
+          key={reviewing.id}
+          listing={reviewing}
+          pending={view === 'pending'}
+          busy={busyId === reviewing.id}
+          onClose={() => setReviewing(null)}
+          onToggle={toggle}
+        />
+      )}
     </Card>
   );
 }

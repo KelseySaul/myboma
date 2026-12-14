@@ -1795,9 +1795,18 @@ export function registerAdminRoutes(bffRouter: Router) {
         columns: {
           id: true, landlordId: true, title: true, unitNumber: true, location: true, type: true, price: true,
           images: true, contactPhone: true, listingVerifiedAt: true, createdAt: true,
+          description: true, amenities: true, recurringCharges: true, buildingId: true,
         },
         limit: 300,
       });
+      const buildingIds = [...new Set(rows.map((r) => r.buildingId).filter((id): id is string => Boolean(id)))];
+      const buildings = buildingIds.length
+        ? await db.query.buildings.findMany({
+            where: inArray(schema.buildings.id, buildingIds),
+            columns: {id: true, name: true, address: true, latitude: true, longitude: true},
+          })
+        : [];
+      const buildingById = new Map(buildings.map((b) => [b.id, b]));
       const landlordIds = [...new Set(rows.map((r) => r.landlordId))];
       const landlords = landlordIds.length
         ? await db.query.users.findMany({
@@ -1816,6 +1825,7 @@ export function registerAdminRoutes(bffRouter: Router) {
             landlordName: landlord?.displayName ?? null,
             landlordEmail: landlord?.email ?? null,
             landlordPhone: landlord?.phone ?? null,
+            building: r.buildingId ? buildingById.get(r.buildingId) ?? null : null,
             meetsPhotoRule: r.images.length >= MIN_LISTING_PHOTOS,
           };
         }),
@@ -1852,9 +1862,18 @@ export function registerAdminRoutes(bffRouter: Router) {
       if (verified && !property.listingVerifiedAt && property.images.length >= MIN_LISTING_PHOTOS) {
         const landlord = await db.query.users.findFirst({
           where: eq(schema.users.uid, property.landlordId),
-          columns: {email: true, displayName: true},
+          columns: {email: true, displayName: true, platformId: true},
         });
         if (landlord?.email) {
+          void insertNotification({
+            recipientEmail: landlord.email,
+            platformId: landlord.platformId,
+            type: 'listing_verified',
+            title: 'Your listing is now public',
+            message: `${property.title}${property.unitNumber ? ` (${property.unitNumber})` : ''} was verified by the MyBoma team and is now publicly listed on the homepage.`,
+            propertyId: property.id,
+            url: `${appBaseUrl}/?tab=properties`,
+          }).catch((error) => console.error('[Listing] Verified notification failed:', error));
           void sendEmail(
             buildListingVerifiedEmail({
               to: landlord.email,

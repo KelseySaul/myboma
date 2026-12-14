@@ -86,6 +86,28 @@ const recordTermsAcceptance = () => {
   return acceptance;
 };
 
+/**
+ * Better Auth refreshes `useSession` with a single /get-session request after sign-in. If that
+ * one request fails, the app keeps showing the signed-out page even though the session cookie
+ * is set. Retry the check, and reload (as the Google and phone flows do) if it still comes back
+ * empty, so a successful sign-in always lands in the workspace.
+ */
+const confirmSessionOrReload = async () => {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { data } = await authClient.getSession({ query: { disableCookieCache: attempt > 0 } });
+      if (data?.user) {
+        authClient.$store.notify('$sessionSignal');
+        return;
+      }
+    } catch {
+      /* retry */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+  }
+  window.location.reload();
+};
+
 export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogProps) {
   const [view, setView] = useState<View>(intent.mode);
   const [lastAuthMethod, setLastAuthMethodState] = useState<LastAuthMethod | null>(() => getLastAuthMethod());
@@ -209,6 +231,7 @@ export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogPro
         }
         setLastAuthMethod('email', { email: normalizedEmail });
         setLastAuthMethodState('email');
+        await confirmSessionOrReload();
         onOpenChange(false);
         return;
       }

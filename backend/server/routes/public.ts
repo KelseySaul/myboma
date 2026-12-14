@@ -85,8 +85,9 @@ const publicImageUrl = (request: Request, value: string) => normalizeStoredFileU
 
 /** Public (unauthenticated) routes and provider webhooks, registered after express.json(). */
 /** Public feed: never expose tenant references or internal fields. */
-/** The shared demo landlord's vacant units are sample data, never public listings. */
-const notDemoLandlord = sql`${schema.properties.landlordId} NOT IN (SELECT uid FROM public.users WHERE "isDemo")`;
+/** The shared demo landlord's vacant units are sample data, never public listings, and an
+ * account waiting out its 30-day deletion window is archived, so its units are hidden too. */
+const notDemoLandlord = sql`${schema.properties.landlordId} NOT IN (SELECT uid FROM public.users WHERE "isDemo" OR "deletionScheduledFor" IS NOT NULL)`;
 
 const loadAvailableListings = async (limit: number, offset: number) => {
   const rows = await db.query.properties.findMany({

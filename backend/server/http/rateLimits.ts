@@ -7,12 +7,17 @@ import {sharedRateLimitStore} from '../rateLimitStore.ts';
  * The visitor's IP. Only trust CF-Connecting-IP when TRUST_CLOUDFLARE_PROXY=true (production
  * behind Cloudflare) so direct-origin requests cannot spoof headers to bypass rate limits (HIGH-04).
  */
-export const clientIp = (req: Request) => {
+/** Header app.ts overwrites with clientIpAddress() before Better Auth handles a request. */
+export const CLIENT_IP_HEADER = 'x-myboma-client-ip';
+
+export const clientIpAddress = (req: Request) => {
   const trustCf = process.env.TRUST_CLOUDFLARE_PROXY === 'true';
   const cf = trustCf ? req.headers['cf-connecting-ip'] : undefined;
-  const ip = (typeof cf === 'string' && cf.trim()) || req.ip || req.socket.remoteAddress || 'unknown';
-  return ipKeyGenerator(ip);
+  return (typeof cf === 'string' && cf.trim()) || req.ip || req.socket.remoteAddress || 'unknown';
 };
+
+/** Rate-limit key for the visitor's IP (IPv6 addresses are grouped by subnet). */
+export const clientIp = (req: Request) => ipKeyGenerator(clientIpAddress(req));
 
 const SESSION_COOKIES = ['__Secure-better-auth.session_token', 'better-auth.session_token'];
 

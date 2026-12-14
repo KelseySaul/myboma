@@ -5,6 +5,10 @@ import {fromNodeHeaders} from 'better-auth/node';
 import {z} from 'zod';
 import {auth} from '../auth.ts';
 import {db, schema} from '../../db/client.ts';
+import {withSystemAccess} from '../../db/requestContext.ts';
+import {ACCOUNT_DELETION_GRACE_DAYS} from '../../../shared/accountLifecycle.ts';
+import {appBaseUrl} from '../http/config.ts';
+import {invalidatePublicListings} from '../http/cache.ts';
 import {canReadPlatformBranding, canUpdateNotification} from '../../db/authz.ts';
 import {
   handleDeleteUser,
@@ -18,6 +22,7 @@ import {buildObjectKey, uploadObject} from '../storage.ts';
 import {toActor} from '../types.ts';
 import {normalizeStoredFileUrl} from '../http/fileUrls.ts';
 import {
+  ACCOUNT_RESTORE_PATH,
   asyncHandler,
   getValidatedBody,
   isAgencyAdmin,
@@ -79,6 +84,9 @@ const sanitizeUploadSubpath = (value: unknown) => {
  * reject a self-escalation attempt anyway, but this schema keeps such fields from ever
  * reaching that check in the first place.
  */
+/** Typing DELETE in Settings is the confirmation; there is no password for Google sign-ins. */
+const accountDeletionSchema = z.object({confirm: z.literal('DELETE')}).strict();
+
 const selfProfileUpdateSchema = z
   .object({
     displayName: z.string().min(1).max(120).optional(),
@@ -302,6 +310,72 @@ export function registerUserRoutes(bffRouter: Router) {
     }),
   );
 
+  /**
+   * Self-service account deletion. The account is archived straight away (every session is
+   * signed out and its listings leave the homepage) and the daily job deletes it for good
+   * after ACCOUNT_DELETION_GRACE_DAYS. Signing back in before then offers to restore it.
+   */
+  bffRouter.post(
+    '/me/account/delete',
+    requireAuth,
+    validateBody(accountDeletionSchema),
+    asyncHandler(async (req, res) => {
+      const profile = req.profile!;
+      if (profile.isSuperAdmin) {
+        res.status(403).json({error: 'Super admin accounts cannot be deleted from Settings.'});
+        return;
+      }
+      await ensureAccountLifecycleColumns();
+      const requestedAt = new Date();
+      const scheduledFor = new Date(requestedAt.getTime() + ACCOUNT_DELETION_GRACE_DAYS * 24 * 60 * 60 * 1000);
+      await withSystemAccess(async () => {
+        await db
+          .update(schema.users)
+          .set({deletionRequestedAt: requestedAt, deletionScheduledFor: scheduledFor})
+          .where(eq(schema.users.uid, profile.uid));
+        await db.delete(schema.authSession).where(eq(schema.authSession.userId, profile.uid));
+      });
+      invalidatePublicListings();
+      await recordAudit(profile, 'ACCOUNT_DELETION_REQUESTED', 'user', profile.uid, {scheduledFor: scheduledFor.toISOString()});
+
+      const when = scheduledFor.toLocaleDateString('en-KE', {day: 'numeric', month: 'long', year: 'numeric'});
+      void sendEmail({
+        to: profile.email,
+        subject: 'Your MyBoma account will be deleted',
+        template: {
+          preheader: `Sign in before ${when} to keep it.`,
+          heading: 'Your account is scheduled for deletion',
+          paragraphs: [
+            `We have archived your MyBoma account. It will be permanently deleted on ${when}, together with your properties, records and files.`,
+            'Changed your mind? Sign in before then and choose Restore my account.',
+          ],
+          button: {label: 'Restore my account', url: appBaseUrl},
+          closing: ['If you did not ask for this, sign in now and restore your account, then change your password.'],
+          footerNote: `Sent to ${profile.email} because account deletion was requested.`,
+        },
+      }).catch((error) => console.error('[Account] Deletion email failed:', error));
+
+      res.json({deletionScheduledFor: scheduledFor.toISOString()});
+    }),
+  );
+
+  bffRouter.post(
+    ACCOUNT_RESTORE_PATH,
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const profile = req.profile!;
+      await withSystemAccess(() =>
+        db
+          .update(schema.users)
+          .set({deletionRequestedAt: null, deletionScheduledFor: null})
+          .where(eq(schema.users.uid, profile.uid)),
+      );
+      invalidatePublicListings();
+      await recordAudit(profile, 'ACCOUNT_DELETION_CANCELLED', 'user', profile.uid);
+      res.json({restored: true});
+    }),
+  );
+
   /** Landlord's own Daraja keys, so M-Pesa prompts pay straight into their Till / Paybill. */
   // Only rent recipients (landlords / property managers) may hold Daraja keys. Responses are
   // never cached and only ever contain the shortcode + last 4 of the consumer key.
@@ -388,10 +462,18 @@ export function registerUserRoutes(bffRouter: Router) {
     requireAuth,
     asyncHandler(async (req, res) => {
       const email = req.profile!.email.toLowerCase();
+      // Optional `type` clears just one kind (e.g. the admin listing-review queue).
+      const type = typeof req.body?.type === 'string' ? req.body.type.slice(0, 64) : null;
       await db
         .update(schema.notifications)
         .set({read: true})
-        .where(and(sql`lower(${schema.notifications.recipientEmail}) = ${email}`, eq(schema.notifications.read, false)));
+        .where(
+          and(
+            sql`lower(${schema.notifications.recipientEmail}) = ${email}`,
+            eq(schema.notifications.read, false),
+            type ? eq(schema.notifications.type, type) : undefined,
+          ),
+        );
       res.json({updated: true});
     }),
   );
