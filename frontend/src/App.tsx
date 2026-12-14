@@ -624,7 +624,7 @@ export default function App() {
 
   // Explicit top-level screen state machine (shared/accountLifecycle.ts) — replaces
   // implicit overlapping boolean branches across boot, public routes, paywall, and workspace.
-  const screen = resolveAppScreen({
+  const resolvedScreen = resolveAppScreen({
     pathname: window.location.pathname,
     loading,
     sessionPending,
@@ -636,6 +636,9 @@ export default function App() {
     mustChangePassword: Boolean(profile?.mustChangePassword),
     landlordNeedsSubscription,
   });
+  // Visitors to the homepage always see the homepage, never a spinner, while a returning
+  // session is checked; the workspace replaces it once the profile has loaded.
+  const screen = resolvedScreen === 'boot_loading' && window.location.pathname === '/' ? 'public_page' : resolvedScreen;
 
   if (switchingAccountEmail) {
     return (

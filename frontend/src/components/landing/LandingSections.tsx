@@ -494,7 +494,7 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
         </Reveal>
 
         {/* 4 Clean Black-and-White Plan Cards */}
-        <Reveal delay={70} className="mt-8 grid grid-cols-2 gap-2.5 sm:mt-9 sm:gap-4 lg:grid-cols-4">
+        <Reveal delay={70} className="mt-8 grid grid-cols-1 gap-4 sm:mt-9 sm:grid-cols-2 lg:grid-cols-4">
           {plans.map((plan, index) => {
             const previous = index > 0 ? plans[index - 1] : null;
             const isFree = plan.monthlyPriceKes <= 0;
@@ -508,7 +508,7 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
             return (
               <div
                 key={plan.id}
-                className={`flex min-w-0 flex-col justify-between rounded-2xl border p-3.5 transition sm:p-6 ${
+                className={`flex min-w-0 flex-col justify-between rounded-2xl border p-5 transition sm:p-6 ${
                   isPopular
                     ? 'border-zinc-950 bg-zinc-950 text-white shadow-xl shadow-zinc-950/15'
                     : 'border-zinc-200 bg-white text-zinc-950 hover:border-zinc-300'
@@ -529,7 +529,7 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
                     ))}
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <h3 className="text-sm font-bold sm:text-base">{plan.label}</h3>
+                    <h3 className="text-base font-bold">{plan.label}</h3>
                     {isPopular && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white sm:px-2.5">
                         <Sparkles className="h-3 w-3" />
@@ -537,18 +537,18 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
                       </span>
                     )}
                     {isFree && !isPopular && (
-                      <span className="hidden rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-700 sm:inline">
+                      <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-700">
                         Forever free
                       </span>
                     )}
                   </div>
 
-                  <p className={`mt-1.5 hidden text-xs leading-5 sm:block ${isPopular ? 'text-zinc-300' : 'text-zinc-500'}`}>
+                  <p className={`mt-1.5 text-xs leading-5 ${isPopular ? 'text-zinc-300' : 'text-zinc-500'}`}>
                     {description}
                   </p>
 
                   <div className="mt-3 flex flex-wrap items-baseline gap-x-1.5 sm:mt-5">
-                    <span className="text-xl font-extrabold sm:text-3xl tabular-nums tracking-tight">
+                    <span className="text-3xl font-extrabold tabular-nums tracking-tight">
                       {isFree ? 'Free' : formatDisplayMoney(monthlyEquivalentKes)}
                     </span>
                     {!isFree && (
@@ -579,7 +579,7 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
                   </p>
                   <ul className="mt-2 space-y-2 sm:space-y-2.5">
                     {highlights.map((bullet) => (
-                      <li key={bullet} className="flex items-start gap-1.5 text-[11px] leading-4 sm:gap-2 sm:text-xs sm:leading-5">
+                      <li key={bullet} className="flex items-start gap-2 text-xs leading-5">
                         <Check
                           className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
                             isPopular ? 'text-emerald-400' : 'text-zinc-950'
@@ -594,14 +594,14 @@ export function PricingPreviewSection({ onStartLandlord }: { onStartLandlord: ()
                 <button
                   type="button"
                   onClick={onStartLandlord}
-                  className={`mt-5 inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-semibold transition sm:mt-6 sm:text-xs active:scale-[0.98] ${
+                  className={`mt-6 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold transition sm:text-xs active:scale-[0.98] ${
                     isPopular
                       ? 'bg-white text-zinc-950 hover:bg-zinc-100'
                       : 'bg-zinc-950 text-white hover:bg-zinc-800'
                   }`}
                 >
                   {isFree ? 'Start free' : `Choose ${plan.label}`}
-                  <ArrowRight className="hidden h-3.5 w-3.5 sm:block" />
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
             );

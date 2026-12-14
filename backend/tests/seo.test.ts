@@ -20,6 +20,15 @@ describe('renderSpaShell', () => {
     }
   });
 
+  it('paints the homepage hero only on the homepage', () => {
+    assert.ok(renderSpaShell(template, '/').includes('Manage your rentals.'));
+    for (const route of ['/about', '/listings', '/dashboard']) {
+      const html = renderSpaShell(template, route);
+      assert.ok(!html.includes('Manage your rentals.'), route);
+      assert.ok(!html.includes('home-shell'), route);
+    }
+  });
+
   it('treats a trailing slash as the same page', () => {
     assert.ok(renderSpaShell(template, '/about/').includes('<link rel="canonical" href="https://myboma.org/about" />'));
   });

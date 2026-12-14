@@ -78,8 +78,12 @@ const setMeta = (html: string, attr: 'name' | 'property', key: string, content: 
  * Paths that aren't public marketing pages (sign-in flows, invites, the signed-in app) get
  * `noindex` so they never appear in search results as copies of the home page.
  */
-export const renderSpaShell = (template: string, pathname: string) => {
+/** The first-paint homepage hero only belongs on `/`; other paths start blank until the app renders them. */
+const HOME_SHELL = /<!--home-shell-->[\s\S]*?<!--\/home-shell-->/g;
+
+export const renderSpaShell = (rawTemplate: string, pathname: string) => {
   const path = normalizePath(pathname);
+  const template = path === '/' ? rawTemplate : rawTemplate.replace(HOME_SHELL, '');
   const page = PUBLIC_PAGES[path];
   if (!page) {
     return template.replace('</title>', '</title>\n    <meta name="robots" content="noindex, follow" />');
