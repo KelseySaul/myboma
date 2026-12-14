@@ -255,6 +255,17 @@ app.use('/api/mobile', bffRouter);
 
 
 if (process.env.VERCEL !== '1') {
+  // Every visitor lands on the one canonical address: www.myboma.org and /index.html
+  // redirect to https://myboma.org/. API calls are left alone so clients never lose a POST.
+  app.use((req, res, next) => {
+    if (!isProduction || req.path.startsWith('/api/') || (req.method !== 'GET' && req.method !== 'HEAD')) return next();
+    const isWww = req.hostname.toLowerCase() === 'www.myboma.org';
+    const isIndexFile = req.path === '/index.html';
+    if (!isWww && !isIndexFile) return next();
+    const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+    res.redirect(301, `https://myboma.org${isIndexFile ? '/' : req.path}${query}`);
+  });
+
   const distPath = path.join(process.cwd(), 'frontend', 'dist');
   // Read once in production (the file only changes on deploy, which restarts the process).
   let spaShell: string | undefined;
