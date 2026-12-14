@@ -400,7 +400,7 @@ export default function LandlordDashboard({
         await run(`reject-${payment.id}`, async () => {
           await rejectRentPaymentManual(payment.id, 'Payment could not be verified in landlord account');
           await refresh();
-          toast.success('Submission rejected — tenant notified to resubmit');
+          toast.success('Submission rejected. Tenant notified to resubmit.');
         });
       },
     });

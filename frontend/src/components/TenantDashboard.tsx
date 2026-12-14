@@ -395,11 +395,11 @@ function HomeTab({
             <MapPin className="h-4 w-4" /> {property.location}
           </p>
           <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-zinc-100 pt-5 text-sm dark:border-zinc-800">
-            <Detail label="Monthly rent" value={lease ? formatMoney(lease.rentAmount) : '—'} />
+            <Detail label="Monthly rent" value={lease ? formatMoney(lease.rentAmount) : '-'} />
             <div>
               <dt className="text-xs text-zinc-500">Security deposit</dt>
               <dd className="mt-0.5 font-semibold text-zinc-950 dark:text-white">
-                {lease && Number(lease.depositAmount) > 0 ? formatMoney(lease.depositAmount ?? 0) : '—'}
+                {lease && Number(lease.depositAmount) > 0 ? formatMoney(lease.depositAmount ?? 0) : '-'}
               </dd>
               {depBadge && Number(lease?.depositAmount) > 0 && (
                 <span

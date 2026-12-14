@@ -1614,7 +1614,7 @@ export function registerAdminRoutes(bffRouter: Router) {
         heading = 'Your MyBoma checkout was not completed';
         paragraphs = [
           `Hi ${greetingName},`,
-          'We noticed you started checkout for a MyBoma plan, but payment did not complete. Your account is still ready whenever you want to finish — or switch to the Free plan (up to 2 units) at any time.',
+          'We noticed you started checkout for a MY-BOMA CLOUD plan, but payment did not complete. Your account is still ready whenever you want to finish, or you can switch to the Free plan (up to 2 units) at any time.',
           'If you ran into any issue with M-Pesa or card checkout, reply to this email and our team will help right away.',
         ];
         buttonLabel = 'Finish checkout';
@@ -1638,7 +1638,7 @@ export function registerAdminRoutes(bffRouter: Router) {
         to: cleanEmail,
         subject,
         template: {
-          preheader: 'Your MyBoma account is waiting — finish setup in under a minute.',
+          preheader: 'Your MY-BOMA CLOUD account is waiting. Finish setup in under a minute.',
           heading,
           paragraphs,
           button: {label: buttonLabel, url: accountPortalUrl},

@@ -23,7 +23,7 @@ const TEMPLATES_BY_TYPE: Record<PresetPropertyType, TemplateOption[]> = {
       id: 'family-home',
       label: 'Family home',
       build: (loc) =>
-        `Well-maintained family home${loc ? ` in ${loc}` : ''} with generous bedrooms, master en-suite, private compound, reliable water supply, and secure parking — close to schools, shops, and main roads.`,
+        `Well-maintained family home${loc ? ` in ${loc}` : ''} with generous bedrooms, master en-suite, private compound, reliable water supply, and secure parking, close to schools, shops, and main roads.`,
       suggestedAmenities: ['Master En-suite', 'Private Compound', 'Parking', '24/7 Security'],
     },
     {
@@ -53,7 +53,7 @@ const TEMPLATES_BY_TYPE: Record<PresetPropertyType, TemplateOption[]> = {
       id: 'warehouse-space',
       label: 'Warehouse / showroom',
       build: (loc) =>
-        `Spacious commercial unit${loc ? ` in ${loc}` : ''} ideal for storage, distribution, or showroom use — high ceiling clearance, three-phase power, loading bay access, and 24/7 perimeter security.`,
+        `Spacious commercial unit${loc ? ` in ${loc}` : ''} ideal for storage, distribution, or showroom use, with high ceiling clearance, three-phase power, loading bay access, and 24/7 perimeter security.`,
       suggestedAmenities: ['3-Phase Power', 'Loading Access', '24/7 Security', 'Parking'],
     },
   ],

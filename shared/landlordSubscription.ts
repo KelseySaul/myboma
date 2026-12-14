@@ -489,7 +489,7 @@ export const buildSubscriptionReceiptText = (input: {
   audience: 'landlord' | 'admin';
 }) => {
   const lines = [
-    'MYBOMA — LANDLORD SUBSCRIPTION RECEIPT',
+    'MY-BOMA CLOUD: LANDLORD SUBSCRIPTION RECEIPT',
     `Receipt No: ${input.receiptNumber}`,
     `Issued: ${new Date().toISOString()}`,
     '',

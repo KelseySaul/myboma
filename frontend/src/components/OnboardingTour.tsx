@@ -111,7 +111,7 @@ const STEPS_BY_PERSONA: Record<TourPersona, TourStep[]> = {
     },
     {
       title: 'Buildings & units',
-      description: 'Create buildings and assign units to your managed landlords — all photos, presets, and map pins live here.',
+      description: 'Create buildings and assign units to your managed landlords. All photos, presets, and map pins live here.',
       tab: 'properties',
       sectionLabel: 'Properties',
       targets: ['admin-add-property-btn', 'nav-properties'],

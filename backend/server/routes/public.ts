@@ -101,18 +101,32 @@ const loadAvailableListings = async (limit: number, offset: number) => {
     columns: {
       id: true, landlordId: true, platformId: true, buildingId: true, unitNumber: true, title: true,
       description: true, type: true, price: true, location: true, images: true, status: true,
-      amenities: true, createdAt: true,
+      amenities: true, listingVerifiedAt: true, createdAt: true,
     },
     limit,
     offset,
   });
   // Building names let the homepage show a block of flats once instead of every vacant unit.
+  // Landlord display names (never email or private payout fields) give house hunters clear provenance.
   const buildingIds = [...new Set(rows.map((row) => row.buildingId).filter((id): id is string => Boolean(id)))];
-  const buildingRows = buildingIds.length
-    ? await db.query.buildings.findMany({where: inArray(schema.buildings.id, buildingIds), columns: {id: true, name: true}})
-    : [];
+  const landlordIds = [...new Set(rows.map((row) => row.landlordId).filter((id): id is string => Boolean(id)))];
+  const [buildingRows, landlordRows] = await Promise.all([
+    buildingIds.length
+      ? db.query.buildings.findMany({where: inArray(schema.buildings.id, buildingIds), columns: {id: true, name: true}})
+      : Promise.resolve([]),
+    landlordIds.length
+      ? db.query.users.findMany({where: inArray(schema.users.uid, landlordIds), columns: {uid: true, displayName: true}})
+      : Promise.resolve([]),
+  ]);
   const names = new Map(buildingRows.map((b) => [b.id, b.name]));
-  return rows.map((row) => ({...row, buildingName: row.buildingId ? names.get(row.buildingId) ?? null : null}));
+  const landlordNames = new Map(
+    landlordRows.map((u) => [u.uid, (u.displayName || '').trim() || null]),
+  );
+  return rows.map((row) => ({
+    ...row,
+    buildingName: row.buildingId ? names.get(row.buildingId) ?? null : null,
+    landlordName: landlordNames.get(row.landlordId) ?? null,
+  }));
 };
 
 export function registerPublicRoutes(app: Express) {
@@ -141,10 +155,18 @@ export function registerPublicRoutes(app: Express) {
   app.get(
     '/api/public/plans',
     publicLimiter,
-    asyncHandler(async (_req, res) => {
+    asyncHandler(async (req, res) => {
       const plans = await listSubscriptionPlans({includeInactive: false});
-      res.setHeader('Cache-Control', 'public, max-age=30');
-      res.json(plans);
+      const body = JSON.stringify(plans);
+      const etag = weakEtag(body);
+      // Always revalidate so Superadmin price updates appear immediately on Home & About.
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('ETag', etag);
+      if (req.headers['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
+      res.type('application/json').send(body);
     }),
   );
 

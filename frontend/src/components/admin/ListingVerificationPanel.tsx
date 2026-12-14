@@ -93,7 +93,7 @@ export default function ListingVerificationPanel() {
                       {listing.location} · KES {listing.price.toLocaleString('en-KE')} · {listing.images.length} {listing.images.length === 1 ? 'photo' : 'photos'}
                     </p>
                     <p className="truncate text-xs text-zinc-500">
-                      {listing.landlordName || '—'} · {listing.landlordEmail || '—'}
+                      {listing.landlordName || '-'} · {listing.landlordEmail || '-'}
                     </p>
                     {!listing.meetsPhotoRule && (
                       <p className="text-xs font-medium text-amber-700 dark:text-amber-300">Needs at least 2 photos before it can show on the homepage</p>

@@ -581,7 +581,7 @@ export default function UnitRentBoard({
                           <>
                             {' · '}
                             <span className="font-semibold text-amber-700 dark:text-amber-300">
-                              {row.submittedReceipt || 'Tenant submitted receipt — review & confirm'}
+                              {row.submittedReceipt || 'Tenant submitted receipt (review & confirm)'}
                             </span>
                           </>
                         )}

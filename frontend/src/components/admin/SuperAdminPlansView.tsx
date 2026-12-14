@@ -365,7 +365,7 @@ export default function SuperAdminPlansView() {
             Prepaid Plans &amp; Pricing
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Edit prices, unit limits, building limits, and features — updates take effect immediately in the database, checkout, and signup screens.
+            Edit prices, unit limits, building limits, and features. Updates take effect immediately in the database, checkout, and signup screens.
           </p>
         </div>
         <Button onClick={openCreate} className="shrink-0">
@@ -594,7 +594,7 @@ export default function SuperAdminPlansView() {
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">
-                  Plan ID (slug) {editingPlan ? '(fixed)' : '(optional — auto-generated)'}
+                  Plan ID (slug) {editingPlan ? '(fixed)' : '(optional, auto-generated)'}
                 </label>
                 <Input
                   value={form.id}
@@ -756,7 +756,7 @@ export default function SuperAdminPlansView() {
                       getExtraUnitMonthlyPrice({
                         monthlyPriceKes: Number(form.monthlyPriceKes) || 0,
                         maxListings: Number(form.maxListings) || null,
-                      }) ?? '—'
+                      }) ?? '-'
                     } (plan price ÷ units)`}
                     value={form.extraUnitPriceKes}
                     onChange={(e) => setForm((f) => ({ ...f, extraUnitPriceKes: e.target.value }))}

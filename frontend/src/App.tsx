@@ -732,7 +732,7 @@ export default function App() {
             setPublicAuthIntent({ mode: 'signin' });
             setIsAuthOpen(true);
           }}
-          overHero
+          overHero={false}
         />
         <main>
           <Suspense
@@ -782,7 +782,7 @@ export default function App() {
       <div className="db app-shell app-shell-public min-h-screen bg-white">
         <PublicNavbar
           onLoginClick={() => openAuth({ mode: 'signin' })}
-          overHero={!legalPageType && !isResetPage && !isListingsPage && !(isNative && isLanding)}
+          overHero={(isLanding || isAboutPage) && !isNative}
         />
         <main>
           <Suspense

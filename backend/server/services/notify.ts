@@ -165,7 +165,7 @@ export const notifyRentPaymentSuccess = async ({
 
   const rentReceiptAttachment = buildOfficialReceiptAttachment({
     receiptNumber,
-    title: isMoveInInvoice ? `Move-In Rent & Deposit — ${propertyLabel}` : `Rent Payment — ${propertyLabel}`,
+    title: isMoveInInvoice ? `Move-In Rent & Deposit: ${propertyLabel}` : `Rent Payment: ${propertyLabel}`,
     recipientName: tenantName,
     recipientEmail: tenantEmail,
     accountType: 'Tenant',
@@ -272,7 +272,7 @@ export const notifyRentPaymentSuccess = async ({
       }),
       sendEmail({
         to: propertyManager.email,
-        subject: `Client rent receipt (${receiptNumber}): ${formattedAmount} — ${propertyLabel}`,
+        subject: `Client rent receipt (${receiptNumber}): ${formattedAmount} (${propertyLabel})`,
         attachments: [rentReceiptAttachment],
         template: {
           preheader: `${tenantName} paid ${formattedAmount} for ${propertyLabel}. Receipt attached.`,
@@ -335,7 +335,7 @@ export const notifyMoveOutSettlement = async (input: {
 
   const deductionRows: [string, string][] = input.deductions.map((d) => {
     const catLabel = DEDUCTION_CATEGORY_LABELS[d.category as DeductionCategory] || 'Deduction';
-    return [`Less: ${catLabel} — ${d.description}`, `- ${fmtKes(d.amount)}`];
+    return [`Less: ${catLabel} (${d.description})`, `- ${fmtKes(d.amount)}`];
   });
 
   const refundStatusLabel =
@@ -349,7 +349,7 @@ export const notifyMoveOutSettlement = async (input: {
 
   const attachment = buildOfficialReceiptAttachment({
     receiptNumber: statementNumber,
-    title: `Move-Out & Security Deposit Settlement — ${input.propertyTitle}`,
+    title: `Move-Out & Security Deposit Settlement: ${input.propertyTitle}`,
     recipientName: input.tenantName,
     recipientEmail: input.tenantEmail,
     accountType: 'Tenant',
@@ -404,7 +404,7 @@ export const notifyMoveOutSettlement = async (input: {
     }),
     sendEmail({
       to: input.tenantEmail,
-      subject: `Move-out & deposit settlement (${statementNumber}) — ${input.propertyTitle}`,
+      subject: `Move-out & deposit settlement (${statementNumber}): ${input.propertyTitle}`,
       attachments: [attachment],
       template: {
         preheader: `${headline}. Official printable settlement statement attached.`,
@@ -424,7 +424,7 @@ export const notifyMoveOutSettlement = async (input: {
     }),
     sendEmail({
       to: input.landlord.email,
-      subject: `Move-out statement (${statementNumber}): ${input.tenantName} — ${input.propertyTitle}`,
+      subject: `Move-out statement (${statementNumber}): ${input.tenantName} (${input.propertyTitle})`,
       attachments: [attachment],
       template: {
         preheader: `${input.tenantName} moved out of ${input.propertyTitle}. Settlement statement attached.`,
@@ -470,7 +470,7 @@ export const notifyDepositRefundCompleted = async (input: {
 
   const attachment = buildOfficialReceiptAttachment({
     receiptNumber,
-    title: `Security Deposit Refund Receipt — ${input.propertyTitle}`,
+    title: `Security Deposit Refund Receipt: ${input.propertyTitle}`,
     recipientName: input.tenantName,
     recipientEmail: input.tenantEmail,
     accountType: 'Tenant',
@@ -501,7 +501,7 @@ export const notifyDepositRefundCompleted = async (input: {
     }),
     sendEmail({
       to: input.tenantEmail,
-      subject: `Deposit refund receipt (${receiptNumber}): ${formatted} — ${input.propertyTitle}`,
+      subject: `Deposit refund receipt (${receiptNumber}): ${formatted} (${input.propertyTitle})`,
       attachments: [attachment],
       template: {
         preheader: `${formatted} refunded via ${methodLabel}. Official receipt attached.`,

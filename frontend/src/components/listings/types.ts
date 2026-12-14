@@ -14,6 +14,8 @@ export interface Listing {
   buildingId?: string | null;
   buildingName?: string | null;
   unitNumber?: string | null;
+  listingVerifiedAt?: string | null;
+  landlordName?: string | null;
 }
 
 export const TYPE_LABELS: Record<Listing['type'], string> = {

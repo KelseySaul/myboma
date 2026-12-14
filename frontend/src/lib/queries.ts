@@ -172,7 +172,8 @@ export const useSubscriptionPlans = () =>
     queryKey: queryKeys.publicPlans(),
     queryFn: getPublicSubscriptionPlans,
     placeholderData: DEFAULT_SUBSCRIPTION_PLANS,
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchOnMount: 'always',
     refetchOnWindowFocus: true,
   });
 

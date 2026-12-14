@@ -111,10 +111,10 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
                   href={link.href}
                   onClick={() => setMobileMenuOpen(false)}
                   aria-current={active ? 'page' : undefined}
-                  className={`rounded-lg px-2.5 py-2 text-sm font-medium transition-colors sm:px-3 ${
+                  className={`rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors sm:px-3 ${
                     dark
-                      ? active ? 'text-white' : 'text-white/75 hover:text-white'
-                      : active ? 'text-zinc-950' : 'text-zinc-500 hover:text-zinc-950'
+                      ? active ? 'bg-white/15 font-semibold text-white' : 'text-white/80 hover:text-white'
+                      : active ? 'bg-[#EDF3FC] font-semibold text-[#173663]' : 'text-slate-600 hover:text-[#173663]'
                   }`}
                 >
                   {link.label}
@@ -127,8 +127,8 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
               onClick={onLoginClick}
               className={`ml-1 h-9 rounded-xl px-4 text-sm font-semibold transition ${
                 dark
-                  ? 'bg-white text-zinc-950 hover:bg-zinc-100'
-                  : 'bg-zinc-950 text-white hover:bg-zinc-800'
+                  ? 'bg-white text-[#102646] hover:bg-zinc-100'
+                  : 'bg-[#173663] text-white hover:bg-[#102646]'
               }`}
             >
               Sign in
@@ -181,8 +181,8 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
                     onClick={() => setMobileMenuOpen(false)}
                     className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium ${
                       dark
-                        ? active ? 'bg-white/12 text-white' : 'text-white/80 hover:bg-white/10'
-                        : active ? 'bg-zinc-100 text-zinc-950 font-semibold' : 'text-zinc-600 hover:bg-zinc-50'
+                        ? active ? 'bg-white/15 text-white' : 'text-white/80 hover:bg-white/10'
+                        : active ? 'bg-[#EDF3FC] font-semibold text-[#173663]' : 'text-slate-600 hover:bg-slate-50'
                     }`}
                   >
                     {link.label}
@@ -198,7 +198,7 @@ export default function PublicNavbar({ onLoginClick, overHero = false }: PublicN
                   onLoginClick();
                 }}
                 className={`h-10 w-full rounded-xl text-sm font-semibold transition ${
-                  dark ? 'bg-white text-zinc-950' : 'bg-zinc-950 text-white hover:bg-zinc-800'
+                  dark ? 'bg-white text-[#102646]' : 'bg-[#173663] text-white hover:bg-[#102646]'
                 }`}
               >
                 Sign in

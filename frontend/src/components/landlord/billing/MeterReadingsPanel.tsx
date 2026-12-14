@@ -149,7 +149,7 @@ export default function MeterReadingsPanel({
                         ) : result ? (
                           <span>{kes(result.amount)} <span className="font-normal text-[#5D5A73]">({result.units}u)</span></span>
                         ) : (
-                          <span className="text-[#8A86A1]">—</span>
+                          <span className="text-[#8A86A1]">-</span>
                         )}
                       </div>
                     </div>
@@ -231,7 +231,7 @@ export default function MeterReadingsPanel({
                           ) : result ? (
                             <span>{kes(result.amount)} <span className="text-xs text-[#5D5A73]">({result.units} u)</span></span>
                           ) : (
-                            <span className="text-[#8A86A1]">—</span>
+                            <span className="text-[#8A86A1]">-</span>
                           )}
                         </td>
                       </tr>

@@ -15,7 +15,7 @@ interface PendingInvitesTabProps {
 }
 
 const timeAgo = (iso?: string) => {
-  if (!iso) return '—';
+  if (!iso) return '-';
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes}m ago`;
@@ -29,7 +29,7 @@ const timeAgo = (iso?: string) => {
 const inviteExpiryInfo = (iso?: string) => {
   if (!iso) return { label: 'Invite sent', expired: false };
   const msLeft = new Date(iso).getTime() + 7 * 86_400_000 - Date.now();
-  if (msLeft <= 0) return { label: 'Expired — resend', expired: true };
+  if (msLeft <= 0) return { label: 'Expired (resend)', expired: true };
   const daysLeft = Math.ceil(msLeft / 86_400_000);
   if (daysLeft <= 1) return { label: 'Expires today', expired: false };
   return { label: `Expires in ${daysLeft}d`, expired: false };

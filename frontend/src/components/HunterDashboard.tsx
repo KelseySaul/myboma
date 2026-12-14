@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { UserProfile } from '../App';
 import { Button } from '@/components/ui/button';
 import { Pagination, usePagination } from '@/components/ui/pagination';
-import { Bookmark, Heart, Loader2, MapPin, Search, SlidersHorizontal, Wallet, X } from 'lucide-react';
+import { ArrowUpDown, Bookmark, Heart, Loader2, MapPin, Search, SlidersHorizontal, Wallet, X } from 'lucide-react';
 import { useAvailableProperties } from '../lib/queries';
 import {
   getLikedPropertyIds,
@@ -74,6 +74,7 @@ export default function HunterDashboard({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [locationFilter, setLocationFilter] = useState('all');
   const [maxBudgetKes, setMaxBudgetKes] = useState<number>(0);
+  const [sortBy, setSortBy] = useState<'newest' | 'price_asc' | 'price_desc'>('newest');
 
   const filterType = activeTab === 'dashboard' || activeTab === 'all' || !activeTab ? 'all' : activeTab;
   const setFilterType = setActiveTab;
@@ -115,7 +116,7 @@ export default function HunterDashboard({
     e.stopPropagation();
     const { saved, next } = toggleSavedForLater(id);
     setSavedIds(next);
-    toast.success(saved ? 'Saved for later — no account needed' : 'Removed from saved');
+    toast.success(saved ? 'Saved for later, no account needed' : 'Removed from saved');
   };
 
   const handleToggleLike = (e: MouseEvent, id: string) => {
@@ -155,20 +156,29 @@ export default function HunterDashboard({
   }, [properties, filterType, savedIds, likedIds, locationFilter, maxBudgetKes]);
 
   const filteredProperties = useMemo(() => {
-    return searchTerm.trim()
+    const base = searchTerm.trim()
       ? searchListings(ofType, searchTerm).map((result) => result.listing)
-      : [...ofType].sort(
-          (a, b) =>
-            Number(likedIds.has(b.id)) - Number(likedIds.has(a.id)) ||
-            Number(savedIds.has(b.id)) - Number(savedIds.has(a.id)),
-        );
-  }, [ofType, searchTerm, likedIds, savedIds]);
+      : [...ofType];
+    if (sortBy === 'price_asc') {
+      return [...base].sort((a, b) => Number(a.price) - Number(b.price));
+    }
+    if (sortBy === 'price_desc') {
+      return [...base].sort((a, b) => Number(b.price) - Number(a.price));
+    }
+    if (searchTerm.trim()) return base;
+    return [...base].sort(
+      (a, b) =>
+        Number(likedIds.has(b.id)) - Number(likedIds.has(a.id)) ||
+        Number(savedIds.has(b.id)) - Number(savedIds.has(a.id)),
+    );
+  }, [ofType, searchTerm, sortBy, likedIds, savedIds]);
 
-  const hasActiveFilters = Boolean(searchTerm.trim() || locationFilter !== 'all' || maxBudgetKes > 0 || filterType !== 'all');
+  const hasActiveFilters = Boolean(searchTerm.trim() || locationFilter !== 'all' || maxBudgetKes > 0 || filterType !== 'all' || sortBy !== 'newest');
   const clearAllFilters = () => {
     setSearchTerm('');
     setLocationFilter('all');
     setMaxBudgetKes(0);
+    setSortBy('newest');
     setFilterType('all');
   };
 
@@ -197,11 +207,11 @@ export default function HunterDashboard({
 
   const listingsPager = usePagination(gridItems, previewLimit ?? 12);
 
-  const filterCount = Number(locationFilter !== 'all') + Number(maxBudgetKes > 0);
+  const filterCount = Number(locationFilter !== 'all') + Number(maxBudgetKes > 0) + Number(sortBy !== 'newest');
   const segmentedFilterBar = (
     <div
       data-tour="hunter-search"
-      className={`grid grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-2xl border border-zinc-200/90 p-2 dark:border-white/10 dark:bg-zinc-900/70 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)_auto] ${
+      className={`grid grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-2xl border border-zinc-200/90 p-2 dark:border-white/10 dark:bg-zinc-900/70 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,0.85fr)_auto] ${
         variant === 'embedded' ? 'bg-white' : 'bg-zinc-50/70'
       }`}
     >
@@ -272,6 +282,21 @@ export default function HunterDashboard({
             ))}
           </select>
         </label>
+
+        <label className="col-span-2 flex min-w-0 h-11 items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 text-xs transition focus-within:border-zinc-950 dark:border-white/10 dark:bg-zinc-950 sm:col-span-1">
+          <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+          <span className="sr-only">Sort listings</span>
+          <select
+            aria-label="Sort listings"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'newest' | 'price_asc' | 'price_desc')}
+            className="h-full min-w-0 w-full cursor-pointer bg-transparent text-xs font-medium text-zinc-900 outline-none dark:text-white [&>option]:bg-white [&>option]:text-zinc-900"
+          >
+            <option value="newest">Sort: Newest</option>
+            <option value="price_asc">Price: Low to high</option>
+            <option value="price_desc">Price: High to low</option>
+          </select>
+        </label>
       </div>
       {/* Clear all button when filters active */}
       {hasActiveFilters && (
@@ -301,8 +326,8 @@ export default function HunterDashboard({
           onClick={() => setFilterType(f.id)}
           className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
             filterType === f.id
-              ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
-              : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
+              ? 'bg-[#173663] text-white dark:bg-white dark:text-[#102646]'
+              : 'border border-slate-200 bg-white text-slate-600 hover:border-[#173663]/40 hover:text-[#173663] dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
           }`}
         >
           <Icon className="h-3.5 w-3.5" />
@@ -315,8 +340,8 @@ export default function HunterDashboard({
         onClick={() => setFilterType('saved')}
         className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
           filterType === 'saved'
-            ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
-            : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
+            ? 'bg-[#173663] text-white dark:bg-white dark:text-[#102646]'
+            : 'border border-slate-200 bg-white text-slate-600 hover:border-[#173663]/40 hover:text-[#173663] dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
         }`}
       >
         <SavedIcon className="h-3.5 w-3.5" />
@@ -416,7 +441,7 @@ export default function HunterDashboard({
                 <div className="mt-8 flex justify-center">
                   <a
                     href="/listings"
-                    className="inline-flex h-11 items-center justify-center rounded-xl bg-zinc-950 px-6 text-sm font-semibold text-white transition hover:bg-zinc-800"
+                    className="inline-flex h-11 items-center justify-center rounded-xl bg-[#173663] px-6 text-sm font-semibold text-white shadow-xs transition hover:bg-[#102646]"
                   >
                     View all {filteredProperties.length} listings
                   </a>
@@ -445,7 +470,7 @@ export default function HunterDashboard({
             {filterType === 'saved' ? (
               <>
                 <h3 className="mb-1 text-base font-bold text-zinc-950 dark:text-white">No saved houses yet</h3>
-                <p className="max-w-xs text-xs text-zinc-500">Tap the bookmark icon on any listing to save it for later — no account needed.</p>
+                <p className="max-w-xs text-xs text-zinc-500">Tap the bookmark icon on any listing to save it for later, with no account needed.</p>
                 <Button variant="outline" size="sm" className="mt-4" onClick={() => setFilterType('all')}>
                   Browse all homes
                 </Button>

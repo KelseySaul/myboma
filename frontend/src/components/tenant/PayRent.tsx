@@ -100,7 +100,7 @@ export default function PayRent({ payment, landlord, property, defaultPhone = ''
         </Button>
       )}
       <p className="text-center text-[11px] text-zinc-500">
-        Paid directly to your landlord — MyBoma never holds your rent.
+        Paid directly to your landlord. MyBoma never holds your rent.
       </p>
 
       {/* Dialogs */}
@@ -359,7 +359,7 @@ function DirectMpesaDialog({
           />
           {amountValid && parsedAmount < balance && (
             <p className="text-xs text-amber-700 dark:text-amber-400">
-              Partial payment — {formatMoney(balance - parsedAmount)} will remain on this invoice after confirmation.
+              Partial payment: {formatMoney(balance - parsedAmount)} will remain on this invoice after confirmation.
             </p>
           )}
         </div>
@@ -584,7 +584,7 @@ function CashDialog({
             Close
           </Button>
           <Button onClick={submit} disabled={!amountValid || submitting}>
-            {submitting && <Loader2 className="animate-spin" />} I have paid — notify landlord
+            {submitting && <Loader2 className="animate-spin" />} I have paid, notify landlord
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -150,7 +150,7 @@ export default function OverviewTab(props: OverviewTabProps) {
     },
     {
       label: 'Open repairs',
-      value: props.maintenanceEnabled ? String(openRepairs.length) : '—',
+      value: props.maintenanceEnabled ? String(openRepairs.length) : '-',
       note: props.maintenanceEnabled ? (openRepairs.length ? 'Waiting for you' : 'Nothing to fix') : 'Available on Pro plans',
       tab: 'maintenance',
       icon: Wrench,

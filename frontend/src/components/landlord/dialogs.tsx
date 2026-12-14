@@ -310,7 +310,7 @@ function MoveInPaymentFields({
             </>
           )}
           <strong>{monthsCount} {monthsCount === 1 ? 'month' : 'months'}</strong> of rent will be marked as paid. Next rent invoice will be scheduled for{' '}
-          <strong>{nextDueFormatted}</strong> — zero arrears notices before then.
+          <strong>{nextDueFormatted}</strong>, with zero arrears notices before then.
         </p>
       )}
     </div>
@@ -655,7 +655,7 @@ export function BuildingDialog({ open, onClose, building, existingUnits = [], re
     >
       <Field label="Name"><input className={inputClass} value={values.name} onChange={(e) => setValues({ ...values, name: e.target.value })} placeholder="e.g. Sunrise Apartments" /></Field>
       <div className="relative">
-        <Field label="Address" hint={loading ? 'Searching…' : 'Start typing — the map pin follows the address.'}>
+        <Field label="Address" hint={loading ? 'Searching…' : 'Start typing and the map pin will follow the address.'}>
           <input
             className={inputClass}
             value={values.address}
