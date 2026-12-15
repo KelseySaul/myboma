@@ -1264,7 +1264,7 @@ export default function AdminDashboard({
   };
 
   return (
-    <div className="db w-full min-w-0 pb-24 sm:pb-12 animate-in fade-in duration-300">
+    <div className="db w-full min-w-0 pb-6 sm:pb-12 animate-in fade-in duration-300">
       {/* ── Workspace Top Bar ── */}
       <div className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/95 px-3.5 py-2.5 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#1A1D21]/95 sm:px-6 sm:py-3.5 md:px-8">
         <div className="flex flex-col justify-between gap-2 md:flex-row md:items-center sm:gap-4">

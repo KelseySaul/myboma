@@ -386,7 +386,7 @@ export default function SettingsPage({
   return (
     <div
       ref={scrollTopRef}
-      className="db w-full min-w-0 pb-[calc(6rem+var(--sab))] animate-in fade-in duration-300 sm:pb-12"
+      className="db w-full min-w-0 pb-6 animate-in fade-in duration-300 sm:pb-12"
     >
       {/* Phone/tablet back bar: back to the section list, or from the list back to the Menu page */}
       {sectionOpen ? (

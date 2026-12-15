@@ -805,7 +805,7 @@ export default function LandlordDashboard({
   const firstName = profile.displayName?.split(' ')[0] || 'there';
 
   return (
-    <div className={`w-full min-w-0 px-3.5 pt-4 sm:px-6 sm:pb-10 sm:pt-6 lg:px-8 animate-in fade-in duration-300 ${mobileFab ? 'pb-32' : 'pb-24'}`}>
+    <div className={`w-full min-w-0 px-3.5 pt-4 sm:px-6 sm:pb-10 sm:pt-6 lg:px-8 animate-in fade-in duration-300 ${mobileFab ? 'pb-20' : 'pb-6'}`}>
       {isSuperAdminScoped && (
         <SuperAdminAccountFilterBar
           profile={profile}

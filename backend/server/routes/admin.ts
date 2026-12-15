@@ -8,7 +8,16 @@ import {canAdministerBuilding, canWriteUser, isAgencyManagerOfLandlord, isSuperA
 import {updatePlatformBrandingSchema} from '../adminHandlers.ts';
 import {normalizeMediaArray, normalizeStoredFileUrl} from '../http/fileUrls.ts';
 import {toActor, type UserProfileRecord} from '../types.ts';
-import {agencyBrandingAccess, agencyOwnerIds, buildAgencyPortfolio, statementMonth} from '../agencyPortfolio.ts';
+import {
+  agencyBrandingAccess,
+  agencyOwnerIds,
+  buildAgencyPortfolio,
+  buildCollectionTrend,
+  buildPortfolioPlaces,
+  buildUnitTypeMix,
+  statementMonth,
+  trailingMonths,
+} from '../agencyPortfolio.ts';
 import {loadOwnerStatements} from '../services/agency.ts';
 import {nonDepositBilled, nonDepositCollected, roundMoney} from '../../../shared/billing.ts';
 import {
@@ -810,7 +819,10 @@ export function registerAdminRoutes(bffRouter: Router) {
       const count = sql<number>`count(*)::int`;
       const unpaidBalance = sql`greatest(0, ${schema.rentPayments.amount} - coalesce(${schema.rentPayments.amountPaid}, 0))`;
 
-      const [units, arrears, openRepairs, tenants, statements, platform] = await Promise.all([
+      const trendMonths = trailingMonths(month, 6);
+      const overdue = sql`${schema.rentPayments.status} <> 'paid' and (${schema.rentPayments.status} = 'overdue' or ${schema.rentPayments.dueDate} < ${today})`;
+
+      const [units, arrears, openRepairs, tenants, statements, platform, unitRows, buildingRows, propertyArrears, trendInvoices] = await Promise.all([
         db
           .select({
             landlordId: schema.properties.landlordId,
@@ -826,7 +838,7 @@ export function registerAdminRoutes(bffRouter: Router) {
           .where(
             and(
               inArray(schema.rentPayments.landlordId, ownerIds),
-              sql`${schema.rentPayments.status} <> 'paid' and (${schema.rentPayments.status} = 'overdue' or ${schema.rentPayments.dueDate} < ${today})`,
+              overdue,
             ),
           )
           .groupBy(schema.rentPayments.landlordId),
@@ -847,9 +859,55 @@ export function registerAdminRoutes(bffRouter: Router) {
               columns: {name: true, brandLogoUrl: true, brandPrimaryColor: true},
             })
           : Promise.resolve(undefined),
+        db
+          .select({
+            id: schema.properties.id,
+            landlordId: schema.properties.landlordId,
+            buildingId: schema.properties.buildingId,
+            title: schema.properties.title,
+            unitNumber: schema.properties.unitNumber,
+            status: schema.properties.status,
+            type: schema.properties.type,
+            price: schema.properties.price,
+            location: schema.properties.location,
+          })
+          .from(schema.properties)
+          .where(inArray(schema.properties.landlordId, ownerIds)),
+        db
+          .select({id: schema.buildings.id, name: schema.buildings.name})
+          .from(schema.buildings)
+          .where(inArray(schema.buildings.landlordId, ownerIds)),
+        db
+          .select({propertyId: schema.rentPayments.propertyId, amount: sql<string>`coalesce(sum(${unpaidBalance}), 0)`})
+          .from(schema.rentPayments)
+          .where(and(inArray(schema.rentPayments.landlordId, ownerIds), overdue))
+          .groupBy(schema.rentPayments.propertyId),
+        db
+          .select({
+            dueDate: schema.rentPayments.dueDate,
+            amount: schema.rentPayments.amount,
+            amountPaid: schema.rentPayments.amountPaid,
+            depositPortion: schema.rentPayments.depositPortion,
+            invoiceType: schema.rentPayments.invoiceType,
+          })
+          .from(schema.rentPayments)
+          .where(
+            and(
+              inArray(schema.rentPayments.landlordId, ownerIds),
+              sql`${schema.rentPayments.dueDate} >= ${`${trendMonths[0]}-01`} and ${schema.rentPayments.dueDate} <= ${to}`,
+            ),
+          ),
       ]);
 
       const portfolio = buildAgencyPortfolio({agencyId, owners, units, arrears, openRepairs, tenants, statements});
+      const places = buildPortfolioPlaces({agencyId, owners, properties: unitRows, buildings: buildingRows, arrears: propertyArrears});
+      const unitTypes = buildUnitTypeMix(agencyId, owners, unitRows);
+      const trend = buildCollectionTrend(
+        trendMonths,
+        trendInvoices.map((i) => ({...i, dueDate: String(i.dueDate)})),
+        (i) => nonDepositBilled(i),
+        (i) => nonDepositCollected(i),
+      );
       res.json({
         month,
         from,
@@ -867,6 +925,9 @@ export function registerAdminRoutes(bffRouter: Router) {
         },
         totals: portfolio.totals,
         landlords: portfolio.landlords.map((l) => ({...l, avatarUrl: l.avatarUrl ? normalizeStoredFileUrl(req, l.avatarUrl) : null})),
+        places,
+        unitTypes,
+        trend,
       });
     }),
   );

@@ -8,6 +8,7 @@ import type { AgencyPortfolioLandlord } from '../../lib/api';
 import { resolveMediaUrl } from '../../lib/fileUrl';
 import { AGENCY_CARD, AgencyLoading, AgencyStat, kes, LandlordAvatar, MiniFigure } from './AgencyParts';
 import AgencyLandlordDetail from './AgencyLandlordDetail';
+import { ChartCard, CollectionTrend, LandlordCollections, OccupancyRing, PropertiesAtAGlance, UnitMixDonut } from './AgencyCharts';
 import { monthLabel, useAgencyPortfolio } from './agencyQueries';
 
 interface AgencyPortfolioProps {
@@ -101,6 +102,31 @@ export default function AgencyPortfolio({ profile, view, onNavigate, onInviteLan
       ) : (
         isPending && <div className="h-20 animate-pulse rounded-2xl bg-zinc-100 dark:bg-white/[0.04]" />
       )}
+
+      {view === 'portfolio' && totals && totals.units > 0 && (
+        <div className="grid gap-2.5 sm:gap-3 md:grid-cols-2 xl:grid-cols-4">
+          {data?.trend && data.trend.length > 0 && (
+            <ChartCard title="Rent billed vs collected" subtitle="Last six months, all landlords" className="md:col-span-2">
+              <CollectionTrend data={data.trend} />
+            </ChartCard>
+          )}
+          <ChartCard title="Occupancy" subtitle="Units with a tenant or booking">
+            <OccupancyRing occupied={totals.occupied} units={totals.units} />
+          </ChartCard>
+          {data?.unitTypes && data.unitTypes.length > 0 && (
+            <ChartCard title="Unit mix" subtitle="Units by property type">
+              <UnitMixDonut data={data.unitTypes} />
+            </ChartCard>
+          )}
+          {(data?.landlords.length ?? 0) > 1 && (
+            <ChartCard title="Collected by landlord" subtitle={data?.month ? `${monthLabel(data.month)}, with arrears owed` : undefined} className="md:col-span-2 xl:col-span-4">
+              <LandlordCollections landlords={data!.landlords} />
+            </ChartCard>
+          )}
+        </div>
+      )}
+
+      {view === 'portfolio' && data?.places && <PropertiesAtAGlance places={data.places} onOpenLandlord={setOpenLandlordId} />}
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

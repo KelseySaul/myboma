@@ -210,7 +210,7 @@ export default function TenantDashboard({ profile, activeTab, setActiveTab }: Te
 
 function Shell({ title, subtitle, action, children }: { title: string; subtitle: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="db w-full min-w-0 pb-20 animate-in fade-in duration-300 sm:pb-10">
+    <div className="db w-full min-w-0 pb-6 animate-in fade-in duration-300 sm:pb-10">
       <header className="flex flex-row items-center justify-between gap-3 border-b border-zinc-200/80 bg-white px-3.5 py-3 dark:border-white/[0.08] dark:bg-[#181922] sm:px-6 sm:py-5 md:px-8">
         <div className="min-w-0">
           <h1 className="truncate text-lg font-bold tracking-tight text-zinc-950 dark:text-white sm:text-2xl">{title}</h1>
