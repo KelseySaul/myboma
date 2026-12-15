@@ -72,7 +72,7 @@ import {
   resolveUserAttribution,
   type AccountLifecycleState,
 } from '../../../shared/accountLifecycle.ts';
-import {appBaseUrl, buildAccountPortalUrl} from '../http/config.ts';
+import {appBaseUrl, buildAccountPortalUrl, publicSiteUrl} from '../http/config.ts';
 import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
 import {
   formatSubscriptionPlanLabel,
@@ -2411,7 +2411,8 @@ export function registerAdminRoutes(bffRouter: Router) {
               to: landlord.email,
               name: landlord.displayName?.trim() || landlord.email,
               listing: property,
-              listingsUrl: `${appBaseUrl}/`,
+              // The homepage, where verified listings appear, is on the website.
+              listingsUrl: `${publicSiteUrl}/`,
             }),
           ).catch((error) => console.error('[Listing] Verified email failed:', error));
         }

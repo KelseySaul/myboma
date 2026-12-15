@@ -8,7 +8,7 @@ import {z} from 'zod';
 import {db, schema} from '../../db/client.ts';
 import {LEGAL_DOCUMENTS} from '../../../shared/legalDocuments.ts';
 import {verifyMpesaCallback} from '../helpers.ts';
-import {appBaseUrl, isProduction, nonSecretConfigStatus} from '../http/config.ts';
+import {appBaseUrl, isProduction, nonSecretConfigStatus, publicSiteUrl} from '../http/config.ts';
 import {
   asyncHandler,
   getValidatedBody,
@@ -393,7 +393,7 @@ export function registerPublicRoutes(app: Express) {
         .onConflictDoUpdate({target: schema.waitlistSignups.email, set: values})
         .returning({email: schema.waitlistSignups.email, unsubscribeToken: schema.waitlistSignups.unsubscribeToken});
 
-      const unsubscribeUrl = `${appBaseUrl}/?unsubscribe=${data.unsubscribeToken}`;
+      const unsubscribeUrl = `${publicSiteUrl}/?unsubscribe=${data.unsubscribeToken}`;
       try {
         await sendEmail({
           to: data.email,
@@ -436,7 +436,7 @@ export function registerPublicRoutes(app: Express) {
               preheader: 'Confirm you want to unsubscribe.',
               heading: 'Unsubscribe from MyBoma updates',
               paragraphs: ['Use the button below to stop receiving MyBoma waitlist emails.'],
-              button: {label: 'Unsubscribe', url: `${appBaseUrl}/?unsubscribe=${signup.unsubscribeToken}`},
+              button: {label: 'Unsubscribe', url: `${publicSiteUrl}/?unsubscribe=${signup.unsubscribeToken}`},
               closing: ['If you did not ask for this, ignore this email.'],
               footerNote: 'Sent because an unsubscribe was requested for this address.',
             },
