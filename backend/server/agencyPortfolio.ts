@@ -136,6 +136,118 @@ export const buildAgencyPortfolio = (input: PortfolioInput): {landlords: Portfol
   };
 };
 
+export interface PortfolioPropertyInput {
+  id: string;
+  landlordId: string;
+  buildingId: string | null;
+  title: string;
+  unitNumber: string | null;
+  status: string;
+  type: string;
+  price: number | string;
+  location: string;
+}
+
+/** A building (all its units together) or a standalone unit, for "Properties at a glance". */
+export interface PortfolioPlace {
+  id: string;
+  kind: 'building' | 'unit';
+  name: string;
+  location: string;
+  landlordId: string;
+  landlordName: string;
+  isAgency: boolean;
+  units: number;
+  occupied: number;
+  monthlyRent: number;
+  arrears: number;
+}
+
+/**
+ * Groups the agency's units into places: one row per building, one per unit outside a
+ * building. Units of owners outside the agency are dropped. Biggest places first.
+ */
+export const buildPortfolioPlaces = (input: {
+  agencyId: string;
+  owners: AgencyOwnerRow[];
+  properties: PortfolioPropertyInput[];
+  buildings: Array<{id: string; name: string}>;
+  arrears: Array<{propertyId: string; amount: number | string}>;
+}): PortfolioPlace[] => {
+  const allowed = new Set(agencyOwnerIds(input.agencyId, input.owners));
+  const ownerName = new Map(input.owners.map((o) => [o.uid, displayName(o)]));
+  const buildingName = new Map(input.buildings.map((b) => [b.id, b.name]));
+  const arrears = new Map(input.arrears.map((a) => [a.propertyId, money(a.amount)]));
+  const places = new Map<string, PortfolioPlace>();
+
+  for (const p of input.properties) {
+    if (!allowed.has(p.landlordId)) continue;
+    const inBuilding = Boolean(p.buildingId && buildingName.has(p.buildingId));
+    const key = inBuilding ? `b:${p.buildingId}` : `u:${p.id}`;
+    let place = places.get(key);
+    if (!place) {
+      place = {
+        id: inBuilding ? p.buildingId! : p.id,
+        kind: inBuilding ? 'building' : 'unit',
+        name: inBuilding ? buildingName.get(p.buildingId!)! : p.unitNumber ? `${p.title} · ${p.unitNumber}` : p.title,
+        location: p.location,
+        landlordId: p.landlordId,
+        landlordName: ownerName.get(p.landlordId) ?? '',
+        isAgency: p.landlordId === input.agencyId,
+        units: 0,
+        occupied: 0,
+        monthlyRent: 0,
+        arrears: 0,
+      };
+      places.set(key, place);
+    }
+    place.units += 1;
+    if (p.status !== 'available') place.occupied += 1;
+    place.monthlyRent = money(place.monthlyRent + money(p.price));
+    place.arrears = money(place.arrears + (arrears.get(p.id) ?? 0));
+  }
+
+  return [...places.values()].sort((a, b) => b.units - a.units || b.monthlyRent - a.monthlyRent || a.name.localeCompare(b.name));
+};
+
+/** Units per property type (residential, commercial, bnb), for the mix chart. */
+export const buildUnitTypeMix = (agencyId: string, owners: AgencyOwnerRow[], properties: Array<Pick<PortfolioPropertyInput, 'landlordId' | 'type'>>) => {
+  const allowed = new Set(agencyOwnerIds(agencyId, owners));
+  const counts = new Map<string, number>();
+  for (const p of properties) if (allowed.has(p.landlordId)) counts.set(p.type, (counts.get(p.type) ?? 0) + 1);
+  return [...counts.entries()].map(([type, units]) => ({type, units})).sort((a, b) => b.units - a.units);
+};
+
+/** The `count` months ending with `month` ("YYYY-MM"), oldest first. */
+export const trailingMonths = (month: string, count: number) => {
+  const [year, mon] = month.split('-').map(Number);
+  return Array.from({length: count}, (_, i) => {
+    const d = new Date(Date.UTC(year, mon - 1 - (count - 1 - i), 1));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  });
+};
+
+/**
+ * Rent billed vs collected per month (by invoice due month), refundable deposits left out
+ * the same way owner statements do. `billed` / `collected` are the caller's deposit-aware
+ * amount functions so this stays in step with shared/billing.ts.
+ */
+export const buildCollectionTrend = <I extends {dueDate: string}>(
+  months: string[],
+  invoices: I[],
+  billed: (invoice: I) => number,
+  collected: (invoice: I) => number,
+) => {
+  const rows = new Map(months.map((m) => [m, {month: m, billed: 0, collected: 0}]));
+  for (const invoice of invoices) {
+    const row = rows.get(String(invoice.dueDate).slice(0, 7));
+    if (!row) continue;
+    row.billed = money(row.billed + billed(invoice));
+    row.collected = money(row.collected + collected(invoice));
+  }
+  return [...rows.values()];
+};
+
 /** A calendar month as [from, to] (inclusive dates). Falls back to the month of `today`. */
 export const statementMonth = (month: unknown, today: string) => {
   const value = typeof month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : today.slice(0, 7);

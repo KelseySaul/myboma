@@ -1206,7 +1206,7 @@ export default function App() {
 
   return (
     <div 
-      className={`db app-shell h-screen h-dvh w-screen overflow-hidden bg-[#F4F3F8] dark:bg-[#0F1016] transition-colors duration-200 flex ${impersonatedProfile ? 'app-shell-impersonating' : ''}`}
+      className={`db app-shell app-shell-viewport w-screen overflow-hidden bg-[#F4F3F8] dark:bg-[#0F1016] transition-colors duration-200 flex ${impersonatedProfile ? 'app-shell-impersonating' : ''}`}
     >
       {/* Desktop Fixed Sidebar — only when logged in */}
       {activeProfile && (
@@ -1268,7 +1268,8 @@ export default function App() {
 
         {/* Independent Scrollable Content Area */}
         <main ref={mainScrollRef} className="app-scroll flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
-          <div className="flex-1 min-w-0 w-full">
+          {/* On phones the last content must stop above the fixed tab bar (60px + gesture-bar inset). */}
+          <div className={`flex-1 min-w-0 w-full ${hasMobileMenu ? 'pb-[calc(60px+var(--sab))] sm:pb-0' : ''}`}>
             {profile && showMobileBackBar && (
               <MobileBackBar
                 className="sm:hidden"

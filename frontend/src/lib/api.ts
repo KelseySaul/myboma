@@ -1349,6 +1349,26 @@ export interface AgencyPortfolio {
     openRepairs: number;
   };
   landlords: AgencyPortfolioLandlord[];
+  /** Buildings (units grouped) and standalone units the agency manages, biggest first. */
+  places?: AgencyPortfolioPlace[];
+  /** Units per property type. */
+  unitTypes?: Array<{type: string; units: number}>;
+  /** Rent billed vs collected for the six months ending with `month`, oldest first. */
+  trend?: Array<{month: string; billed: number; collected: number}>;
+}
+
+export interface AgencyPortfolioPlace {
+  id: string;
+  kind: 'building' | 'unit';
+  name: string;
+  location: string;
+  landlordId: string;
+  landlordName: string;
+  isAgency: boolean;
+  units: number;
+  occupied: number;
+  monthlyRent: number;
+  arrears: number;
 }
 
 export interface AgencyLandlordDetail {

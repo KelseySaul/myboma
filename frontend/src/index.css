@@ -941,6 +941,19 @@ body {
   }
 }
 
+/* ---------- Signed-in shell height ---------- */
+/* Fill the visible screen exactly. 100vh is the toolbar-hidden height on phone browsers, so the
+   shell would overflow the screen and its overflow:hidden would clip the bottom of the page.
+   Declared here (not as h-screen + h-dvh utilities) so 100dvh reliably wins where supported. */
+.app-shell-viewport {
+  height: 100vh;
+}
+@supports (height: 100dvh) {
+  .app-shell-viewport {
+    height: 100dvh;
+  }
+}
+
 /* ---------- Signed-in scroll container ---------- */
 /* Momentum scrolling and no rubber-band hand-off to the page behind. The fixed bars over it
    are solid (no backdrop blur), so the WebView doesn't re-blur them on every scroll frame. */

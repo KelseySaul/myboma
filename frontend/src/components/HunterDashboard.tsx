@@ -364,7 +364,7 @@ export default function HunterDashboard({
   );
 
   return (
-    <div className={`w-full min-w-0 animate-in fade-in duration-300 ${variant === 'embedded' ? 'bg-white pb-4' : 'db pb-24 sm:pb-8'}`}>
+    <div className={`w-full min-w-0 animate-in fade-in duration-300 ${variant === 'embedded' ? 'bg-white pb-4' : 'db pb-6 sm:pb-8'}`}>
       {variant === 'embedded' ? (
         <div className="space-y-3 px-2 sm:px-0">
           <div className="flex flex-wrap items-center justify-between gap-2">

@@ -242,7 +242,7 @@ export default function CaretakerDashboard({ profile, activeTab, setActiveTab }:
   }
 
   return (
-    <div className="w-full min-w-0 px-4 pb-24 pt-6 sm:px-6 sm:pb-10 lg:px-8 animate-in fade-in duration-300">
+    <div className="w-full min-w-0 px-4 pb-6 pt-6 sm:px-6 sm:pb-10 lg:px-8 animate-in fade-in duration-300">
       {error && (
         <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
           Could not load your caretaker workspace. Please refresh.
