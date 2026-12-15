@@ -34,7 +34,7 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from 'sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import ListingVerificationPanel from './admin/ListingVerificationPanel';
+import ListingVerificationPanel, { ListingVerificationSummary } from './admin/ListingVerificationPanel';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from '@/components/ui/input';
@@ -165,6 +165,7 @@ const TAB_TITLES: Record<string, { title: string; description: string }> = {
   revenue: { title: 'Revenue & accounts', description: 'Self-registered vs created users, subscription earnings, receipts, and renewal reminders.' },
   plans: { title: 'Plans & pricing', description: 'Update prepaid prices, unit limits, building limits, and add custom plans for landlords & property managers.' },
   platforms: { title: 'Platforms', description: 'Separate workspaces for agencies and their landlords.' },
+  verification: { title: 'Listing verification', description: 'Check new listings before they appear on the homepage.' },
   audit: { title: 'Activity log', description: 'A record of important actions, newest first.' },
 };
 
@@ -1076,7 +1077,7 @@ export default function AdminDashboard({
     auditLogPage * 15
   );
 
-  const showPlatformFilter = profile.isSuperAdmin && !['revenue', 'plans', 'audit'].includes(activeTab);
+  const showPlatformFilter = profile.isSuperAdmin && !['revenue', 'plans', 'audit', 'verification'].includes(activeTab);
 
   return (
     <div className="db w-full min-w-0 pb-24 sm:pb-12 animate-in fade-in duration-300">
@@ -1886,7 +1887,7 @@ export default function AdminDashboard({
         {/* ── ASSETS TAB ── */}
         {activeTab === 'properties' && (
           <div className="space-y-5 animate-in fade-in duration-300">
-          {profile.isSuperAdmin && <ListingVerificationPanel />}
+          {profile.isSuperAdmin && <ListingVerificationSummary onOpen={() => setActiveTab('verification')} />}
           <Card className="overflow-hidden py-0 gap-0">
             <CardHeader className="border-b border-[#1C2B33]/[0.07] px-4 py-3.5 dark:border-white/[0.07] sm:px-5">
               <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
@@ -2708,6 +2709,13 @@ export default function AdminDashboard({
               </div>
             </CardContent>
           </Card>
+        )}
+
+        {/* ── LISTING VERIFICATION TAB ── */}
+        {activeTab === 'verification' && profile.isSuperAdmin && (
+          <div className="animate-in fade-in duration-300">
+            <ListingVerificationPanel />
+          </div>
         )}
 
         {/* ── AUDIT LOG TAB ── */}

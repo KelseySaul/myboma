@@ -146,6 +146,7 @@ function getRoleNavSections(
               {
                 title: 'Platform governance',
                 items: [
+                  { id: 'verification', label: 'Listing verification' },
                   { id: 'revenue', label: 'Revenue & accounts' },
                   { id: 'plans', label: 'Plans & pricing' },
                   { id: 'platforms', label: 'Platforms' },

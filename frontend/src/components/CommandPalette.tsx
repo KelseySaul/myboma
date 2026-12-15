@@ -95,6 +95,7 @@ export default function CommandPalette({ profile, currentRole, onNavigate, onHel
       );
       if (profile.isSuperAdmin) {
         nav.push(
+          { id: 'verification', label: 'Listing verification', section: 'Administration', keywords: 'listings verify homepage photos approve', icon: Globe, action: go('verification') },
           { id: 'revenue', label: 'Revenue & accounts', section: 'Administration', keywords: 'subscriptions earnings receipts self registered landlords property managers reminders', icon: Wallet, action: go('revenue') },
           { id: 'plans', label: 'Plans & pricing', section: 'Administration', keywords: 'subscription tiers limits pricing', icon: Wallet, action: go('plans') },
           { id: 'platforms', label: 'Platforms', section: 'Administration', keywords: 'agencies workspaces tenants white label', icon: Globe, action: go('platforms') },

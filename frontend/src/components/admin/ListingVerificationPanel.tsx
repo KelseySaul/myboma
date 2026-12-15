@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BadgeCheck, Eye, Loader2, Phone, ShieldAlert } from 'lucide-react';
+import { BadgeCheck, ChevronRight, Eye, Loader2, Phone, ShieldAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import ListingReviewDialog from './ListingReviewDialog';
 import { SectionTabs } from '@/components/ui/section-tabs';
+import { Pagination, usePagination } from '@/components/ui/pagination';
 import { getListingsForVerification, markAllNotificationsRead, setListingVerified, type ListingForVerification } from '../../lib/api';
 import { resolveMediaUrl } from '../../lib/fileUrl';
 
@@ -27,6 +28,7 @@ export default function ListingVerificationPanel() {
     enabled: view === 'verified',
   });
   const active = view === 'pending' ? pending : verified;
+  const { page, pageCount, pageItems, setPage, total, pageSize } = usePagination(active.data ?? [], 10);
 
   // Opening the queue is reading the "new listing to verify" alerts.
   useEffect(() => {
@@ -83,7 +85,7 @@ export default function ListingVerificationPanel() {
           </p>
         ) : (
           <ul className="divide-y divide-zinc-100 dark:divide-white/[0.06]">
-            {active.data.map((listing) => {
+            {pageItems.map((listing) => {
               const phone = listing.contactPhone || listing.landlordPhone;
               return (
                 <li key={listing.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center">
@@ -136,6 +138,14 @@ export default function ListingVerificationPanel() {
             })}
           </ul>
         )}
+        <Pagination
+          page={page}
+          pageCount={pageCount}
+          total={total}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          label={view === 'pending' ? 'listings awaiting verification' : 'verified listings'}
+        />
       </CardContent>
       {reviewing && (
         <ListingReviewDialog
@@ -148,5 +158,29 @@ export default function ListingVerificationPanel() {
         />
       )}
     </Card>
+  );
+}
+
+/** Compact Properties-page pointer to the verification queue, which has its own page. */
+export function ListingVerificationSummary({ onOpen }: { onOpen: () => void }) {
+  const pending = useQuery({ queryKey: ['admin', 'listing-verification', 'pending'], queryFn: () => getListingsForVerification('pending') });
+  const count = pending.data?.length ?? 0;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-zinc-200/80 bg-white px-4 py-3.5 text-left transition-colors hover:bg-zinc-50 dark:border-white/[0.08] dark:bg-[#181922] dark:hover:bg-white/[0.04]"
+    >
+      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white ${count ? 'bg-amber-500' : 'bg-emerald-500'}`}>
+        {count ? <ShieldAlert className="h-4.5 w-4.5" /> : <BadgeCheck className="h-4.5 w-4.5" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-zinc-950 dark:text-white">
+          {pending.isLoading ? 'Listing verification' : count ? `${count} ${count === 1 ? 'listing' : 'listings'} awaiting verification` : 'No listings awaiting verification'}
+        </span>
+        <span className="block truncate text-xs text-zinc-500">Review photos and contacts before listings go on the homepage</span>
+      </span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300 dark:text-zinc-600" />
+    </button>
   );
 }

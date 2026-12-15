@@ -80,7 +80,8 @@ export default function MobileMenuPage({
   onSignOut: () => void;
 }) {
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-5 px-4 pb-8 pt-4">
+    // Bottom padding clears the fixed tab bar (60px + the phone's safe area) so Sign out is never hidden.
+    <div className="mx-auto w-full max-w-2xl space-y-5 px-4 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] pt-4 sm:pb-8">
       <h1 className="text-xl font-bold tracking-tight text-zinc-950 dark:text-white">Menu</h1>
 
       <button

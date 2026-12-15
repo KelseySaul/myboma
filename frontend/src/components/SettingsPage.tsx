@@ -7,6 +7,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronRight,
   CreditCard,
   Download,
   Eye,
@@ -71,13 +72,13 @@ import { useSubscriptionPlans } from '../lib/queries';
 import { getBrandFontOption } from '../../../shared/whitelabel';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { IconTile, type TileTone } from '@/components/ui/icon-tile';
-import { SectionTabs } from '@/components/ui/section-tabs';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import LandlordSubscriptionPay from './LandlordSubscriptionPay';
 import AddUnitsDialog from './AddUnitsDialog';
+import MobileBackBar from './MobileBackBar';
 import PhotoCaptureControl from './PhotoCaptureControl';
 import { tenantConfig } from '../config/tenant';
 import { ACCOUNT_DELETION_GRACE_DAYS } from '../../../shared/accountLifecycle';
@@ -236,7 +237,14 @@ function PasswordInput({
 
 /* Main Settings Workspace ------------------------------------------------ */
 
-export default function SettingsPage({ profile: baseProfile }: { profile: UserProfile }) {
+export default function SettingsPage({
+  profile: baseProfile,
+  onBack,
+}: {
+  profile: UserProfile;
+  /** Phone back button above the section list (back to the Menu page). */
+  onBack?: () => void;
+}) {
   const queryClient = useQueryClient();
   const profile = baseProfile as SettingsProfile;
   const isLandlord = profile.role === 'landlord';
@@ -245,6 +253,8 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
   const showReadOnlyBranding = Boolean(profile.platformId && !profile.isSuperAdmin);
   const [signingOut, setSigningOut] = useState(false);
 
+  const requestedOnOpen = useRef(false);
+  const scrollTopRef = useRef<HTMLDivElement>(null);
   const navItems: Array<{
     id: SettingsSectionId;
     label: string;
@@ -271,17 +281,50 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
   ];
 
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(() => {
+    const fromHistory = window.history.state?.mbSettings as SettingsSectionId | undefined;
+    if (fromHistory && navItems.some((item) => item.id === fromHistory)) return fromHistory;
     try {
       const requested = sessionStorage.getItem('myboma_settings_tab') as SettingsSectionId | null;
       if (requested) {
         sessionStorage.removeItem('myboma_settings_tab');
-        if (navItems.some((item) => item.id === requested)) return requested;
+        if (navItems.some((item) => item.id === requested)) {
+          requestedOnOpen.current = true;
+          return requested;
+        }
       }
     } catch {
       /* ignore */
     }
     return 'profile';
   });
+
+  // Below lg, Settings is a list of sections (like the Menu page) and each section opens as
+  // its own page with a back button. Opening one pushes a history entry, so the phone's back
+  // button returns to the list too.
+  const [sectionOpen, setSectionOpen] = useState(
+    () => Boolean(window.history.state?.mbSettings) || requestedOnOpen.current,
+  );
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => {
+      const section = event.state?.mbSettings as SettingsSectionId | undefined;
+      setSectionOpen(Boolean(section));
+      if (section) setActiveSection(section);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+  const openSection = (id: SettingsSectionId) => {
+    setActiveSection(id);
+    setSectionOpen(true);
+    const state = window.history.state;
+    window.history.pushState({ ...state, mbSettings: id, mbDepth: (state?.mbDepth || 0) + 1 }, '');
+    scrollTopRef.current?.scrollIntoView({ block: 'start' });
+  };
+  const closeSection = () => {
+    if (window.history.state?.mbSettings) window.history.back();
+    else setSectionOpen(false);
+  };
+  const activeItem = navItems.find((item) => item.id === activeSection);
 
   useEffect(() => {
     if (!navItems.some((item) => item.id === activeSection)) {
@@ -322,9 +365,23 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
   const initials = (profile.displayName || profile.email).trim().slice(0, 1).toUpperCase();
 
   return (
-    <div className="db w-full min-w-0 pb-24 animate-in fade-in duration-300 sm:pb-12">
+    <div
+      ref={scrollTopRef}
+      className="db w-full min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] animate-in fade-in duration-300 sm:pb-12"
+    >
+      {/* Phone/tablet back bar: back to the section list, or from the list back to the Menu page */}
+      {sectionOpen ? (
+        <MobileBackBar className="lg:hidden" label="Settings" title={activeItem?.label} onBack={closeSection} />
+      ) : (
+        onBack && <MobileBackBar className="lg:hidden" label="Menu" title="Settings" onBack={onBack} />
+      )}
+
       {/* Clean top workspace header */}
-      <header className="border-b border-[#221844]/[0.08] bg-white px-4 py-5 dark:border-white/[0.08] dark:bg-[#181922] sm:px-6 md:px-8">
+      <header
+        className={`border-b border-[#221844]/[0.08] bg-white px-4 py-5 dark:border-white/[0.08] dark:bg-[#181922] sm:px-6 md:px-8 ${
+          sectionOpen ? 'hidden lg:block' : ''
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight text-[#161426] dark:text-white sm:text-2xl">Settings</h1>
@@ -348,18 +405,60 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
         </div>
       </header>
 
-      {/* Mobile horizontal tab strip */}
-      <div className="bg-white/95 px-4 backdrop-blur dark:bg-[#181922]/95 lg:hidden">
-        <SectionTabs<SettingsSectionId>
-          tabs={navItems.map((item) => ({ id: item.id, label: item.label, icon: item.icon }))}
-          value={activeSection}
-          onChange={setActiveSection}
-          className="-mx-4 px-4"
-        />
-      </div>
+      {/* Phone/tablet section list, grouped like the Menu page */}
+      {!sectionOpen && (
+        <div className="mx-auto w-full max-w-2xl space-y-5 px-4 pt-4 lg:hidden">
+          <div className="flex items-center gap-4 rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-white/[0.08] dark:bg-[#181922]">
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-lg font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
+              {profile.avatarUrl ? (
+                <img src={resolveMediaUrl(profile.avatarUrl)} alt="" className="h-full w-full object-cover" />
+              ) : (
+                initials
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-base font-semibold text-zinc-950 dark:text-white">
+                {profile.displayName || 'Your account'}
+              </span>
+              <span className="block truncate text-sm text-zinc-500">{profile.email}</span>
+              <span className="block truncate text-xs text-zinc-400">{roleLabel}</span>
+            </span>
+          </div>
 
-      {/* Ordered two-pane layout */}
-      <div className="flex w-full flex-col gap-6 px-4 pt-6 sm:px-6 md:px-8 lg:flex-row lg:items-start lg:gap-8">
+          {!actingAsCoManager && (
+            <SettingsListGroup title="Account settings">
+              {navItems.map((item) => (
+                <SettingsListRow
+                  key={item.id}
+                  label={item.label}
+                  description={item.hint}
+                  icon={item.icon}
+                  tone={item.tone}
+                  onClick={() => openSection(item.id)}
+                />
+              ))}
+            </SettingsListGroup>
+          )}
+
+          <SettingsListGroup title="Session">
+            <SettingsListRow
+              label={signingOut ? 'Signing out…' : 'Sign out'}
+              description={profile.email}
+              icon={LogOut}
+              tone="danger"
+              danger
+              onClick={signOut}
+            />
+          </SettingsListGroup>
+        </div>
+      )}
+
+      {/* Ordered two-pane layout (below lg: the open section only) */}
+      <div
+        className={`w-full flex-col gap-6 px-4 pt-4 sm:px-6 md:px-8 lg:flex lg:flex-row lg:items-start lg:gap-8 lg:pt-6 ${
+          sectionOpen || actingAsCoManager ? 'flex' : 'hidden'
+        }`}
+      >
         {/* Sticky Left Navigation Rail (Desktop) */}
         <aside className="hidden w-60 shrink-0 lg:sticky lg:top-6 lg:block">
           <nav aria-label="Settings sections" className="space-y-1">
@@ -423,14 +522,7 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
               </Button>
             </SectionCard>
           ) : (<>
-          {activeSection === 'profile' && (
-            <>
-              <ProfileSection profile={profile} onSaved={refreshProfile} />
-              <div className="lg:hidden">
-                <SignOutCard email={profile.email} signingOut={signingOut} onSignOut={signOut} />
-              </div>
-            </>
-          )}
+          {activeSection === 'profile' && <ProfileSection profile={profile} onSaved={refreshProfile} />}
           {activeSection === 'payouts' && hasSubscriptionPlan && (
             <PayoutSection profile={profile} onSaved={refreshProfile} />
           )}
@@ -452,6 +544,52 @@ export default function SettingsPage({ profile: baseProfile }: { profile: UserPr
         </main>
       </div>
     </div>
+  );
+}
+
+/* Phone section list ------------------------------------------------------ */
+
+function SettingsListGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section>
+      <h2 className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">{title}</h2>
+      <div className="divide-y divide-zinc-100 overflow-hidden rounded-2xl border border-zinc-200/80 bg-white dark:divide-white/[0.06] dark:border-white/[0.08] dark:bg-[#181922]">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function SettingsListRow({
+  label,
+  description,
+  icon,
+  tone,
+  danger = false,
+  onClick,
+}: {
+  label: string;
+  description?: string;
+  icon: typeof User;
+  tone: TileTone;
+  danger?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full cursor-pointer items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
+    >
+      <IconTile icon={icon} tone={tone} size="sm" />
+      <span className="min-w-0 flex-1">
+        <span className={`block truncate text-sm font-medium ${danger ? 'text-rose-600' : 'text-zinc-900 dark:text-zinc-100'}`}>
+          {label}
+        </span>
+        {description && <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{description}</span>}
+      </span>
+      {!danger && <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300 dark:text-zinc-600" />}
+    </button>
   );
 }
 

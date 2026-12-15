@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  BadgeCheck,
   BedDouble,
   Bell,
   Bookmark,
@@ -59,6 +60,7 @@ const NAV_META: Record<string, NavMeta> = {
   plans: { icon: Layers, tone: 'plans', symbol: 'list_alt' },
   platforms: { icon: Globe, tone: 'platforms', symbol: 'grid_view' },
   audit: { icon: ClipboardList, tone: 'audit', symbol: 'list_alt' },
+  verification: { icon: BadgeCheck, tone: 'help', symbol: 'list_alt' },
   settings: { icon: Settings, tone: 'settings', symbol: 'settings' },
   // House-hunter listing filters
   all: HOME,
