@@ -16,6 +16,11 @@ cd "$APP"
 
 as_app() { sudo -u myboma bash -c "set -a; . '$ENV_FILE'; set +a; cd '$APP'; $1"; }
 
+# The website's sign-in buttons open app.myboma.org: make sure Caddy serves it before any
+# release (stops the deploy, with Caddy unchanged, if it can't).
+echo "==> Web hosts"
+bash "$APP/deploy/ensure-app-host.sh"
+
 echo "==> Installing dependencies"
 as_app "npm ci --include=dev --no-audit --no-fund"
 

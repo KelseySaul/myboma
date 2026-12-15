@@ -6,7 +6,14 @@ export const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3002);
 export const HOST = process.env.HOST?.trim() || '0.0.0.0';
 export const isProduction = process.env.NODE_ENV === 'production';
 export const defaultCorsOrigins = 'http://localhost:5173,http://localhost:4173';
-export const officialAppUrl = 'https://myboma.org';
+/** The public website: marketing pages, listings, legal. */
+export const officialSiteUrl = 'https://myboma.org';
+/**
+ * The signed-in app. Its own host so the website and the app can evolve separately; moving it
+ * (e.g. to app.myboma.cloud) is APP_BASE_URL here plus VITE_APP_HOST in the frontend build.
+ */
+export const officialAppUrl = 'https://app.myboma.org';
+export const publicSiteUrl = (process.env.PUBLIC_SITE_URL?.trim() || officialSiteUrl).replace(/\/+$/, '');
 
 // Legacy hostnames (Render preview or earlier custom domain) must never be used in
 // user-facing links, payment callbacks, or stored file URLs in production.
@@ -73,6 +80,10 @@ export const buildDeploymentOrigins = (): string[] => {
     add(entry);
   }
   add(appBaseUrl);
+  // The website and the app share this server: both may sign in and receive payment returns.
+  add(officialAppUrl);
+  add(publicSiteUrl);
+  add(`https://www.${hostnameOf(publicSiteUrl)}`);
   add(process.env.VERCEL_URL);
   add(process.env.VERCEL_BRANCH_URL);
   add(process.env.RENDER_EXTERNAL_URL);
@@ -110,3 +121,16 @@ export const nonSecretConfigStatus = () => ({
   email: isEmailConfigured(),
   sentry: Boolean(process.env.SENTRY_DSN),
 });
+
+function hostnameOf(url: string) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+const SITE_HOSTNAMES = new Set([hostnameOf(publicSiteUrl), `www.${hostnameOf(publicSiteUrl)}`]);
+/** Hostnames that serve the signed-in app (and so must stay out of search results). */
+const APP_HOSTNAMES = new Set([hostnameOf(officialAppUrl), hostnameOf(appBaseUrl)].filter((h) => h && !SITE_HOSTNAMES.has(h)));
+export const isAppHostname = (hostname?: string | null) => Boolean(hostname && APP_HOSTNAMES.has(hostname.toLowerCase()));

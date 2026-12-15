@@ -1,3 +1,4 @@
+import { APP_ORIGIN, appAuthUrl, hostRole } from '../lib/siteHosts';
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import {
@@ -132,20 +133,21 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
       .catch((error: Error) => toast.error(error.message));
   }, []);
 
-  const openLandlordSignup = () => {
-    setAuthIntent({ mode: 'signup', role: 'landlord' });
+  // On the website (myboma.org) signing in and up happens on the app host (lib/siteHosts.ts).
+  const openAuth = (intent: AuthIntent) => {
+    if (hostRole() === 'site') {
+      window.location.assign(appAuthUrl(intent));
+      return;
+    }
+    setAuthIntent(intent);
     setIsAuthOpen(true);
   };
 
-  const openSignIn = () => {
-    setAuthIntent({ mode: 'signin' });
-    setIsAuthOpen(true);
-  };
+  const openLandlordSignup = () => openAuth({ mode: 'signup', role: 'landlord' });
 
-  const openSignUp = () => {
-    setAuthIntent({ mode: 'signup' });
-    setIsAuthOpen(true);
-  };
+  const openSignIn = () => openAuth({ mode: 'signin' });
+
+  const openSignUp = () => openAuth({ mode: 'signup' });
 
   const finishWelcome = (choice: WelcomeChoice) => {
     setShowWelcome(false);
@@ -162,6 +164,10 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
   const scrollToHomes = () => document.getElementById('homes')?.scrollIntoView({ behavior: 'smooth' });
   /** Signs in to the shared read-only demo landlord account and opens its dashboard. */
   const tryDemo = async () => {
+    if (hostRole() === 'site') {
+      window.location.assign(`${APP_ORIGIN}/demo`);
+      return;
+    }
     const pending = toast.loading('Opening the live demo…');
     try {
       await startDemoSession();

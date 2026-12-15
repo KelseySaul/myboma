@@ -10,10 +10,11 @@ import type { PendingLandlordSubscription } from '../../../shared/landlordSubscr
 
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
+import { APP_ORIGIN } from '../lib/siteHosts';
 
 /** Where Pesapal sends the payer back to; the app's web origin on native, since it has no URL. */
 export const subscriptionReturnUrls = () => {
-  const origin = Capacitor.isNativePlatform() ? 'https://myboma.org' : window.location.origin;
+  const origin = Capacitor.isNativePlatform() ? APP_ORIGIN : window.location.origin;
   return {
     successUrl: `${origin}/?subscription_payment=success`,
     cancelUrl: `${origin}/?subscription_payment=cancelled`,

@@ -12,7 +12,7 @@ import {toNodeHandler} from 'better-auth/node';
 import cron from 'node-cron';
 import {auth} from './server/auth.ts';
 import {CLIENT_IP_HEADER, clientIpAddress} from './server/http/rateLimits.ts';
-import {HOST, PORT, deploymentOrigins, isProduction, nonSecretConfigStatus} from './server/http/config.ts';
+import {HOST, PORT, deploymentOrigins, isAppHostname, isProduction, nonSecretConfigStatus} from './server/http/config.ts';
 import {
   apiLimiter,
   authLimiter,
@@ -283,6 +283,12 @@ if (process.env.VERCEL !== '1') {
     spaShell = readFileSync(path.join(distPath, 'index.html'), 'utf8');
     return spaShell;
   };
+  // The app's host is kept out of search engines entirely; the website keeps public/robots.txt.
+  app.get('/robots.txt', (req, res, next) => {
+    if (!isAppHostname(req.hostname)) return next();
+    res.type('text/plain').setHeader('Cache-Control', 'public, max-age=3600');
+    res.send('User-agent: *\nDisallow: /\n');
+  });
   app.use(
     express.static(distPath, {
       // index.html is served by the fallback below so it gets per-route meta tags.
@@ -307,7 +313,7 @@ if (process.env.VERCEL !== '1') {
     // The SPA shell must always revalidate so a new deploy's asset hashes are picked up.
     res.setHeader('Cache-Control', 'no-cache');
     try {
-      res.type('html').send(renderSpaShell(readSpaShell(), req.path));
+      res.type('html').send(renderSpaShell(readSpaShell(), req.path, {appHost: isAppHostname(req.hostname)}));
     } catch {
       res.sendFile(path.join(distPath, 'index.html'));
     }

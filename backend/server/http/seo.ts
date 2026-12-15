@@ -29,10 +29,12 @@ const setMeta = (html: string, attr: 'name' | 'property', key: string, content: 
 /** The first-paint homepage hero only belongs on `/`; other paths start blank until the app renders them. */
 const HOME_SHELL = /<!--home-shell-->[\s\S]*?<!--\/home-shell-->/g;
 
-export const renderSpaShell = (rawTemplate: string, pathname: string) => {
+export const renderSpaShell = (rawTemplate: string, pathname: string, options: {appHost?: boolean} = {}) => {
   const path = normalizePath(pathname);
-  const template = path === '/' ? rawTemplate : rawTemplate.replace(HOME_SHELL, '');
-  const page = PUBLIC_PAGES[path];
+  // The app's own host never shows the marketing hero and is never indexed: the website
+  // (myboma.org) is the one place search engines should find these pages.
+  const template = path === '/' && !options.appHost ? rawTemplate : rawTemplate.replace(HOME_SHELL, '');
+  const page = options.appHost ? undefined : PUBLIC_PAGES[path];
   if (!page) {
     return template.replace('</title>', '</title>\n    <meta name="robots" content="noindex, follow" />');
   }
