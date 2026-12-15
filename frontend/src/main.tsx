@@ -16,6 +16,18 @@ if (Capacitor.isNativePlatform()) {
   void import('@capgo/capacitor-updater')
     .then(({ CapacitorUpdater }) => CapacitorUpdater.notifyAppReady())
     .catch(() => undefined); /* ignore updater init issues so they never block startup */
+
+  // Android back button: step back through in-app pages (each one is a history entry), and
+  // only leave the app from the first page. Without a listener Android closes the app outright.
+  void import('@capacitor/app')
+    .then(({ App: NativeApp }) =>
+      NativeApp.addListener('backButton', ({ canGoBack }) => {
+        if (canGoBack && window.history.state?.mbDepth > 0) window.history.back();
+        else if (canGoBack && !window.history.state?.mbTab) window.history.back();
+        else void NativeApp.minimizeApp();
+      }),
+    )
+    .catch(() => undefined);
 }
 
 // An earlier build registered a PWA service worker (sw.ts) that keeps serving stale assets

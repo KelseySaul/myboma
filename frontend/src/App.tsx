@@ -50,6 +50,7 @@ import { logAudit } from './lib/audit';
 import { RefreshCw, Settings, TriangleAlert } from 'lucide-react';
 import { MobileTabBar } from './components/MobileNav';
 import MobileMenuPage, { type MobileMenuSection } from './components/MobileMenuPage';
+import MobileBackBar, { goBack } from './components/MobileBackBar';
 import { Toaster, toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -624,6 +625,30 @@ export default function App() {
   const isAgencyManagerProfile = Boolean(
     activeProfile && activeProfile.role === 'admin' && !activeProfile.isAdmin && !activeProfile.isSuperAdmin,
   );
+  // Each in-app page change becomes a history entry, so the browser and Android back
+  // buttons return to the previous page instead of leaving the app. The first page of a
+  // session replaces the current entry; `mbDepth` counts the pages pushed on top of it.
+  const signedIn = Boolean(activeProfile);
+  const mainScrollRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!signedIn) return;
+    const state = window.history.state;
+    if (typeof state?.mbTab !== 'string') {
+      window.history.replaceState({ ...state, mbTab: activeTab, mbDepth: 0 }, '');
+    } else if (state.mbTab !== activeTab) {
+      window.history.pushState({ mbTab: activeTab, mbDepth: (state.mbDepth || 0) + 1 }, '');
+    }
+    mainScrollRef.current?.scrollTo({ top: 0 });
+  }, [activeTab, signedIn]);
+  useEffect(() => {
+    if (!signedIn) return;
+    const onPopState = (event: PopStateEvent) => {
+      if (typeof event.state?.mbTab === 'string') setActiveTab(event.state.mbTab);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [signedIn]);
+
   const landlordNeedsSubscription = Boolean(
     activeProfile &&
       !impersonatedProfile &&
@@ -687,6 +712,7 @@ export default function App() {
                 {
                   title: 'Platform governance',
                   items: [
+                    { id: 'verification', label: 'Listing verification', description: 'New listings to check' },
                     { id: 'revenue', label: 'Revenue & accounts', description: 'Subscriptions and earnings' },
                     { id: 'plans', label: 'Plans & pricing', description: 'Subscription plans' },
                     { id: 'platforms', label: 'Platforms', description: 'White-label clients' },
@@ -714,6 +740,51 @@ export default function App() {
             },
           ]
         : [];
+
+  // Phone bottom tabs per role. Any other page is opened from the Menu (or a dashboard
+  // shortcut) and gets a back bar on phones.
+  const mobileTabs: { id: string; label: string }[] =
+    currentRole === 'admin'
+      ? [
+          { id: 'dashboard', label: 'Home' },
+          { id: 'registered', label: 'Users' },
+          { id: 'pending', label: 'Pending' },
+          { id: 'properties', label: 'Properties' },
+        ]
+      : currentRole === 'landlord'
+        ? [
+            { id: 'dashboard', label: 'Home' },
+            { id: 'properties', label: 'Properties' },
+            { id: 'finances', label: 'Payments' },
+            { id: 'tenants', label: 'Tenants' },
+          ]
+        : currentRole === 'tenant'
+          ? [
+              { id: 'dashboard', label: 'Home' },
+              { id: 'finances', label: 'Payments' },
+              { id: 'maintenance', label: 'Repairs' },
+              { id: 'notices', label: 'Notices' },
+              { id: 'settings', label: 'Settings' },
+            ]
+          : currentRole === 'caretaker'
+            ? [
+                { id: 'dashboard', label: 'Home' },
+                { id: 'repairs', label: 'Repairs' },
+                { id: 'reports', label: 'Reports' },
+                { id: 'meters', label: 'Meters' },
+                { id: 'automations', label: 'Alerts' },
+              ]
+            : [];
+  const hasMobileMenu = currentRole === 'admin' || currentRole === 'landlord';
+  const mobileBackTarget = hasMobileMenu ? 'menu' : 'dashboard';
+  const showMobileBackBar =
+    mobileTabs.length > 0 &&
+    Boolean(activeTab) &&
+    activeTab !== 'menu' &&
+    activeTab !== 'settings' &&
+    !mobileTabs.some((tab) => tab.id === activeTab);
+  const mobilePageTitle =
+    mobileMenuSections.flatMap((section) => section.items).find((item) => item.id === activeTab)?.label;
 
   if (switchingAccountEmail) {
     return (
@@ -1129,24 +1200,10 @@ export default function App() {
           </div>
         )}
 
-        {/* Compact Mobile Top Header (sm:hidden): restores AccountMenu, View-As, Settings & Sign Out for all roles including House Hunters */}
+        {/* Phones have no top bar: just the profile pill, floating at the top right over the page */}
         {activeProfile && (
-          <header className="sm:hidden shrink-0 z-30 flex h-13 items-center justify-between gap-3 border-b border-zinc-200/80 bg-white/95 px-4 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
-            <button
-              type="button"
-              onClick={() => setActiveTab(currentRole === 'hunter' ? 'all' : 'dashboard')}
-              className="flex min-w-0 items-center gap-2 text-left"
-            >
-              <img
-                src={activeBrand?.brandLogoUrl ? resolveMediaUrl(activeBrand.brandLogoUrl) : tenantConfig.logoUrl}
-                alt=""
-                className="h-7 w-7 shrink-0 rounded-lg object-contain"
-              />
-              <span className="truncate text-sm font-bold tracking-tight text-zinc-950 dark:text-white">
-                {activeBrand?.name || tenantConfig.appName}
-              </span>
-            </button>
-            <div className="flex items-center gap-1.5">
+          <div className="pointer-events-none relative z-30 h-0 shrink-0 sm:hidden">
+            <div className="pointer-events-auto absolute right-3 top-1">
               <AccountMenu
                 profile={activeProfile}
                 activeView={activeView}
@@ -1158,9 +1215,9 @@ export default function App() {
                   <button
                     type="button"
                     aria-label="Open account menu"
-                    className="relative flex h-9 items-center gap-2 rounded-full border border-zinc-200 bg-zinc-50 pl-1 pr-2.5 text-xs font-semibold text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                    className="relative flex h-10 items-center gap-2 rounded-full border border-zinc-200/80 bg-white/90 pl-1 pr-3 text-xs font-semibold text-zinc-800 shadow-[0_4px_16px_rgba(15,23,42,0.10)] backdrop-blur-md dark:border-white/[0.1] dark:bg-[#181922]/90 dark:text-zinc-100"
                   >
-                    <span className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-[11px] font-bold text-white dark:bg-zinc-100 dark:text-zinc-950">
+                    <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-[11px] font-bold text-white dark:bg-zinc-100 dark:text-zinc-950">
                       {activeProfile.avatarUrl ? (
                         <img src={resolveMediaUrl(activeProfile.avatarUrl)} alt="" className="h-full w-full object-cover" />
                       ) : (
@@ -1175,12 +1232,20 @@ export default function App() {
                 }
               />
             </div>
-          </header>
+          </div>
         )}
         
         {/* Independent Scrollable Content Area */}
-        <main className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
+        <main ref={mainScrollRef} className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
           <div className="flex-1 min-w-0 w-full">
+            {profile && showMobileBackBar && (
+              <MobileBackBar
+                className="sm:hidden"
+                label={hasMobileMenu ? 'Menu' : 'Home'}
+                title={mobilePageTitle}
+                onBack={() => goBack(() => setActiveTab(mobileBackTarget))}
+              />
+            )}
             {error ? (
               <div className="flex flex-col items-center justify-center py-20 text-center space-y-4">
                 <div className="h-14 w-14 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200/80 flex items-center justify-center">
@@ -1210,7 +1275,12 @@ export default function App() {
             ) : (
               <Suspense fallback={<DashboardFallback />}>
                 {/* Settings page — rendered for all roles when activeTab === 'settings' */}
-                {activeTab === 'settings' && <SettingsPage profile={activeProfile!} />}
+                {activeTab === 'settings' && (
+                  <SettingsPage
+                    profile={activeProfile!}
+                    onBack={hasMobileMenu ? () => goBack(() => setActiveTab('menu')) : undefined}
+                  />
+                )}
 
                 {activeTab === 'menu' && (
                   <MobileMenuPage
@@ -1226,10 +1296,7 @@ export default function App() {
                     }
                     sections={mobileMenuSections}
                     unreadCount={typeof liveUnreadCount === 'number' ? liveUnreadCount : 0}
-                    onOpen={(id) => {
-                      setActiveTab(id);
-                      window.scrollTo({ top: 0 });
-                    }}
+                    onOpen={setActiveTab}
                     onTour={() => {
                       setActiveTab('dashboard');
                       setShowOnboarding(true);
@@ -1324,28 +1391,11 @@ export default function App() {
           role={currentRole}
           activeId={activeTab || 'dashboard'}
           onSelect={setActiveTab}
-          tabs={
-            currentRole === 'admin'
-              ? [
-                  { id: 'dashboard', label: 'Home' },
-                  { id: 'registered', label: 'Users' },
-                  { id: 'pending', label: 'Pending' },
-                  { id: 'properties', label: 'Properties' },
-                ]
-              : [
-                  { id: 'dashboard', label: 'Home' },
-                  { id: 'properties', label: 'Properties' },
-                  { id: 'finances', label: 'Payments' },
-                  { id: 'tenants', label: 'Tenants' },
-                ]
-          }
+          tabs={mobileTabs}
           menu={{
             // Anything that is not a bottom tab is reached from the Menu page.
             active: ['menu', 'settings', ...mobileMenuSections.flatMap((s) => s.items.map((i) => i.id))].includes(activeTab),
-            onOpen: () => {
-              setActiveTab('menu');
-              window.scrollTo({ top: 0 });
-            },
+            onOpen: () => setActiveTab('menu'),
           }}
         />
       )}
@@ -1356,13 +1406,7 @@ export default function App() {
           activeId={activeTab || 'dashboard'}
           onSelect={setActiveTab}
           dotIds={typeof liveUnreadCount === 'number' && liveUnreadCount > 0 ? ['notices'] : []}
-          tabs={[
-            { id: 'dashboard', label: 'Home' },
-            { id: 'finances', label: 'Payments' },
-            { id: 'maintenance', label: 'Repairs' },
-            { id: 'notices', label: 'Notices' },
-            { id: 'settings', label: 'Settings' },
-          ]}
+          tabs={mobileTabs}
         />
       )}
 
@@ -1372,13 +1416,7 @@ export default function App() {
           activeId={activeTab || 'dashboard'}
           onSelect={setActiveTab}
           dotIds={typeof liveUnreadCount === 'number' && liveUnreadCount > 0 ? ['automations'] : []}
-          tabs={[
-            { id: 'dashboard', label: 'Home' },
-            { id: 'repairs', label: 'Repairs' },
-            { id: 'reports', label: 'Reports' },
-            { id: 'meters', label: 'Meters' },
-            { id: 'automations', label: 'Alerts' },
-          ]}
+          tabs={mobileTabs}
         />
       )}
 
