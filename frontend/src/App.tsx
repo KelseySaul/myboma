@@ -466,7 +466,8 @@ export default function App() {
   // admin) — replaces the old Supabase Realtime `profile-changes-*` channel.
   const { data: sessionData } = useSessionProfile(user?.id);
   /** Set while this person works in a landlord's account as their co-manager. */
-  const coManager = (sessionData as { coManager?: { displayName?: string | null; email: string } | null } | undefined)?.coManager ?? null;
+  const coManager =
+    (sessionData as { coManager?: { displayName?: string | null; email: string; access?: 'full' | 'staff' } | null } | undefined)?.coManager ?? null;
 
   // Co-manager invitation links (/?co_manager_invite=<token>): accept once signed in with the
   // invited email, then open the owner's workspace.
@@ -475,8 +476,11 @@ export default function App() {
     const INVITE_KEY = 'myboma_co_manager_invite';
     const url = new URL(window.location.href);
     const fromUrl = url.searchParams.get('co_manager_invite');
+    // Set by the server when the invited email has no MyBoma login yet.
+    const inviteEmail = url.searchParams.get('invite_email');
+    const isNewAccount = url.searchParams.get('new_account') === '1';
     if (fromUrl) {
-      url.searchParams.delete('co_manager_invite');
+      for (const key of ['co_manager_invite', 'invite_email', 'new_account']) url.searchParams.delete(key);
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       try { window.sessionStorage.setItem(INVITE_KEY, fromUrl); } catch { /* storage unavailable */ }
     }
@@ -487,8 +491,22 @@ export default function App() {
     if (!token) return;
     if (!user) {
       if (fromUrl) {
-        toast.info('Sign in (or create a free account) with the email address the invitation was sent to.');
-        setPublicAuthIntent({ mode: 'signin' });
+        // New team members create a plain login (no plan to pay for); they then work in the
+        // owner's workspace. People with an account just sign in.
+        setPublicAuthIntent(
+          isNewAccount
+            ? {
+                mode: 'signup',
+                role: 'hunter',
+                emailHint: inviteEmail ?? undefined,
+                notice: 'Create your free login to join the team. Use the email address the invitation was sent to.',
+              }
+            : {
+                mode: 'signin',
+                emailHint: inviteEmail ?? undefined,
+                notice: 'Sign in with the email address the invitation was sent to, to join the team.',
+              },
+        );
         setIsAuthOpen(true);
       }
       return;
@@ -496,7 +514,9 @@ export default function App() {
     try { window.sessionStorage.removeItem(INVITE_KEY); } catch { /* storage unavailable */ }
     acceptCoManagerInvite(token)
       .then((result) => {
-        toast.success(`You can now manage ${result.ownerName}'s account.`);
+        toast.success(
+          result.access === 'staff' ? `Welcome to ${result.ownerName}'s team.` : `You can now manage ${result.ownerName}'s account.`,
+        );
         setActingAs(result.ownerId);
         window.location.assign('/');
       })

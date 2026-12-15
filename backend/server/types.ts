@@ -17,6 +17,8 @@ export interface AuthenticatedRequest extends Request {
   impersonator?: UserProfileRecord;
   /** Set when a co-manager acts as the owner (req.profile is then the owner). */
   coManager?: UserProfileRecord;
+  /** The co-manager's access level in the owner's account (server/staffAccess.ts). */
+  coManagerAccess?: 'full' | 'staff';
   validatedBody?: unknown;
 }
 

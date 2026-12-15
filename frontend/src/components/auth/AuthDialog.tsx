@@ -153,6 +153,11 @@ export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogPro
     const savedMethod = getLastAuthMethod();
     const hints = getLastAuthHints();
     setLastAuthMethodState(savedMethod);
+    if (intent.mode === 'signup' && intent.emailHint) {
+      // e.g. a team invite: the account must use the invited address.
+      setMethod('email');
+      setEmail(intent.emailHint.trim().toLowerCase());
+    }
     if (intent.mode === 'signin') {
       if (intent.emailHint) {
         setMethod('email');
@@ -522,7 +527,7 @@ export default function AuthDialog({ open, onOpenChange, intent }: AuthDialogPro
                 {isSignup ? 'Sign up with email or Google.' : 'Welcome back. Sign in with email or Google.'}
               </DialogDescription>
 
-              {intent.notice && !isSignup && (
+              {intent.notice && (
                 <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50 px-3.5 py-2.5 text-xs font-medium text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200">
                   {intent.notice}
                 </div>

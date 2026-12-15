@@ -32,7 +32,7 @@ export default function AccountModeBanner({
 }: {
   isDemo: boolean;
   ownerName: string;
-  coManager: { displayName?: string | null; email: string } | null;
+  coManager: { displayName?: string | null; email: string; access?: 'full' | 'staff' } | null;
 }) {
   const [accounts, setAccounts] = useState<CoManagedAccount[]>([]);
   useEffect(() => {
@@ -79,7 +79,13 @@ export default function AccountModeBanner({
       <div className={`${bar} bg-zinc-950 text-white`} style={{ paddingTop: 'max(0.5rem, var(--sat))' }}>
         <span className="flex min-w-0 items-center gap-2 font-medium">
           <Users className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">You're managing <strong>{ownerName}</strong>'s account</span>
+          <span className="truncate">
+            {coManager.access === 'staff' ? (
+              <>Working in <strong>{ownerName}</strong>'s account · Staff access</>
+            ) : (
+              <>You're managing <strong>{ownerName}</strong>'s account</>
+            )}
+          </span>
         </span>
         <Button type="button" variant="outline" size="sm" onClick={() => switchTo(null)}>
           <ArrowLeftRight />

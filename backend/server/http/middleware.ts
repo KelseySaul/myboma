@@ -1,3 +1,4 @@
+import {staffRestriction} from '../staffAccess.ts';
 import * as Sentry from '@sentry/node';
 import {isRlsEnabled} from '../../db/requestContext.ts';
 import {runInRlsScope} from '../../db/rlsScope.ts';
@@ -245,7 +246,7 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
         eq(schema.coManagers.memberId, profile.uid),
         eq(schema.coManagers.status, 'active'),
       ),
-      columns: {id: true},
+      columns: {id: true, access: true},
     });
     if (!grant) {
       res.status(403).json({error: 'You no longer have access to this account.', code: 'co_manager_revoked'});
@@ -255,6 +256,13 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
       res.status(403).json({error: 'Only the account owner can change this.'});
       return;
     }
+    const access = grant.access === 'staff' ? 'staff' : 'full';
+    const restriction = staffRestriction(access, req.method, req.path, req.body);
+    if (restriction) {
+      res.status(403).json({error: restriction, code: 'staff_restricted'});
+      return;
+    }
+    req.coManagerAccess = access;
     const owner = await db.query.users.findFirst({where: eq(schema.users.uid, actAsUid)});
     if (!owner || owner.status === 'suspended' || owner.deletionScheduledFor) {
       res.status(403).json({error: 'This account is not available.'});

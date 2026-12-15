@@ -184,24 +184,29 @@ export const startDemoSession = async () => {
   setActingAs(null);
 };
 
+/** 'staff' = day-to-day work only (backend/server/staffAccess.ts); 'full' = everything. */
+export type CoManagerAccess = 'full' | 'staff';
 export type CoManager = {
   id: string;
   email: string;
   displayName: string | null;
   memberName: string | null;
   status: 'pending' | 'active';
+  access: CoManagerAccess;
   createdAt: string;
   acceptedAt: string | null;
 };
 export type CoManagedAccount = {ownerId: string; displayName: string | null; email: string; role: string};
 
 export const listCoManagers = () => bffRequest<CoManager[]>('/landlord/co-managers');
-export const inviteCoManager = (body: {email: string; displayName?: string}) =>
-  bffRequest<{id: string; email: string; status: string}>('/landlord/co-managers', {method: 'POST', body});
+export const inviteCoManager = (body: {email: string; displayName?: string; access: CoManagerAccess}) =>
+  bffRequest<{id: string; email: string; status: string; access: CoManagerAccess}>('/landlord/co-managers', {method: 'POST', body});
+export const updateCoManagerAccess = (id: string, access: CoManagerAccess) =>
+  bffRequest<{id: string; access: CoManagerAccess}>(`/landlord/co-managers/${id}`, {method: 'PATCH', body: {access}});
 export const removeCoManager = (id: string) =>
   bffRequest<{ok: true}>(`/landlord/co-managers/${id}`, {method: 'DELETE'});
 export const acceptCoManagerInvite = (token: string) =>
-  bffRequest<{ownerId: string; ownerName: string}>('/co-managers/accept', {method: 'POST', body: {token}});
+  bffRequest<{ownerId: string; ownerName: string; access?: CoManagerAccess}>('/co-managers/accept', {method: 'POST', body: {token}});
 export const listCoManagedAccounts = () => bffRequest<CoManagedAccount[]>('/co-managers/accounts');
 
 /** Super admin: plan, payment and limits for an existing landlord / property manager. */

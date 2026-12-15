@@ -38,7 +38,9 @@ import {
   listCoManagers,
   removeCoManager,
   setActingAs,
+  updateCoManagerAccess,
   type CoManager,
+  type CoManagerAccess,
   getMyMpesaStk,
   getPlatformBranding,
   removeMyMpesaStk,
@@ -279,7 +281,7 @@ export default function SettingsPage({
           { id: 'payouts' as const, label: 'Rent collection', hint: 'M-Pesa, bank & online', icon: Wallet, tone: 'payments' as const },
           { id: 'billing' as const, label: 'Plan & billing', hint: 'Subscription & receipts', icon: CreditCard, tone: 'plans' as const },
           ...(!profile.isDemo
-            ? [{ id: 'team' as const, label: 'Co-managers', hint: 'People who help you manage', icon: UsersRound, tone: 'tenants' as const }]
+            ? [{ id: 'team' as const, label: 'Team', hint: 'Staff and co-managers', icon: UsersRound, tone: 'tenants' as const }]
             : []),
         ]
       : []),
@@ -1439,10 +1441,21 @@ function MpesaStkCard({
 
 /* Co-managers ------------------------------------------------------------- */
 
+const ACCESS_LEVELS: { id: CoManagerAccess; label: string; hint: string }[] = [
+  { id: 'staff', label: 'Staff', hint: 'Day-to-day work only' },
+  { id: 'full', label: 'Full access', hint: 'Everything except your profile, plan and team' },
+];
+
+/**
+ * The people who work in this account with their own login: staff (an agency employee, say),
+ * who do the day-to-day work, or co-managers with full access. Staff limits are enforced by
+ * the server (backend/server/staffAccess.ts); this only explains them.
+ */
 function CoManagersSection() {
   const [rows, setRows] = useState<CoManager[] | null>(null);
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
+  const [access, setAccess] = useState<CoManagerAccess>('staff');
   const [busy, setBusy] = useState(false);
   const load = () => listCoManagers().then(setRows).catch(() => setRows([]));
   useEffect(() => {
@@ -1453,7 +1466,7 @@ function CoManagersSection() {
     if (!email.trim()) return;
     setBusy(true);
     try {
-      await inviteCoManager({ email: email.trim(), displayName: name.trim() || undefined });
+      await inviteCoManager({ email: email.trim(), displayName: name.trim() || undefined, access });
       toast.success(`Invitation sent to ${email.trim()}.`);
       setEmail('');
       setName('');
@@ -1465,48 +1478,117 @@ function CoManagersSection() {
     }
   };
 
+  const changeAccess = async (row: CoManager, next: CoManagerAccess) => {
+    try {
+      await updateCoManagerAccess(row.id, next);
+      toast.success(`${row.memberName || row.displayName || row.email} now has ${next === 'staff' ? 'staff' : 'full'} access.`);
+      await load();
+    } catch (error: any) {
+      toast.error(error.message || 'Could not change their access.');
+    }
+  };
+
   const remove = async (row: CoManager) => {
     if (!window.confirm(`Remove ${row.memberName || row.displayName || row.email}? They lose access immediately.`)) return;
     try {
       await removeCoManager(row.id);
-      toast.success('Co-manager removed.');
+      toast.success('Removed from your team.');
       await load();
     } catch (error: any) {
-      toast.error(error.message || 'Could not remove this co-manager.');
+      toast.error(error.message || 'Could not remove this person.');
     }
   };
 
   return (
     <SectionCard
-      title="Co-managers"
-      description="Let someone you trust, like your spouse or a family member, manage your properties, tenants, rent and repairs with their own login."
+      title="Team"
+      description="Give employees and people you trust their own login to work in your account. Change their access or remove them at any time."
     >
-      <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-        <Input type="email" placeholder="Their email address" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Co-manager email" />
-        <Input placeholder="Their name (optional)" value={name} onChange={(e) => setName(e.target.value)} aria-label="Co-manager name" />
-        <Button onClick={() => void invite()} disabled={busy || !email.trim()}>
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Send invite'}
-        </Button>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Input type="email" placeholder="Their email address" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Team member email" />
+        <Input placeholder="Their name (optional)" value={name} onChange={(e) => setName(e.target.value)} aria-label="Team member name" />
       </div>
+      <div role="radiogroup" aria-label="Access level" className="grid gap-2 sm:grid-cols-2">
+        {ACCESS_LEVELS.map((level) => (
+          <button
+            key={level.id}
+            type="button"
+            role="radio"
+            aria-checked={access === level.id}
+            onClick={() => setAccess(level.id)}
+            className={`cursor-pointer rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+              access === level.id
+                ? 'border-[#5B21B6] bg-violet-50 dark:border-violet-400 dark:bg-violet-500/10'
+                : 'border-zinc-200 bg-white hover:bg-zinc-50 dark:border-zinc-800 dark:bg-transparent dark:hover:bg-white/[0.03]'
+            }`}
+          >
+            <span className={`block text-sm font-semibold ${access === level.id ? 'text-[#5B21B6] dark:text-violet-300' : 'text-zinc-900 dark:text-zinc-100'}`}>
+              {level.label}
+            </span>
+            <span className="block text-xs text-zinc-500">{level.hint}</span>
+          </button>
+        ))}
+      </div>
+      <div className="rounded-xl bg-zinc-50 px-3.5 py-3 text-xs leading-5 text-zinc-600 dark:bg-white/[0.03] dark:text-zinc-400">
+        {access === 'staff' ? (
+          <>
+            <p>
+              <span className="font-semibold text-zinc-900 dark:text-zinc-100">Staff can</span> add and edit properties, assign and invite
+              tenants, record and match payments, log expenses and meter readings, handle repairs and send reminders.
+            </p>
+            <p className="mt-1">
+              <span className="font-semibold text-zinc-900 dark:text-zinc-100">Staff can&apos;t</span> delete anything, change rent, lease
+              terms, billing or management fees, pay out owners, refund deposits, or add landlords and caretakers.
+            </p>
+          </>
+        ) : (
+          <p>
+            Full access can do everything with your properties, tenants, rent and repairs, including deleting. Like staff, they can&apos;t
+            see or change your profile, payout details, plan, password or team.
+          </p>
+        )}
+      </div>
+      <Button className="w-full sm:w-auto" onClick={() => void invite()} disabled={busy || !email.trim()}>
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Send invite'}
+      </Button>
       <p className="text-xs leading-5 text-zinc-500">
-        They sign in with this email and accept the invite. They can't see or change your profile, payout details, plan or
-        password, and you can remove them at any time.
+        They get an email to sign in, or to create a free login if they don&apos;t have one, and go straight to your workspace.
       </p>
       {rows && rows.length > 0 && (
         <ul className="divide-y divide-zinc-200 rounded-2xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
           {rows.map((row) => (
-            <li key={row.id} className="flex items-center justify-between gap-3 px-4 py-3">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  {row.memberName || row.displayName || row.email}
+            <li key={row.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="flex min-w-0 items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  <span className="truncate">{row.memberName || row.displayName || row.email}</span>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                      row.access === 'staff'
+                        ? 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
+                        : 'bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300'
+                    }`}
+                  >
+                    {row.access === 'staff' ? 'Staff' : 'Full access'}
+                  </span>
                 </p>
                 <p className="truncate text-xs text-zinc-500">
-                  {row.email} · {row.status === 'active' ? 'Can manage your account' : 'Invitation sent'}
+                  {row.email} · {row.status === 'active' ? 'Active' : 'Invitation sent'}
                 </p>
               </div>
-              <Button variant="outline" size="sm" onClick={() => void remove(row)}>
-                {row.status === 'active' ? 'Remove' : 'Cancel'}
-              </Button>
+              <div className="flex shrink-0 items-center gap-2">
+                <select
+                  aria-label={`Access for ${row.email}`}
+                  className="h-8 rounded-lg border border-zinc-200 bg-white px-2 text-xs font-medium dark:border-zinc-700 dark:bg-zinc-900"
+                  value={row.access}
+                  onChange={(e) => void changeAccess(row, e.target.value as CoManagerAccess)}
+                >
+                  <option value="staff">Staff</option>
+                  <option value="full">Full access</option>
+                </select>
+                <Button variant="outline" size="sm" onClick={() => void remove(row)}>
+                  {row.status === 'active' ? 'Remove' : 'Cancel'}
+                </Button>
+              </div>
             </li>
           ))}
         </ul>
