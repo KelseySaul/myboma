@@ -97,6 +97,8 @@ export interface UserProfile {
   extraUnits?: number;
   /** Super Admin: never pays; custom limits (null = plan default, 0 = unlimited). */
   complimentary?: boolean;
+  /** Super admin free trial: the plan is free until this moment, then the account pauses. */
+  trialEndsAt?: string | null;
   customUnitLimit?: number | null;
   customBuildingLimit?: number | null;
   /** The shared read-only demo account. */
@@ -662,6 +664,9 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [signedIn]);
 
+  // A super admin's free trial that has run out: the upgrade screen says so.
+  const trialEndedAt =
+    activeProfile?.trialEndsAt && new Date(activeProfile.trialEndsAt).getTime() <= Date.now() ? activeProfile.trialEndsAt : null;
   const landlordNeedsSubscription = Boolean(
     activeProfile &&
       !impersonatedProfile &&
@@ -1196,6 +1201,7 @@ export default function App() {
           <LandlordSubscriptionGate
             email={activeProfile.email}
             phone={activeProfile.phone}
+            trialEndedAt={trialEndedAt}
             onActivated={refreshProfile}
           />
         </Suspense>
@@ -1364,6 +1370,7 @@ export default function App() {
                       <LandlordSubscriptionGate
                         email={activeProfile!.email}
                         phone={activeProfile!.phone}
+                        trialEndedAt={trialEndedAt}
                         onActivated={refreshProfile}
                       />
                     )}

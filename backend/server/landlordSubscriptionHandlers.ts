@@ -28,8 +28,10 @@ import {
   type SubscriptionTier,
 } from '../../shared/landlordSubscription.ts';
 import {getSubscriptionPlanById} from './services/subscriptionPlans.ts';
+import {classifyTrialReminderMilestone} from '../../shared/freeTrial.ts';
 import {
   buildSubscriptionReminderContent,
+  buildTrialReminderContent,
   classifySubscriptionReminderMilestone,
   formatSubscriptionPlanLabel,
   subscriberAccountType,
@@ -175,6 +177,8 @@ export const activateLandlordSubscription = async (
         subscriptionPlan: encodeSubscriptionPlan(input.tier, input.billing),
         subscriptionStatus: 'active',
         subscriptionExpiresAt: periodEnd,
+        // A paid plan ends any free trial.
+        trialEndsAt: null,
         // Plans without a unit limit have nothing to add units to.
         extraUnits: dbPlan && dbPlan.maxListings === null ? 0 : extraUnits,
       })
@@ -367,6 +371,7 @@ export const activateFreeLandlordPlan = async (landlordId: string, payout: RentP
       subscriptionPlan: FREE_PLAN,
       subscriptionStatus: 'active',
       subscriptionExpiresAt: null,
+      trialEndsAt: null,
       rentPayoutMethod: payout.rentPayoutMethod,
       cashPayoutNotes: payout.cashPayoutNotes?.trim() || null,
       mpesaSettlementPhone: payout.rentPayoutMethod === 'mpesa' ? (payout.mpesaSettlementPhone?.trim() ?? null) : null,
@@ -661,6 +666,7 @@ export const processAutomatedSubscriptionReminders = async (deps: SubscriptionAc
       subscriptionPlan: schema.users.subscriptionPlan,
       subscriptionStatus: schema.users.subscriptionStatus,
       subscriptionExpiresAt: schema.users.subscriptionExpiresAt,
+      trialEndsAt: schema.users.trialEndsAt,
       extraUnits: schema.users.extraUnits,
     })
     .from(schema.users)
@@ -682,18 +688,35 @@ export const processAutomatedSubscriptionReminders = async (deps: SubscriptionAc
     const expiryDate = new Date(user.subscriptionExpiresAt);
     const expiryIso = billingToday(expiryDate);
     const daysLeft = daysUntilDueDate(expiryIso, todayIso);
-    const milestone = classifySubscriptionReminderMilestone(daysLeft);
-    if (!milestone) continue;
+    const portalUrl = buildAccountPortalUrl(user.email, {tab: 'settings'});
 
-    const content = buildSubscriptionReminderContent({
-      displayName: user.displayName || user.email,
-      accountType: subscriberAccountType(user),
-      planKey: user.subscriptionPlan,
-      expiryDate,
-      daysLeft,
-      portalUrl: buildAccountPortalUrl(user.email, {tab: 'settings'}),
-      extraUnits: user.extraUnits,
-    });
+    // Free trials get their own notices (a week before, the day before the account pauses,
+    // the day it pauses) instead of renewal reminders quoting a price they never paid.
+    let content: ReturnType<typeof buildSubscriptionReminderContent>;
+    if (user.trialEndsAt) {
+      const trialMilestone = classifyTrialReminderMilestone(daysUntilDueDate(billingToday(new Date(user.trialEndsAt)), todayIso));
+      if (!trialMilestone) continue;
+      content = buildTrialReminderContent({
+        displayName: user.displayName || user.email,
+        accountType: subscriberAccountType(user),
+        planKey: user.subscriptionPlan,
+        trialEndsAt: new Date(user.trialEndsAt),
+        milestone: trialMilestone,
+        portalUrl,
+      });
+    } else {
+      const milestone = classifySubscriptionReminderMilestone(daysLeft);
+      if (!milestone) continue;
+      content = buildSubscriptionReminderContent({
+        displayName: user.displayName || user.email,
+        accountType: subscriberAccountType(user),
+        planKey: user.subscriptionPlan,
+        expiryDate,
+        daysLeft,
+        portalUrl,
+        extraUnits: user.extraUnits,
+      });
+    }
 
     const recent = await db
       .select({id: schema.notifications.id})

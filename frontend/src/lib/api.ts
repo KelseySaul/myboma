@@ -211,6 +211,8 @@ export const setUserPlan = (
     tier: string;
     billing: 'monthly' | 'quarterly' | 'yearly';
     complimentary: boolean;
+    /** With `complimentary`: a free trial of this many months from today instead of forever. */
+    trialMonths?: number;
     expiresAt?: string;
     customUnitLimit: number | null;
     customBuildingLimit: number | null;
@@ -574,6 +576,8 @@ export const provisionUser = (body: {
   propertyManager?: boolean;
   /** Super admin: never pays; plan never expires. */
   complimentary?: boolean;
+  /** Super admin, with `complimentary`: a free trial of this many months instead of forever. */
+  trialMonths?: number;
   /** Super admin: limits instead of the plan's (null = plan default, 0 = unlimited). */
   customUnitLimit?: number | null;
   customBuildingLimit?: number | null;

@@ -11,6 +11,7 @@ import {
   type BillingPeriod,
   type DynamicSubscriptionPlan,
 } from '../../../../shared/landlordSubscription';
+import { FREE_TRIAL_MONTH_OPTIONS, freeTrialEndsAt, trialLengthLabel } from '../../../../shared/freeTrial';
 import { setUserPlan } from '../../lib/api';
 
 export interface PlanTargetUser {
@@ -19,6 +20,7 @@ export interface PlanTargetUser {
   displayName?: string | null;
   subscriptionPlan?: string | null;
   complimentary?: boolean;
+  trialEndsAt?: string | null;
   customUnitLimit?: number | null;
   customBuildingLimit?: number | null;
 }
@@ -42,6 +44,8 @@ export default function UserPlanDialog({
   const [tier, setTier] = useState('pro');
   const [billing, setBilling] = useState<BillingPeriod>('monthly');
   const [complimentary, setComplimentary] = useState(true);
+  /** "" = free forever (complimentary), otherwise free-trial months from today. */
+  const [trialMonths, setTrialMonths] = useState('');
   const [units, setUnits] = useState('');
   const [buildings, setBuildings] = useState('');
   const [saving, setSaving] = useState(false);
@@ -52,6 +56,7 @@ export default function UserPlanDialog({
     setTier(parsed?.tier ?? 'pro');
     setBilling(parsed?.billing ?? 'monthly');
     setComplimentary(user.complimentary ?? true);
+    setTrialMonths('');
     setUnits(fromLimit(user.customUnitLimit));
     setBuildings(fromLimit(user.customBuildingLimit));
   }, [user]);
@@ -67,6 +72,7 @@ export default function UserPlanDialog({
         tier,
         billing,
         complimentary: !isFree && complimentary,
+        trialMonths: !isFree && complimentary && trialMonths ? Number(trialMonths) : undefined,
         customUnitLimit: toLimit(units),
         customBuildingLimit: toLimit(buildings),
       });
@@ -117,10 +123,32 @@ export default function UserPlanDialog({
             <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-violet-600" checked={complimentary} onChange={(e) => setComplimentary(e.target.checked)} />
               <span>
-                <span className="block text-sm font-semibold text-slate-900 dark:text-white">Complimentary (no payment)</span>
-                <span className="block text-xs text-slate-500">The plan never expires and they are never asked to pay or renew.</span>
+                <span className="block text-sm font-semibold text-slate-900 dark:text-white">No payment</span>
+                <span className="block text-xs text-slate-500">Free forever, or a free trial for a set time.</span>
               </span>
             </label>
+          )}
+          {!isFree && complimentary && (
+            <label className="block space-y-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Free for
+              <select className={field} value={trialMonths} onChange={(e) => setTrialMonths(e.target.value)}>
+                <option value="">Forever (complimentary)</option>
+                {FREE_TRIAL_MONTH_OPTIONS.map((m) => (
+                  <option key={m} value={String(m)}>{trialLengthLabel(m)} free trial, from today</option>
+                ))}
+              </select>
+              <span className="block text-[11px] font-normal text-slate-500">
+                {trialMonths
+                  ? `The account pauses on ${freeTrialEndsAt(Number(trialMonths)).toLocaleDateString('en-KE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Nairobi' })} until they choose a plan. They get an email a week before and the day before, and can upgrade any time.`
+                  : 'The plan never expires and they are never asked to pay or renew.'}
+              </span>
+            </label>
+          )}
+          {user?.trialEndsAt && new Date(user.trialEndsAt).getTime() > Date.now() && (
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+              Currently on a free trial until{' '}
+              {new Date(user.trialEndsAt).toLocaleDateString('en-KE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Nairobi' })}. Saving replaces it.
+            </p>
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">

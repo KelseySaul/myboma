@@ -16,7 +16,7 @@ import {
   signInBurstLimiter,
   validateBody,
 } from '../http/middleware.ts';
-import {INVITE_IDENTIFIER_PREFIX, parseInvitePayload} from '../invitePolicy.ts';
+import {INVITE_IDENTIFIER_PREFIX, inviteTrialFields, parseInvitePayload} from '../invitePolicy.ts';
 import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
 import {alertSupportOfSignup} from '../services/supportAlerts.ts';
 import {
@@ -286,6 +286,7 @@ export function registerFirebaseAuthRoutes(app: Express) {
           subscriptionExpiresAt: phoneInviteProfile.subscriptionExpiresAt
             ? new Date(phoneInviteProfile.subscriptionExpiresAt)
             : null,
+          ...inviteTrialFields(phoneInviteProfile),
           mustChangePassword: false,
           registrationSource: pendingInvite ? 'invited' : 'self_registered',
           invitedByUserId: pendingInvite?.landlordId ?? null,
@@ -520,6 +521,7 @@ export function registerFirebaseAuthRoutes(app: Express) {
           subscriptionPlan: inviteProfile.subscriptionPlan ?? null,
           subscriptionStatus: inviteProfile.subscriptionStatus ?? 'none',
           subscriptionExpiresAt: inviteProfile.subscriptionExpiresAt ? new Date(inviteProfile.subscriptionExpiresAt) : null,
+          ...inviteTrialFields(inviteProfile),
           mustChangePassword: false,
           registrationSource: pendingInvite ? 'invited' : 'self_registered',
           invitedByUserId: pendingInvite?.landlordId ?? null,

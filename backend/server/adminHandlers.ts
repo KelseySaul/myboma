@@ -1,3 +1,4 @@
+import {freeTrialEndsAt} from '../../shared/freeTrial.ts';
 import type {Response} from 'express';
 import {withSystemAccess} from '../db/requestContext.ts';
 import {eq, ne, and, or, inArray, notInArray, sql} from 'drizzle-orm';
@@ -77,7 +78,8 @@ export type AuditRecorder = (
 const superAdminLandlordOptions = (body: z.infer<typeof provisionUserSchema>) => ({
   // A super admin's property manager is not managed by the super admin.
   ...(body.propertyManager ? {agencyAdmin: true, managedByAdminId: null} : {}),
-  ...(body.complimentary ? {complimentary: true} : {}),
+  // A free trial is not complimentary: the owner must be able to upgrade when it ends.
+  ...(body.complimentary && body.trialMonths ? {trialMonths: body.trialMonths} : body.complimentary ? {complimentary: true} : {}),
   ...(body.customUnitLimit !== undefined ? {customUnitLimit: body.customUnitLimit} : {}),
   ...(body.customBuildingLimit !== undefined ? {customBuildingLimit: body.customBuildingLimit} : {}),
 });
@@ -185,7 +187,15 @@ export const handleProvisionUser = async (
       ? // Super admins can assign any explicit subscription tier; platform admins cover their
         // landlords; Pro Plus agencies pass their own subscription to managed landlords.
         actor.isSuperAdmin
-        ? body.complimentary
+        ? body.complimentary && body.trialMonths
+          ? {
+              // Free trial on the chosen plan. The expiry here is provisional: it is counted
+              // again from the day the invite is accepted (inviteTrialFields).
+              subscriptionPlan: `${body.subscriptionTier || (body.propertyManager ? 'proplus' : 'pro')}:monthly`,
+              subscriptionStatus: 'active' as const,
+              subscriptionExpiresAt: freeTrialEndsAt(body.trialMonths).toISOString(),
+            }
+          : body.complimentary
           ? {
               subscriptionPlan: `${body.subscriptionTier || (body.propertyManager ? 'proplus' : 'pro')}:yearly`,
               subscriptionStatus: 'active' as const,

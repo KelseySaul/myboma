@@ -25,6 +25,7 @@ export async function ensureAccountLifecycleColumns(): Promise<void> {
         ADD COLUMN IF NOT EXISTS "rentOnlineCheckoutEnabled" boolean NOT NULL DEFAULT false,
         ADD COLUMN IF NOT EXISTS "extraUnits" integer NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS "complimentary" boolean NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS "trialEndsAt" timestamptz,
         ADD COLUMN IF NOT EXISTS "customUnitLimit" integer,
         ADD COLUMN IF NOT EXISTS "customBuildingLimit" integer,
         ADD COLUMN IF NOT EXISTS "isDemo" boolean NOT NULL DEFAULT false,

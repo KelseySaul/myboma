@@ -1535,7 +1535,8 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
   const [open, setOpen] = useState(false);
   const [addUnitsOpen, setAddUnitsOpen] = useState(false);
   const currentExtra = Math.max(0, Number(profile.extraUnits) || 0);
-  const canAddUnits = Boolean(tier && getExtraUnitMonthlyPrice(tier) !== null);
+  // Not during a free trial: extra units bill for the rest of a paid period there isn't.
+  const canAddUnits = Boolean(tier && getExtraUnitMonthlyPrice(tier) !== null && !profile.trialEndsAt);
   // Extra units to keep at renewal; defaults to what the account has now.
   const [renewExtra, setRenewExtra] = useState(currentExtra);
 
@@ -1617,10 +1618,14 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
     ? 'No plan yet'
     : profile.complimentary && active
       ? 'Complimentary · no payment needed'
+      : profile.trialEndsAt && active
+      ? `Free trial · ends ${new Date(profile.trialEndsAt).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Nairobi' })}`
       : !active
       ? profile.subscriptionStatus === 'pending'
         ? 'Payment pending'
-        : 'Expired'
+        : profile.trialEndsAt
+          ? 'Free trial ended'
+          : 'Expired'
       : plan?.tier === 'free'
         ? 'Free plan · never expires'
         : expires

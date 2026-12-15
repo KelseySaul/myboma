@@ -45,6 +45,7 @@ import {
   PLAN_SLUG_RE,
 } from '../../../shared/landlordSubscription.ts';
 import {COMPLIMENTARY_EXPIRY} from '../provisionPolicy.ts';
+import {freeTrialEndsAt, MAX_FREE_TRIAL_MONTHS} from '../../../shared/freeTrial.ts';
 import {buildListingVerifiedEmail, MIN_LISTING_PHOTOS} from '../listingPolicy.ts';
 
 const listingVerificationSchema = z.object({verified: z.boolean()}).strict();
@@ -54,6 +55,8 @@ const adminPlanUpdateSchema = z
     tier: z.string().trim().toLowerCase().regex(PLAN_SLUG_RE),
     billing: z.enum(['monthly', 'quarterly', 'yearly']).default('monthly'),
     complimentary: z.boolean().default(false),
+    /** With `complimentary`: free for this many months from today, then the account pauses. */
+    trialMonths: z.number().int().min(1).max(MAX_FREE_TRIAL_MONTHS).optional(),
     /** Paid (non-complimentary) plans only; defaults to one billing period from today. */
     expiresAt: z.string().datetime().optional(),
     /** null = plan default, 0 = unlimited. */
@@ -1302,8 +1305,10 @@ export function registerAdminRoutes(bffRouter: Router) {
         return;
       }
       const isFree = plan.monthlyPriceKes <= 0;
+      const trialMonths = !isFree && body.complimentary ? body.trialMonths : undefined;
       let expiresAt: Date | null;
       if (isFree) expiresAt = null;
+      else if (trialMonths) expiresAt = freeTrialEndsAt(trialMonths);
       else if (body.complimentary) expiresAt = new Date(COMPLIMENTARY_EXPIRY);
       else if (body.expiresAt) expiresAt = new Date(body.expiresAt);
       else {
@@ -1313,10 +1318,12 @@ export function registerAdminRoutes(bffRouter: Router) {
       const [updated] = await db
         .update(schema.users)
         .set({
-          subscriptionPlan: isFree ? 'free' : encodeSubscriptionPlan(plan.id, body.billing),
+          subscriptionPlan: isFree ? 'free' : encodeSubscriptionPlan(plan.id, trialMonths ? 'monthly' : body.billing),
           subscriptionStatus: 'active',
           subscriptionExpiresAt: expiresAt,
-          complimentary: !isFree && body.complimentary,
+          // A free trial is not complimentary: the owner must be able to upgrade when it ends.
+          complimentary: !isFree && body.complimentary && !trialMonths,
+          trialEndsAt: trialMonths ? expiresAt : null,
           customUnitLimit: body.customUnitLimit ?? null,
           customBuildingLimit: body.customBuildingLimit ?? null,
           ...(body.extraUnits !== undefined ? {extraUnits: body.extraUnits} : {}),
@@ -1327,6 +1334,7 @@ export function registerAdminRoutes(bffRouter: Router) {
         tier: plan.id,
         billing: body.billing,
         complimentary: body.complimentary,
+        trialMonths: trialMonths ?? null,
         customUnitLimit: body.customUnitLimit ?? null,
         customBuildingLimit: body.customBuildingLimit ?? null,
       });

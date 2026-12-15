@@ -8,6 +8,7 @@ import {
   getSubscriptionFeatures,
   type SubscriptionTier,
 } from '../../../shared/landlordSubscription';
+import { FREE_TRIAL_MONTH_OPTIONS, trialLengthLabel } from '../../../shared/freeTrial';
 import { resolveMediaUrl } from '../lib/fileUrl';
 import {
   provisionUser,
@@ -264,6 +265,8 @@ export default function AdminDashboard({
     /** Super admin: property manager (agency) account. */
     propertyManager?: boolean;
     complimentary?: boolean;
+    /** With `complimentary`: "" = free forever, otherwise free-trial months. */
+    trialMonths?: string;
     /** "" = plan default, "0" = unlimited. */
     unitLimit?: string;
     buildingLimit?: string;
@@ -554,6 +557,7 @@ export default function AdminDashboard({
           ? {
               propertyManager: Boolean(inviteForm.propertyManager),
               complimentary: Boolean(inviteForm.complimentary),
+              trialMonths: inviteForm.complimentary && inviteForm.trialMonths ? Number(inviteForm.trialMonths) : undefined,
               customUnitLimit: inviteForm.unitLimit?.trim() ? Math.max(0, Math.floor(Number(inviteForm.unitLimit) || 0)) : undefined,
               customBuildingLimit: inviteForm.buildingLimit?.trim() ? Math.max(0, Math.floor(Number(inviteForm.buildingLimit) || 0)) : undefined,
             }
@@ -582,6 +586,7 @@ export default function AdminDashboard({
       setInviteForm({
         propertyManager: false,
         complimentary: false,
+        trialMonths: '',
         unitLimit: '',
         buildingLimit: '',
         email: '',
@@ -1655,10 +1660,31 @@ export default function AdminDashboard({
                               <label className="flex cursor-pointer items-start gap-2.5">
                                 <input type="checkbox" className="mt-0.5 h-4 w-4 accent-violet-600" checked={Boolean(inviteForm.complimentary)} onChange={(e) => setInviteForm({ ...inviteForm, complimentary: e.target.checked })} />
                                 <span className="text-xs">
-                                  <span className="block font-semibold text-slate-900 dark:text-white">Complimentary (no payment)</span>
-                                  <span className="block text-slate-500">Never pays, never expires, never asked to renew.</span>
+                                  <span className="block font-semibold text-slate-900 dark:text-white">No payment</span>
+                                  <span className="block text-slate-500">Free forever, or a free trial for a set time.</span>
                                 </span>
                               </label>
+                              {inviteForm.complimentary && (
+                                <div className="space-y-1.5 pl-6">
+                                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300" htmlFor="invite-trial-months">Free for</label>
+                                  <select
+                                    id="invite-trial-months"
+                                    className="h-9 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-xs font-semibold outline-none"
+                                    value={inviteForm.trialMonths ?? ''}
+                                    onChange={(e) => setInviteForm({ ...inviteForm, trialMonths: e.target.value })}
+                                  >
+                                    <option value="">Forever (complimentary)</option>
+                                    {FREE_TRIAL_MONTH_OPTIONS.map((m) => (
+                                      <option key={m} value={String(m)}>{trialLengthLabel(m)} free trial</option>
+                                    ))}
+                                  </select>
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    {inviteForm.trialMonths
+                                      ? `Counted from the day they accept. They get an email a week before and the day before it ends; then the account pauses until they choose a plan. They can upgrade any time.`
+                                      : 'Never pays, never expires, never asked to renew.'}
+                                  </p>
+                                </div>
+                              )}
                               <div className="grid grid-cols-2 gap-3">
                                 <div className="space-y-1.5">
                                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Max units</label>

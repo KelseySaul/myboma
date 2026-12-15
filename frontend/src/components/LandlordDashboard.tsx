@@ -142,12 +142,13 @@ export default function LandlordDashboard({
     const expires = profile.subscriptionExpiresAt ? new Date(profile.subscriptionExpiresAt).getTime() : 0;
     return Boolean(
       !profile.complimentary &&
+        !profile.trialEndsAt &&
         current &&
         getExtraUnitMonthlyPrice(current) !== null &&
         profile.subscriptionStatus === 'active' &&
         expires > Date.now(),
     );
-  }, [profile.subscriptionPlan, profile.subscriptionStatus, profile.subscriptionExpiresAt, profile.complimentary, livePlans]);
+  }, [profile.subscriptionPlan, profile.subscriptionStatus, profile.subscriptionExpiresAt, profile.complimentary, profile.trialEndsAt, livePlans]);
   const isPlatformAdmin = Boolean(profile.isAdmin || profile.isSuperAdmin);
   // Free plan allows up to 2 units and 1 building; paid plans scale up to unlimited.
   const onFreePlan = isFreePlan(profile.subscriptionPlan) && !isPlatformAdmin;
