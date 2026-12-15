@@ -11,6 +11,7 @@ import { authStorageReady } from './lib/auth-client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/queryClient';
 import BiometricLock from './components/onboarding/BiometricLock';
+import { crossHostRedirect } from './lib/siteHosts';
 
 if (Capacitor.isNativePlatform()) {
   // Native-only, so the updater plugin is loaded on demand and stays out of the web bundle.
@@ -87,7 +88,15 @@ window.addEventListener('unhandledrejection', (event) => {
   }
 });
 
+// The website and the app live on separate hosts (lib/siteHosts.ts): send links that belong to
+// the other one there before rendering anything.
+const otherHost = crossHostRedirect(new URL(window.location.href));
+
 const renderApp = () => {
+  if (otherHost) {
+    window.location.replace(otherHost);
+    return;
+  }
   const rootEl = document.getElementById('root');
   if (!rootEl) return;
   try {

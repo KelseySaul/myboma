@@ -1,5 +1,6 @@
 import { invoiceBalance, type InvoiceLine } from '../../../../shared/billing';
 import { downloadReceiptPdf } from '../../lib/receiptPdf';
+import { APP_ORIGIN } from '../../lib/siteHosts';
 
 export interface RentPayment {
   id: string;
@@ -243,6 +244,6 @@ export function downloadRentReceipt(payment: RentPayment, tenantName: string, te
   });
 }
 
-/** Payment providers redirect back here; native apps use the public site. */
+/** Payment providers redirect back here; native apps (which have no web URL) use the app host. */
 export const returnUrl = (query: string, isNative: boolean) =>
-  `${isNative ? 'https://myboma.org' : window.location.origin}/?${query}`;
+  `${isNative ? APP_ORIGIN : window.location.origin}/?${query}`;

@@ -12,6 +12,11 @@ import ImpersonationBanner from './components/ImpersonationBanner';
 import AccountModeBanner from './components/AccountModeBanner';
 import DemoGuard from './components/DemoGuard';
 import AuthDialog from './components/auth/LazyAuthDialog';
+import AppSignInScreen from './components/auth/AppSignInScreen';
+import { appAuthUrl, hostRole } from './lib/siteHosts';
+
+/** Which host this page is on: the website, the app, or both (localhost, native, white-label). */
+const HOST_ROLE = hostRole();
 import type { AuthIntent } from './components/auth/AuthDialog';
 import { tenantConfig } from './config/tenant';
 
@@ -698,12 +703,15 @@ export default function App() {
 
   // Explicit top-level screen state machine (shared/accountLifecycle.ts) — replaces
   // implicit overlapping boolean branches across boot, public routes, paywall, and workspace.
+  // The website host (myboma.org) is always the public site: signing in happens on the app host,
+  // so a leftover session cookie there never opens a workspace (lib/siteHosts.ts).
+  const isSiteHost = HOST_ROLE === 'site';
   const resolvedScreen = resolveAppScreen({
     pathname,
-    loading,
+    loading: isSiteHost ? false : loading,
     sessionPending,
-    hadSession,
-    hasAuthUser: Boolean(user),
+    hadSession: isSiteHost ? false : hadSession,
+    hasAuthUser: isSiteHost ? false : Boolean(user),
     hasProfile: Boolean(profile),
     hasProfileError: Boolean(error),
     isImpersonating: Boolean(impersonatedProfile),
@@ -714,6 +722,11 @@ export default function App() {
   // the loading screen instead, so a reload never flashes the public homepage.
   const screen =
     resolvedScreen === 'boot_loading' && pathname === '/' && !hadSession && !user ? 'public_page' : resolvedScreen;
+
+  // On the website every sign-in / sign-up button opens the app host instead of a dialog here.
+  useEffect(() => {
+    if (isSiteHost && isAuthOpen) window.location.assign(appAuthUrl(publicAuthIntent));
+  }, [isSiteHost, isAuthOpen, publicAuthIntent]);
   useInAppLinks(screen === 'public_page' || screen === 'contact_page' || screen === 'invite_page');
   const onPublicScreen = screen === 'public_page' || screen === 'contact_page';
   // Fetch the other public pages' code while idle so switching between them never waits.
@@ -924,7 +937,7 @@ export default function App() {
             if (!open) setPublicAuthIntent({ mode: 'signin' });
           }}
         />
-        {profile && (
+        {profile && !isSiteHost && (
         <div className="fixed bottom-20 right-4 z-40 sm:hidden">
           <AccountMenu profile={profile} activeView={activeView}
             setActiveView={(role) => { setActiveView(role); setActiveTab(''); }}
@@ -988,6 +1001,15 @@ export default function App() {
     const isAboutPage = pathname === '/about';
     const isResetPage = pathname === '/reset-password';
     const isListingsPage = pathname.replace(/\/+$/, '') === '/listings';
+    // The app host's signed-out screen is a focused sign-in page, not the marketing site.
+    if (HOST_ROLE === 'app' && !isResetPage) {
+      return (
+        <>
+          <AppSignInScreen intent={isAuthOpen ? publicAuthIntent : null} />
+          <Toaster />
+        </>
+      );
+    }
     // The landing page renders its own sign-in dialog; every other public page uses this one.
     const isLanding = !legalPageType && !isAboutPage && !isResetPage && !isListingsPage;
     const openAuth = (intent: AuthIntent) => {
@@ -1037,7 +1059,7 @@ export default function App() {
             }}
           />
         )}
-        {profile && (
+        {profile && !isSiteHost && (
         <div className="fixed bottom-20 right-4 z-40 sm:hidden">
           <AccountMenu profile={profile} activeView={activeView}
             setActiveView={(role) => { setActiveView(role); setActiveTab(''); }}
