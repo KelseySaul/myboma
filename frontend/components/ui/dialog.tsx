@@ -129,7 +129,10 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "sticky bottom-0 z-10 -mx-6 -mb-6 mt-2 flex flex-col-reverse gap-2 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] px-6 py-3.5 sm:flex-row sm:justify-end sm:gap-2.5 sm:rounded-b-xl max-sm:pb-[max(1rem,var(--sab))] dark:border-white/[0.08] dark:bg-[#16191D]",
+        // Phones: the actions come after the last field (not pinned over the form), flush with
+        // the sheet's bottom edge whatever its safe-area padding, as one row of equal buttons.
+        // Centred modal (sm and up): pinned to the bottom of the scrolling modal, right-aligned.
+        "z-10 -mx-6 -mb-6 mt-2 flex flex-row gap-2 border-t border-[#1C2B33]/[0.08] bg-[#F7F8FA] px-6 py-3.5 *:min-w-0 *:flex-1 sm:sticky sm:bottom-0 sm:justify-end sm:gap-2.5 sm:rounded-b-xl sm:*:flex-none max-sm:-mb-[max(1.5rem,var(--sab))] max-sm:pb-[max(1rem,var(--sab))] dark:border-white/[0.08] dark:bg-[#16191D]",
         className
       )}
       {...props}
