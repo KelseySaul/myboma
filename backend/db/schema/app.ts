@@ -119,6 +119,9 @@ export const users = pgTable('users', {
   extraUnits: integer('extraUnits').notNull().default(0),
   // Set by a Super Admin: the account never pays (plan never expires, no renewal prompts).
   complimentary: boolean('complimentary').notNull().default(false),
+  // Set by a Super Admin: the plan is a free trial ending at this moment (shared/freeTrial.ts).
+  // The account pauses then until the owner picks a plan; paying clears it.
+  trialEndsAt: timestamp('trialEndsAt', { withTimezone: true }),
   // Super Admin overrides of the plan's limits. null = plan default, 0 = unlimited.
   customUnitLimit: integer('customUnitLimit'),
   customBuildingLimit: integer('customBuildingLimit'),

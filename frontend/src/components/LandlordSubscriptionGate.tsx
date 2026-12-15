@@ -15,10 +15,12 @@ import {
 interface LandlordSubscriptionGateProps {
   email: string;
   phone?: string;
+  /** Set when a super admin's free trial ran out: the screen says so instead of "step 2". */
+  trialEndedAt?: string | null;
   onActivated: () => Promise<void> | void;
 }
 
-export default function LandlordSubscriptionGate({ email, phone, onActivated }: LandlordSubscriptionGateProps) {
+export default function LandlordSubscriptionGate({ email, phone, trialEndedAt, onActivated }: LandlordSubscriptionGateProps) {
   const params = new URLSearchParams(window.location.search);
   const isProcessing = params.get('subscription_payment') === 'success' || params.get('subscription_payment') === 'processing';
   const [isSyncing, setIsSyncing] = useState(false);
@@ -135,14 +137,24 @@ export default function LandlordSubscriptionGate({ email, phone, onActivated }: 
           <div className="mx-auto max-w-xl">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-800 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200">
               <Lock className="h-3 w-3" />
-              Step 2 of 2 · Complete your plan to enter MyBoma
+              {trialEndedAt ? 'Your free trial has ended' : 'Step 2 of 2 · Complete your plan to enter MyBoma'}
             </div>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white sm:text-3xl">
-              Choose a plan to unlock your workspace
+              {trialEndedAt ? 'Choose a plan to continue' : 'Choose a plan to unlock your workspace'}
             </h1>
-            <p className="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">
-              Signed in as <span className="font-medium text-zinc-950 dark:text-white">{email}</span>. Activate the Free tier (up to 2 units, 1 building) or complete payment for a paid or Property Manager plan before accessing the app.
-            </p>
+            {trialEndedAt ? (
+              <p className="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">
+                Your free trial ended on{' '}
+                <span className="font-medium text-zinc-950 dark:text-white">
+                  {new Date(trialEndedAt).toLocaleDateString('en-KE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Nairobi' })}
+                </span>
+                . Pick a plan to get straight back to your units, tenants and rent. Nothing has been deleted.
+              </p>
+            ) : (
+              <p className="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">
+                Signed in as <span className="font-medium text-zinc-950 dark:text-white">{email}</span>. Activate the Free tier (up to 2 units, 1 building) or complete payment for a paid or Property Manager plan before accessing the app.
+              </p>
+            )}
 
             <div className="mt-6 rounded-3xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 sm:p-7">
               <LandlordSignupFields

@@ -46,6 +46,8 @@ export interface UserProfileRecord {
   extraUnits?: number | null;
   /** Super Admin: never pays; custom limits (null = plan default, 0 = unlimited). */
   complimentary?: boolean | null;
+  /** Super Admin free trial: the plan is free until this moment (shared/freeTrial.ts). */
+  trialEndsAt?: string | Date | null;
   customUnitLimit?: number | null;
   customBuildingLimit?: number | null;
   /** The shared read-only demo landlord. */

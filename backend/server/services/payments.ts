@@ -1640,6 +1640,10 @@ export const initiateExtraUnitsCheckout = asyncHandler(async (req, res) => {
     res.status(400).json({error: 'Your plan is complimentary. Contact MyBoma support to change it.'});
     return;
   }
+  if (actor.trialEndsAt) {
+    res.status(400).json({error: 'You are on a free trial. Choose a paid plan first; you can add units to it after.'});
+    return;
+  }
   const parsed = parseSubscriptionPlan(actor.subscriptionPlan ?? null);
   const expiresAt = actor.subscriptionExpiresAt ? new Date(actor.subscriptionExpiresAt) : null;
   if (!parsed || actor.subscriptionStatus !== 'active' || !expiresAt || expiresAt.getTime() <= Date.now()) {

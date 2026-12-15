@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {MAX_FREE_TRIAL_MONTHS} from '../../shared/freeTrial.ts';
 import {PLAN_SLUG_RE} from '../../shared/landlordSubscription.ts';
 import type {UserProfileRecord} from './types.ts';
 
@@ -46,6 +47,11 @@ export const provisionUserSchema = z
     propertyManager: z.boolean().optional(),
     /** Super admin: the account never pays; its plan never expires. */
     complimentary: z.boolean().optional(),
+    /**
+     * Super admin, with `complimentary`: free for this many months only (a free trial), counted
+     * from when the invite is accepted. Then the account pauses until the owner picks a plan.
+     */
+    trialMonths: z.number().int().min(1).max(MAX_FREE_TRIAL_MONTHS).optional(),
     /** Super admin: unit / building limits instead of the plan's (0 = unlimited). */
     customUnitLimit: z.number().int().min(0).max(100_000).nullable().optional(),
     customBuildingLimit: z.number().int().min(0).max(50_000).nullable().optional(),

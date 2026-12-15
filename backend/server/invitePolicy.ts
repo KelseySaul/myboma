@@ -4,6 +4,7 @@
  * unit-tested directly; server/inviteService.ts does the I/O.
  */
 import {createHash, randomBytes} from 'node:crypto';
+import {freeTrialEndsAt} from '../../shared/freeTrial.ts';
 
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const INVITE_IDENTIFIER_PREFIX = 'invite:';
@@ -57,6 +58,8 @@ export type InviteProfileOverrides = Partial<{
   /** Super admin: becomes a property manager (role 'admin', not a platform admin). */
   agencyAdmin: boolean;
   complimentary: boolean;
+  /** Super admin free trial: months, counted from acceptance (see inviteTrialFields). */
+  trialMonths: number;
   customUnitLimit: number | null;
   customBuildingLimit: number | null;
 }>;
@@ -162,4 +165,15 @@ export const resolveSignupProfile = (input: {
     phone: input.requestedPhone || invitation?.phone || null,
     linkLeases: input.emailVerified,
   };
+};
+
+/**
+ * A free-trial invite starts its clock when the invite is accepted, not when it was sent, so
+ * an invitee who accepts late still gets the full trial. Returns the plan expiry and trial end
+ * to store on the new account (nothing for an invite without a trial).
+ */
+export const inviteTrialFields = (profile: InviteProfileOverrides, now = new Date()) => {
+  if (!profile.trialMonths) return {};
+  const endsAt = freeTrialEndsAt(profile.trialMonths, now);
+  return {subscriptionExpiresAt: endsAt, trialEndsAt: endsAt};
 };

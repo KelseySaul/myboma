@@ -20,6 +20,7 @@ import {
   generateInviteToken,
   inviteExpiry,
   inviteIdentifier,
+  inviteTrialFields,
   isInviteExpired,
   isWellFormedInviteToken,
   parseInvitePayload,
@@ -87,7 +88,8 @@ export const lookupInvite = async (token: unknown): Promise<LookupResult> => {
 export const applyInvitationToAccount = async (uid: string, payload: InvitePayload, details: {name: string; phone?: string | null}) => {
   await ensureAccountLifecycleColumns();
   const isAdmin = payload.role === 'admin';
-  const {subscriptionExpiresAt, propertyIds, agencyAdmin, ...profile} = payload.profile ?? {};
+  const {subscriptionExpiresAt, propertyIds, agencyAdmin, trialMonths: _trialMonths, ...profile} = payload.profile ?? {};
+  const trial = inviteTrialFields(payload.profile ?? {});
   const managedByAdminId =
     profile.managedByAdminId !== undefined
       ? profile.managedByAdminId
@@ -111,6 +113,7 @@ export const applyInvitationToAccount = async (uid: string, payload: InvitePaylo
       ...(subscriptionExpiresAt !== undefined
         ? {subscriptionExpiresAt: subscriptionExpiresAt ? new Date(subscriptionExpiresAt) : null}
         : {}),
+      ...trial,
     })
     .where(eq(schema.users.uid, uid));
 

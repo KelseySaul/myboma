@@ -12,6 +12,7 @@ import {
   type DynamicSubscriptionPlan,
 } from '../../shared/landlordSubscription.ts';
 import type {EmailContent} from './services/email.ts';
+import type {TrialReminderMilestone} from '../../shared/freeTrial.ts';
 
 export type SubscriptionReminderMilestone = '7_days' | '2_days' | 'due_today' | 'expired';
 
@@ -125,6 +126,72 @@ export const buildSubscriptionReminderContent = (input: {
       details,
       button: {label: 'Renew subscription', url: input.portalUrl || 'https://myboma.org'},
       footerNote: 'Sent because you have a MyBoma landlord or property manager subscription.',
+    },
+  };
+};
+
+/**
+ * Emails and in-app alerts for a super-admin free trial: a week's notice, the day before the
+ * account pauses, and the day it pauses. Titles differ from the renewal reminders so the daily
+ * job's once-a-day de-duplication (by title) keeps them apart.
+ */
+export const buildTrialReminderContent = (input: {
+  displayName: string;
+  accountType: 'property_manager' | 'landlord';
+  planKey: string;
+  trialEndsAt: Date;
+  milestone: TrialReminderMilestone;
+  portalUrl?: string;
+}): {title: string; subject: string; message: string; template: EmailContent} => {
+  const label = formatSubscriptionPlanLabel(input.planKey);
+  const roleTitle = input.accountType === 'property_manager' ? 'Property Manager' : 'Landlord';
+  // The trial ends at midnight starting its end date, so the last free day is the day before.
+  const endStr = input.trialEndsAt.toLocaleDateString('en-KE', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Africa/Nairobi',
+  });
+  const keep = 'Your units, tenants, invoices and history are kept safe; nothing is deleted.';
+
+  let title: string;
+  let paragraphs: string[];
+  if (input.milestone === 'ended') {
+    title = 'Your MyBoma free trial has ended';
+    paragraphs = [
+      `Your free trial of ${label} ended today, so your ${roleTitle.toLowerCase()} account is paused until you choose a plan.`,
+      `Upgrade now to pick up right where you left off. ${keep}`,
+    ];
+  } else if (input.milestone === 'tomorrow') {
+    title = 'Your MyBoma free trial ends tomorrow';
+    paragraphs = [
+      `Your free trial of ${label} ends tomorrow, ${endStr}. From then your account is paused until you choose a plan.`,
+      `Upgrade today to keep rent tracking, reminders and your tenants' access running without a break. ${keep}`,
+    ];
+  } else {
+    title = 'Your MyBoma free trial ends in 7 days';
+    paragraphs = [
+      `Your free trial of ${label} ends on ${endStr}. After that your account is paused until you choose a plan.`,
+      `Upgrade any time before then and nothing changes for you or your tenants. ${keep}`,
+    ];
+  }
+
+  return {
+    title,
+    subject: title,
+    message: paragraphs.join(' '),
+    template: {
+      preheader: input.milestone === 'ended' ? 'Choose a plan to continue.' : `Free trial ends ${endStr}.`,
+      heading: title,
+      paragraphs,
+      details: [
+        ['Account', `${input.displayName} (${roleTitle})`],
+        ['Trial plan', label],
+        [input.milestone === 'ended' ? 'Ended on' : 'Ends on', endStr],
+      ],
+      button: {label: 'Choose a plan', url: input.portalUrl || 'https://myboma.org'},
+      footerNote: 'Sent because your MyBoma account is on a free trial.',
     },
   };
 };
