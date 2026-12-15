@@ -1,9 +1,18 @@
 import type { LucideIcon } from 'lucide-react';
-import { ChevronRight, Compass, LogOut } from 'lucide-react';
+import { Building2, Check, ChevronRight, Compass, LogOut, Search, ShieldCheck, Users, Wrench } from 'lucide-react';
 import { IconTile, type TileTone } from '@/components/ui/icon-tile';
 import { cn } from '@/lib/utils';
 import { resolveMediaUrl } from '../lib/fileUrl';
 import { navMeta } from './navMeta';
+import type { UserRole } from '../App';
+
+const VIEW_AS: { role: UserRole; label: string; icon: LucideIcon; tone: TileTone }[] = [
+  { role: 'admin', label: 'Admin', icon: ShieldCheck, tone: 'brand' },
+  { role: 'landlord', label: 'Landlord', icon: Building2, tone: 'properties' },
+  { role: 'caretaker', label: 'Caretaker', icon: Wrench, tone: 'caretakers' },
+  { role: 'tenant', label: 'Tenant', icon: Users, tone: 'tenants' },
+  { role: 'hunter', label: 'House hunter', icon: Search, tone: 'saved' },
+];
 
 export interface MobileMenuSection {
   title: string;
@@ -17,6 +26,7 @@ function MenuRow({
   tone,
   danger = false,
   badge,
+  selected = false,
   onClick,
 }: {
   label: string;
@@ -25,6 +35,7 @@ function MenuRow({
   tone?: TileTone;
   danger?: boolean;
   badge?: number;
+  selected?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -41,7 +52,11 @@ function MenuRow({
       {badge ? (
         <span className="rounded-full bg-rose-500 px-2 py-0.5 text-xs font-bold text-white">{badge > 99 ? '99+' : badge}</span>
       ) : null}
-      {!danger && <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300 dark:text-zinc-600" />}
+      {selected ? (
+        <Check className="h-4 w-4 shrink-0 text-[#5B21B6] dark:text-violet-300" />
+      ) : (
+        !danger && <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300 dark:text-zinc-600" />
+      )}
     </button>
   );
 }
@@ -70,6 +85,7 @@ export default function MobileMenuPage({
   onOpen,
   onTour,
   onSignOut,
+  viewAs,
 }: {
   profile: { displayName?: string | null; email: string; avatarUrl?: string | null };
   roleLabel: string;
@@ -78,6 +94,8 @@ export default function MobileMenuPage({
   onOpen: (id: string) => void;
   onTour: () => void;
   onSignOut: () => void;
+  /** Admins can preview the workspace as another role. */
+  viewAs?: { current: UserRole; onSelect: (role: UserRole) => void };
 }) {
   return (
     // Bottom padding clears the fixed tab bar (60px + the phone's safe area) so Sign out is never hidden.
@@ -122,6 +140,21 @@ export default function MobileMenuPage({
           })}
         </MenuGroup>
       ))}
+
+      {viewAs && (
+        <MenuGroup title="View as">
+          {VIEW_AS.map((item) => (
+            <MenuRow
+              key={item.role}
+              label={item.label}
+              icon={item.icon}
+              tone={item.tone}
+              selected={viewAs.current === item.role}
+              onClick={() => viewAs.onSelect(item.role)}
+            />
+          ))}
+        </MenuGroup>
+      )}
 
       <MenuGroup title="Account">
         <MenuRow

@@ -110,7 +110,7 @@ export default function TenantsTab({
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 max-sm:pr-36 dark:text-white">Tenants</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white">Tenants</h1>
           <p className="text-sm text-zinc-500">{counts.active} living in your units · {counts.invited} waiting to accept their invite</p>
         </div>
         <div className="hidden gap-2 sm:flex">

@@ -17,7 +17,7 @@ interface MobileTabBarProps {
   /** Tab ids that show an unread dot. */
   dotIds?: string[];
   /** A trailing "Menu" tab that opens the Menu page. */
-  menu?: { active: boolean; onOpen: () => void };
+  menu?: { active: boolean; onOpen: () => void; dot?: boolean };
 }
 
 function TabButton({
@@ -99,6 +99,7 @@ export function MobileTabBar({ tabs, activeId, onSelect, role, dotIds = [], menu
             symbol="menu"
             activeClass="bg-zinc-800 dark:bg-zinc-600"
             active={menu.active}
+            dot={menu.dot}
             onClick={menu.onOpen}
           />
         )}

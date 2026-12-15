@@ -71,7 +71,7 @@ export default function PropertiesTab(props: PropertiesTabProps) {
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 max-sm:pr-36 dark:text-white">Your properties</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white">Your properties</h1>
           <p className="text-sm text-zinc-500">
             {props.allowBuildings && buildings.length > 0 ? `${buildings.length} ${buildings.length === 1 ? 'building' : 'buildings'} · ` : ''}
             {count('rented')} occupied
