@@ -5,6 +5,7 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Home,
   Send,
@@ -19,7 +20,8 @@ import { IconTile, type TileTone } from '@/components/ui/icon-tile';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { nonDepositBilled, nonDepositCollected } from '../../../../shared/billing';
 import type { Property, RentPayment } from './types';
-import { ActionButton, EmptyBlock, Panel, SearchInput, StatusPill, daysLate, isLate, kes, shortDate } from './ui';
+import { ActionButton, EmptyBlock, MobileFilterButton, Panel, SearchInput, StatusPill, daysLate, isLate, kes, shortDate } from './ui';
+import { BottomSheet, SheetAction } from '../ui-mobile/BottomSheet';
 
 export type UnitRentFilter = 'all' | 'unpaid' | 'overdue' | 'due-soon' | 'verifying' | 'paid' | 'vacant';
 
@@ -121,6 +123,9 @@ export default function UnitRentBoard({
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [filter, setFilter] = useState<UnitRentFilter>('all');
   const [search, setSearch] = useState('');
+  // Phones: rows have no buttons; tapping one opens this sheet with its actions.
+  const [sheetRow, setSheetRow] = useState<UnitRentRow | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   const monthOptions = useMemo(() => {
     const set = new Set<string>([currentMonth]);
@@ -297,6 +302,16 @@ export default function UnitRentBoard({
     });
   }, [rows, filter, search]);
 
+  const filterChips: { id: UnitRentFilter; label: string; count: number }[] = [
+    { id: 'all', label: 'All occupied', count: occupiedRows.length },
+    { id: 'unpaid', label: 'Not paid', count: unpaidRows.length },
+    { id: 'overdue', label: 'Overdue', count: overdueRows.length },
+    { id: 'due-soon', label: 'Due soon', count: dueSoonRows.length },
+    ...(verifyingRows.length > 0 ? [{ id: 'verifying' as const, label: 'Confirm', count: verifyingRows.length }] : []),
+    { id: 'paid', label: 'Paid', count: paidRows.length },
+    { id: 'vacant', label: 'Vacant', count: vacantRows.length },
+  ];
+
   const pager = usePagination(filtered, compact ? 6 : 12);
   const visibleRows = compact ? filtered.slice(0, 6) : pager.pageItems;
 
@@ -439,21 +454,14 @@ export default function UnitRentBoard({
 
       {/* Filter Pills + Search */}
       <div className="flex flex-col gap-2 border-b border-[#221844]/[0.06] px-4 py-2.5 dark:border-white/[0.06] sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3">
-        <div className="no-scrollbar inline-flex max-w-full self-start overflow-x-auto rounded-lg bg-zinc-100 sm:self-auto p-0.5 dark:bg-white/[0.06]" role="tablist" aria-label="Filter units by rent status">
-          {(
-            [
-              { id: 'all', label: 'All occupied', count: occupiedRows.length },
-              { id: 'unpaid', label: 'Not paid', count: unpaidRows.length },
-              { id: 'overdue', label: 'Overdue', count: overdueRows.length },
-              { id: 'due-soon', label: 'Due soon', count: dueSoonRows.length },
-              ...(verifyingRows.length > 0 ? [{ id: 'verifying' as const, label: 'Confirm', count: verifyingRows.length }] : []),
-              { id: 'paid', label: 'Paid', count: paidRows.length },
-              { id: 'vacant', label: 'Vacant', count: vacantRows.length },
-            ] as const
-          ).map((chip) => {
+        {/* Phones: one Filter button instead of a sideways-scrolling chip row. */}
+        <MobileFilterButton
+          className="self-start sm:hidden"
+          sections={[{ value: filter, defaultValue: 'all', onChange: (id) => setFilter(id as UnitRentFilter), options: filterChips }]}
+        />
+        <div className="no-scrollbar hidden max-w-full overflow-x-auto rounded-lg bg-zinc-100 p-0.5 sm:inline-flex dark:bg-white/[0.06]" role="tablist" aria-label="Filter units by rent status">
+          {filterChips.map((chip) => {
             const active = filter === chip.id;
-            // On mobile, hide zero-count secondary filters unless currently selected so small portfolios stay clean
-            const hideOnMobile = chip.id !== 'all' && chip.count === 0 && !active;
             return (
               <button
                 key={chip.id}
@@ -461,7 +469,7 @@ export default function UnitRentBoard({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setFilter(chip.id)}
-                className={`${hideOnMobile ? 'hidden sm:inline-flex' : 'inline-flex'} shrink-0 cursor-pointer items-center rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`inline-flex shrink-0 cursor-pointer items-center rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                   active
                     ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/10 dark:text-white'
                     : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
@@ -508,8 +516,19 @@ export default function UnitRentBoard({
               return (
                 <li
                   key={row.property.id}
-                  className="flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-[#F8F7FC] dark:hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-3.5"
+                  className="relative flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-[#F8F7FC] dark:hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-3.5"
                 >
+                  {hasActionButtons && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSheetRow(row);
+                        setSheetOpen(true);
+                      }}
+                      aria-label={`Actions for ${row.property.title}`}
+                      className="absolute inset-0 z-[1] active:bg-zinc-900/[0.03] sm:hidden dark:active:bg-white/[0.04]"
+                    />
+                  )}
                   <div className="flex min-w-0 flex-1 items-start gap-3">
                     <span
                       className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${
@@ -537,9 +556,12 @@ export default function UnitRentBoard({
                           <StatusPill status={row.status === 'unbilled' ? 'pending' : row.status} />
                         </div>
                         {/* Mobile inline right-aligned amount: eliminates extra divider row on paid/vacant rows */}
-                        <span className="shrink-0 text-right text-sm font-bold tabular-nums text-[#161426] dark:text-white sm:hidden">
-                          {amountText}
-                          {row.status === 'vacant' && <span className="text-[11px] font-normal text-[#8A86A1]">/mo</span>}
+                        <span className="flex shrink-0 items-center gap-0.5 text-right text-sm font-bold tabular-nums text-[#161426] dark:text-white sm:hidden">
+                          <span>
+                            {amountText}
+                            {row.status === 'vacant' && <span className="text-[11px] font-normal text-[#8A86A1]">/mo</span>}
+                          </span>
+                          {hasActionButtons && <ChevronRight className="-mr-1 h-4 w-4 text-zinc-400" />}
                         </span>
                       </div>
 
@@ -591,11 +613,7 @@ export default function UnitRentBoard({
                     </div>
                   </div>
 
-                  <div
-                    className={`${
-                      hasActionButtons ? 'flex pl-12 sm:pl-0' : 'hidden sm:flex'
-                    } flex-wrap items-center justify-end gap-2 sm:shrink-0`}
-                  >
+                  <div className="hidden flex-wrap items-center justify-end gap-2 sm:flex sm:shrink-0">
                     <span className="hidden text-sm font-bold tabular-nums text-[#161426] dark:text-white sm:inline">
                       {amountText}
                       {row.paid > 0 && row.status !== 'paid' && <span className="ml-1 text-xs font-normal text-[#8A86A1]">of {kes(row.amount)}</span>}
@@ -680,7 +698,82 @@ export default function UnitRentBoard({
           )}
         </>
       )}
+
+      {sheetRow && (
+        <RowActionsSheet
+          open={sheetOpen}
+          onOpenChange={setSheetOpen}
+          row={sheetRow}
+          onRemind={onRemind}
+          onRecordCash={onRecordCash}
+          onRecordPayment={onRecordPayment}
+          onRejectPayment={onRejectPayment}
+          onAssign={onAssign}
+        />
+      )}
     </Panel>
+  );
+}
+
+/** Phone sheet with one unit's rent actions (the same handlers as the desktop row buttons). */
+function RowActionsSheet({
+  open,
+  onOpenChange,
+  row,
+  onRemind,
+  onRecordCash,
+  onRecordPayment,
+  onRejectPayment,
+  onAssign,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  row: UnitRentRow;
+  onRemind: (payment: RentPayment) => void;
+  onRecordCash: (payment: RentPayment) => void;
+  onRecordPayment?: (payment: RentPayment) => void;
+  onRejectPayment?: (payment: RentPayment) => void;
+  onAssign?: (property: Property) => void;
+}) {
+  const p = row.payment;
+  const owed = Math.max(0, row.amount - row.paid);
+  const description =
+    row.status === 'vacant'
+      ? `Vacant · ${kes(row.amount)}/mo`
+      : row.status === 'verifying'
+        ? `${row.tenantLabel} · ${row.submittedReceipt || 'Sent a payment code'}`
+        : `${row.tenantLabel} · ${kes(owed)} ${row.status === 'overdue' ? 'overdue' : 'due'}`;
+  return (
+    <BottomSheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`${row.property.title}${row.property.unitNumber && !row.property.title.includes(row.property.unitNumber) ? ` · Unit ${row.property.unitNumber}` : ''}`}
+      description={description}
+    >
+      {p && (row.status === 'overdue' || row.status === 'due-soon') && (
+        <>
+          <SheetAction
+            icon={Wallet}
+            tone="payments"
+            label={onRecordPayment ? 'Record payment' : 'Mark paid'}
+            hint={onRecordPayment ? 'Amount, method and reference' : `Record ${kes(owed)} as received`}
+            onSelect={() => (onRecordPayment ? onRecordPayment(p) : onRecordCash(p))}
+          />
+          <SheetAction icon={Send} tone="invites" label="Send reminder" hint="By email, push and in-app notice" onSelect={() => onRemind(p)} />
+        </>
+      )}
+      {p && row.status === 'verifying' && (
+        <>
+          <SheetAction icon={CheckCircle2} tone="payments" label="Confirm paid" hint="The tenant gets a receipt" onSelect={() => onRecordCash(p)} />
+          {onRejectPayment && (
+            <SheetAction icon={XCircle} tone="danger" label="Reject" hint="Ask the tenant to send the right code" danger onSelect={() => onRejectPayment(p)} />
+          )}
+        </>
+      )}
+      {row.status === 'vacant' && onAssign && (
+        <SheetAction icon={UserPlus} tone="tenants" label="Assign tenant" hint="Move a tenant into this unit" onSelect={() => onAssign(row.property)} />
+      )}
+    </BottomSheet>
   );
 }
 

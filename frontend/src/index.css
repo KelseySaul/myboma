@@ -939,6 +939,15 @@ body {
   }
 }
 
+/* ---------- Signed-in scroll container ---------- */
+/* Momentum scrolling and no rubber-band hand-off to the page behind. The fixed bars over it
+   are solid (no backdrop blur), so the WebView doesn't re-blur them on every scroll frame. */
+.app-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+}
+
 /* ---------- Mobile Bottom Nav Safe Area ---------- */
 .mobile-bottom-nav {
   bottom: 0 !important;

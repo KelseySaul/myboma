@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { Fragment, useState, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import {
@@ -75,6 +75,9 @@ import {
 import { getBrandFontOption } from '../../../shared/whitelabel';
 import { useAdminDashboard, useAdminPendingInvites, useAuditLogs, useSubscriptionPlans, useSuperAdminAccounts } from '../lib/queries';
 import AdminOverview from './admin/AdminOverview';
+import AgencyPortfolio from './agency/AgencyPortfolio';
+import AgencyStatements from './agency/AgencyStatements';
+import AgencyBrandingSection from './agency/AgencyBrandingSection';
 import SuperAdminRevenueView from './admin/SuperAdminRevenueView';
 import SuperAdminPlansView from './admin/SuperAdminPlansView';
 import UserPlanDialog, { type PlanTargetUser } from './admin/UserPlanDialog';
@@ -167,7 +170,15 @@ const TAB_TITLES: Record<string, { title: string; description: string }> = {
   platforms: { title: 'Platforms', description: 'Separate workspaces for agencies and their landlords.' },
   verification: { title: 'Listing verification', description: 'Check new listings before they appear on the homepage.' },
   audit: { title: 'Activity log', description: 'A record of important actions, newest first.' },
+  // Agency (Pro Plus property manager) pages
+  landlords: { title: 'Landlords', description: 'The owners you manage for, with their units, rent and repairs.' },
+  statements: { title: 'Owner statements', description: 'Monthly statements for each owner, ready to download.' },
+  branding: { title: 'Branding', description: 'Your agency name, logo and colour.' },
 };
+
+/** An agency's home is its portfolio rather than the platform overview. */
+const AGENCY_HOME_TITLE = { title: 'Portfolio', description: 'Your landlords, units and rent at a glance.' };
+const AGENCY_TABS = ['landlords', 'statements', 'branding'];
 
 export default function AdminDashboard({
   profile,
@@ -180,6 +191,7 @@ export default function AdminDashboard({
   const queryClient = useQueryClient();
   const { data: livePlans = DEFAULT_SUBSCRIPTION_PLANS } = useSubscriptionPlans();
   const isSuperAdminScoped = Boolean(profile.isSuperAdmin && onChangeSuperAdminAccountIds);
+  const isAgencyManager = profile.role === 'admin' && !profile.isAdmin && !profile.isSuperAdmin;
   const selectedAccountIds = superAdminAccountIds ?? [];
   const selectedAccountIdsKey = selectedAccountIds.join(',');
   // Platform-wide aggregate is supported on the backend when no individual account is selected,
@@ -223,6 +235,7 @@ export default function AdminDashboard({
   const [adminPropertySearch, setAdminPropertySearch] = useState('');
   const [adminPropertyStatusFilter, setAdminPropertyStatusFilter] = useState<'all' | 'available' | 'rented' | 'booked'>('all');
   const [adminPropertyPage, setAdminPropertyPage] = useState(1);
+  const [expandedBuildingIds, setExpandedBuildingIds] = useState<string[]>([]);
   const [inspectingProperty, setInspectingProperty] = useState<any | null>(null);
   const addImageInputRef = useRef<HTMLInputElement>(null);
   const editImageInputRef = useRef<HTMLInputElement>(null);
@@ -1039,11 +1052,176 @@ export default function AdminDashboard({
       platName.toLowerCase().includes(search)
     );
   });
-  const totalAdminPropertyPages = Math.ceil(filteredProps.length / 10);
-  const paginatedProps = filteredProps.slice(
+  // A building with several units is one row; its units show when the row is opened.
+  type AdminPropertyListRow =
+    | { kind: 'unit'; unit: any }
+    | { kind: 'building'; id: string; building: any; units: any[] };
+  const adminPropertyRows: AdminPropertyListRow[] = (() => {
+    const unitsByBuilding = new Map<string, any[]>();
+    for (const p of filteredProps) {
+      if (!p.buildingId || !buildings.some((b) => b.id === p.buildingId)) continue;
+      unitsByBuilding.set(p.buildingId, [...(unitsByBuilding.get(p.buildingId) ?? []), p]);
+    }
+    const rows: AdminPropertyListRow[] = [];
+    const seen = new Set<string>();
+    for (const p of filteredProps) {
+      const group = p.buildingId ? unitsByBuilding.get(p.buildingId) : undefined;
+      if (!group || group.length < 2) {
+        rows.push({ kind: 'unit', unit: p });
+      } else if (!seen.has(p.buildingId)) {
+        seen.add(p.buildingId);
+        rows.push({ kind: 'building', id: p.buildingId, building: buildings.find((b) => b.id === p.buildingId), units: group });
+      }
+    }
+    return rows;
+  })();
+  const totalAdminPropertyPages = Math.ceil(adminPropertyRows.length / 10);
+  const paginatedPropertyRows = adminPropertyRows.slice(
     (adminPropertyPage - 1) * 10,
     adminPropertyPage * 10
   );
+
+  const renderAdminUnitRow = (p: any, nested = false) => {
+                    const typeInfo = propertyTypeMeta(p.type);
+                    const TypeIcon = typeInfo.icon;
+                    const coverUrl = parseImageList(p.images)[0];
+                    const landlord = users.find((u) => u.uid === p.landlordId);
+                    const platformName = platforms.find((plat) => plat.id === p.platformId)?.name;
+
+                    return (
+                      <TableRow
+                        key={p.id}
+                        onClick={() => setInspectingProperty(p)}
+                        className={`group cursor-pointer ${nested ? 'bg-zinc-50/70 dark:bg-white/[0.02]' : ''}`}
+                      >
+                        <TableCell className={`py-3 sm:px-5 ${nested ? 'pl-9 sm:pl-12' : 'px-4'}`}>
+                          <div className="flex items-center gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#1C2B33]/[0.08] bg-[#F0F2F5] text-[#5F6C7B] dark:border-white/[0.08] dark:bg-white/[0.06] dark:text-slate-300">
+                              {coverUrl ? (
+                                <img src={resolveMediaUrl(coverUrl)} alt="" className="h-full w-full object-cover" loading="lazy" />
+                              ) : (
+                                <TypeIcon className="h-4 w-4" strokeWidth={1.75} />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="max-w-[12rem] truncate text-[13.5px] font-semibold text-[#161426] group-hover:text-violet-700 sm:max-w-xs dark:text-white dark:group-hover:text-violet-300">
+                                {p.title}
+                              </p>
+                              <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[#5D5A73] dark:text-slate-400">
+                                <span className="truncate">{p.location || 'No area'}</span>
+                                <span className="text-[#CBD5E1] dark:text-slate-600">·</span>
+                                <span className="shrink-0">{typeInfo.label}</span>
+                              </p>
+                              <div className="mt-1 flex items-center gap-2 md:hidden">
+                                <span className="text-xs font-semibold tabular-nums text-[#161426] dark:text-white">
+                                  {formatKes(p.price)}{typeInfo.suffix}
+                                </span>
+                                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.2 text-[10px] font-semibold sm:hidden ${
+                                  p.status === 'available'
+                                    ? 'bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300'
+                                    : p.status === 'rented'
+                                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
+                                      : 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                                }`}>
+                                  {p.status === 'available' ? 'Available' : p.status === 'rented' ? 'Rented' : 'Booked'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell className="hidden md:table-cell">
+                          {landlord ? (
+                            <div className="flex items-center gap-2">
+                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F0F2F5] text-[11px] font-semibold text-[#1C2B33] dark:bg-white/10 dark:text-slate-200">
+                                {landlord.displayName?.charAt(0).toUpperCase() || 'L'}
+                              </span>
+                              <span className="max-w-[9rem] truncate text-[13px] font-medium text-[#1C2B33] dark:text-slate-200">
+                                {landlord.displayName}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-[#8A94A6]">Unassigned</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="hidden text-right md:table-cell">
+                          <span className="font-semibold tabular-nums text-[#1C2B33] dark:text-white">
+                            {formatKes(p.price)}
+                          </span>
+                          <span className="ml-0.5 text-xs font-normal text-[#8A94A6]">{typeInfo.suffix}</span>
+                        </TableCell>
+                        <TableCell className="hidden sm:table-cell">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
+                              p.status === 'available'
+                                ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-600/20 dark:bg-violet-500/15 dark:text-violet-300'
+                                : p.status === 'rented'
+                                  ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-600/20 dark:bg-indigo-500/15 dark:text-indigo-300'
+                                  : 'bg-amber-50 text-amber-700 ring-1 ring-amber-600/15 dark:bg-amber-500/15 dark:text-amber-300'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                p.status === 'available'
+                                  ? 'bg-violet-600'
+                                  : p.status === 'rented'
+                                    ? 'bg-indigo-500'
+                                    : 'bg-amber-500'
+                              }`}
+                            />
+                            {p.status === 'available' ? 'Available' : p.status === 'rented' ? 'Rented' : 'Booked'}
+                          </span>
+                        </TableCell>
+                        {profile.isSuperAdmin && (
+                          <TableCell className="hidden lg:table-cell">
+                            {platformName ? (
+                              <span className="inline-flex rounded-md bg-[#F0F2F5] px-2 py-0.5 text-xs font-medium text-[#5F6C7B] dark:bg-white/8 dark:text-slate-300">
+                                {platformName}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-[#8A94A6]">-</span>
+                            )}
+                          </TableCell>
+                        )}
+                        <TableCell className="px-4 py-3 text-right sm:px-5" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              title="Edit property"
+                              aria-label="Edit property"
+                              onClick={() => { setEditingProperty(p); setIsEditPropertyOpen(true); }}
+                            >
+                              <Pencil />
+                            </Button>
+                            <DropdownMenu>
+                              <DropdownMenuTrigger render={
+                                <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${p.title}`}>
+                                  <MoreHorizontal />
+                                </Button>
+                              } />
+                              <DropdownMenuContent align="end" className="w-44 rounded-lg border border-[#1C2B33]/[0.10] bg-white p-1 shadow-lg dark:border-white/[0.10] dark:bg-[#1A1D21]">
+                                <DropdownMenuItem onClick={() => setInspectingProperty(p)} className="rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer">
+                                  <Eye className="mr-2 h-3.5 w-3.5 text-[#5F6C7B]" /> Inspect details
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => { setEditingProperty(p); setIsEditPropertyOpen(true); }} className="rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer">
+                                  <Pencil className="mr-2 h-3.5 w-3.5 text-[#5F6C7B]" /> Edit property
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => { setSelectedPropertyToAssign(p.id); setAssignLandlordId(p.landlordId || ''); setIsAssignLandlordOpen(true); }} className="rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer">
+                                  <UserCheck className="mr-2 h-3.5 w-3.5 text-[#5F6C7B]" /> Assign landlord
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator className="my-1" />
+                                <DropdownMenuItem onClick={() => handleDeleteProperty(p.id)} className="rounded-md px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30 cursor-pointer">
+                                  <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete property
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+  };
+  const toggleBuildingRow = (id: string) =>
+    setExpandedBuildingIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
 
   // Pagination calculations - Platform Leases
   const filteredPlats = platforms.filter(plat => {
@@ -1078,6 +1256,12 @@ export default function AdminDashboard({
   );
 
   const showPlatformFilter = profile.isSuperAdmin && !['revenue', 'plans', 'audit', 'verification'].includes(activeTab);
+  const tabTitle =
+    isAgencyManager && (activeTab === 'dashboard' || !activeTab) ? AGENCY_HOME_TITLE : TAB_TITLES[activeTab || 'dashboard'];
+  const openInviteLandlord = () => {
+    setActiveTab('registered');
+    setIsInviteUserOpen(true);
+  };
 
   return (
     <div className="db w-full min-w-0 pb-24 sm:pb-12 animate-in fade-in duration-300">
@@ -1086,10 +1270,10 @@ export default function AdminDashboard({
         <div className="flex flex-col justify-between gap-2 md:flex-row md:items-center sm:gap-4">
           <div className="min-w-0">
             <h1 className="truncate text-base font-semibold tracking-[-0.02em] text-zinc-950 sm:text-xl dark:text-white">
-              {TAB_TITLES[activeTab || 'dashboard']?.title ?? 'Overview'}
+              {tabTitle?.title ?? 'Overview'}
             </h1>
             <p className="mt-0.5 truncate text-[11px] text-zinc-500 sm:text-xs dark:text-slate-400">
-              {TAB_TITLES[activeTab || 'dashboard']?.description ?? ''}
+              {tabTitle?.description ?? ''}
             </p>
           </div>
 
@@ -1319,8 +1503,29 @@ export default function AdminDashboard({
         </div>
       </div>
 
+      {/* ── Agency pages: portfolio home, landlords, owner statements, branding ── */}
+      {isAgencyManager && (activeTab === 'dashboard' || !activeTab || AGENCY_TABS.includes(activeTab)) && (
+        <div className="px-3 pt-3.5 sm:px-6 sm:pt-6 md:px-8">
+          {(activeTab === 'dashboard' || !activeTab || activeTab === 'landlords') && (
+            <AgencyPortfolio
+              key={activeTab || 'dashboard'}
+              profile={profile}
+              view={activeTab === 'landlords' ? 'landlords' : 'portfolio'}
+              onNavigate={setActiveTab}
+              onInviteLandlord={openInviteLandlord}
+            />
+          )}
+          {activeTab === 'statements' && <AgencyStatements profile={profile} onNavigate={setActiveTab} />}
+          {activeTab === 'branding' && (
+            <div className="max-w-3xl">
+              <AgencyBrandingSection uid={profile.uid} />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ── Overview (real numbers from /admin/overview) ── */}
-      {(activeTab === 'dashboard' || !activeTab) && (
+      {!isAgencyManager && (activeTab === 'dashboard' || !activeTab) && (
         <div className="px-3 pt-3.5 sm:px-6 sm:pt-6 md:px-8">
           {isSuperAdminScoped && (
             <SuperAdminAccountFilterBar
@@ -2294,146 +2499,67 @@ export default function AdminDashboard({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {paginatedProps.map((p) => {
-                    const typeInfo = propertyTypeMeta(p.type);
-                    const TypeIcon = typeInfo.icon;
-                    const coverUrl = parseImageList(p.images)[0];
-                    const landlord = users.find((u) => u.uid === p.landlordId);
-                    const platformName = platforms.find((plat) => plat.id === p.platformId)?.name;
-
+                  {paginatedPropertyRows.map((row) => {
+                    if (row.kind === 'unit') return renderAdminUnitRow(row.unit);
+                    const open = expandedBuildingIds.includes(row.id) || Boolean(adminPropertySearch);
+                    const landlord = users.find((u) => u.uid === (row.building?.landlordId || row.units[0]?.landlordId));
+                    const available = row.units.filter((u) => u.status === 'available').length;
+                    const rented = row.units.filter((u) => u.status === 'rented').length;
+                    const prices = row.units.map((u) => Number(u.price) || 0);
+                    const minPrice = Math.min(...prices);
+                    const maxPrice = Math.max(...prices);
+                    const platformName = platforms.find((plat) => plat.id === row.units[0]?.platformId)?.name;
                     return (
-                      <TableRow
-                        key={p.id}
-                        onClick={() => setInspectingProperty(p)}
-                        className="group cursor-pointer"
-                      >
-                        <TableCell className="px-4 py-3 sm:px-5">
-                          <div className="flex items-center gap-3">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#1C2B33]/[0.08] bg-[#F0F2F5] text-[#5F6C7B] dark:border-white/[0.08] dark:bg-white/[0.06] dark:text-slate-300">
-                              {coverUrl ? (
-                                <img src={resolveMediaUrl(coverUrl)} alt="" className="h-full w-full object-cover" loading="lazy" />
-                              ) : (
-                                <TypeIcon className="h-4 w-4" strokeWidth={1.75} />
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="max-w-[12rem] truncate text-[13.5px] font-semibold text-[#161426] group-hover:text-violet-700 sm:max-w-xs dark:text-white dark:group-hover:text-violet-300">
-                                {p.title}
-                              </p>
-                              <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[#5D5A73] dark:text-slate-400">
-                                <span className="truncate">{p.location || 'No area'}</span>
-                                <span className="text-[#CBD5E1] dark:text-slate-600">·</span>
-                                <span className="shrink-0">{typeInfo.label}</span>
-                              </p>
-                              <div className="mt-1 flex items-center gap-2 md:hidden">
-                                <span className="text-xs font-semibold tabular-nums text-[#161426] dark:text-white">
-                                  {formatKes(p.price)}{typeInfo.suffix}
-                                </span>
-                                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.2 text-[10px] font-semibold sm:hidden ${
-                                  p.status === 'available'
-                                    ? 'bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300'
-                                    : p.status === 'rented'
-                                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
-                                      : 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
-                                }`}>
-                                  {p.status === 'available' ? 'Available' : p.status === 'rented' ? 'Rented' : 'Booked'}
-                                </span>
+                      <Fragment key={`building-${row.id}`}>
+                        <TableRow onClick={() => toggleBuildingRow(row.id)} className="group cursor-pointer" aria-expanded={open}>
+                          <TableCell className="px-4 py-3 sm:px-5">
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-sky-500 text-white">
+                                <Building2 className="h-4.5 w-4.5" strokeWidth={1.75} />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="max-w-[12rem] truncate text-[13.5px] font-semibold text-[#161426] group-hover:text-violet-700 sm:max-w-xs dark:text-white dark:group-hover:text-violet-300">
+                                  {row.building?.name || 'Building'}
+                                </p>
+                                <p className="mt-0.5 truncate text-xs text-[#5D5A73] dark:text-slate-400">
+                                  {row.units.length} units · {available} available · {rented} rented
+                                </p>
                               </div>
                             </div>
-                          </div>
-                        </TableCell>
-                        <TableCell className="hidden md:table-cell">
-                          {landlord ? (
-                            <div className="flex items-center gap-2">
-                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F0F2F5] text-[11px] font-semibold text-[#1C2B33] dark:bg-white/10 dark:text-slate-200">
-                                {landlord.displayName?.charAt(0).toUpperCase() || 'L'}
-                              </span>
-                              <span className="max-w-[9rem] truncate text-[13px] font-medium text-[#1C2B33] dark:text-slate-200">
-                                {landlord.displayName}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-[#8A94A6]">Unassigned</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="hidden text-right md:table-cell">
-                          <span className="font-semibold tabular-nums text-[#1C2B33] dark:text-white">
-                            {formatKes(p.price)}
-                          </span>
-                          <span className="ml-0.5 text-xs font-normal text-[#8A94A6]">{typeInfo.suffix}</span>
-                        </TableCell>
-                        <TableCell className="hidden sm:table-cell">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
-                              p.status === 'available'
-                                ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-600/20 dark:bg-violet-500/15 dark:text-violet-300'
-                                : p.status === 'rented'
-                                  ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-600/20 dark:bg-indigo-500/15 dark:text-indigo-300'
-                                  : 'bg-amber-50 text-amber-700 ring-1 ring-amber-600/15 dark:bg-amber-500/15 dark:text-amber-300'
-                            }`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                p.status === 'available'
-                                  ? 'bg-violet-600'
-                                  : p.status === 'rented'
-                                    ? 'bg-indigo-500'
-                                    : 'bg-amber-500'
-                              }`}
-                            />
-                            {p.status === 'available' ? 'Available' : p.status === 'rented' ? 'Rented' : 'Booked'}
-                          </span>
-                        </TableCell>
-                        {profile.isSuperAdmin && (
-                          <TableCell className="hidden lg:table-cell">
-                            {platformName ? (
-                              <span className="inline-flex rounded-md bg-[#F0F2F5] px-2 py-0.5 text-xs font-medium text-[#5F6C7B] dark:bg-white/8 dark:text-slate-300">
-                                {platformName}
-                              </span>
-                            ) : (
-                              <span className="text-xs text-[#8A94A6]">-</span>
-                            )}
                           </TableCell>
-                        )}
-                        <TableCell className="px-4 py-3 text-right sm:px-5" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-end gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              title="Edit property"
-                              aria-label="Edit property"
-                              onClick={() => { setEditingProperty(p); setIsEditPropertyOpen(true); }}
-                            >
-                              <Pencil />
-                            </Button>
-                            <DropdownMenu>
-                              <DropdownMenuTrigger render={
-                                <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${p.title}`}>
-                                  <MoreHorizontal />
-                                </Button>
-                              } />
-                              <DropdownMenuContent align="end" className="w-44 rounded-lg border border-[#1C2B33]/[0.10] bg-white p-1 shadow-lg dark:border-white/[0.10] dark:bg-[#1A1D21]">
-                                <DropdownMenuItem onClick={() => setInspectingProperty(p)} className="rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer">
-                                  <Eye className="mr-2 h-3.5 w-3.5 text-[#5F6C7B]" /> Inspect details
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => { setEditingProperty(p); setIsEditPropertyOpen(true); }} className="rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer">
-                                  <Pencil className="mr-2 h-3.5 w-3.5 text-[#5F6C7B]" /> Edit property
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => { setSelectedPropertyToAssign(p.id); setAssignLandlordId(p.landlordId || ''); setIsAssignLandlordOpen(true); }} className="rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer">
-                                  <UserCheck className="mr-2 h-3.5 w-3.5 text-[#5F6C7B]" /> Assign landlord
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator className="my-1" />
-                                <DropdownMenuItem onClick={() => handleDeleteProperty(p.id)} className="rounded-md px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30 cursor-pointer">
-                                  <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete property
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </div>
-                        </TableCell>
-                      </TableRow>
+                          <TableCell className="hidden md:table-cell">
+                            <span className="max-w-[9rem] truncate text-[13px] font-medium text-[#1C2B33] dark:text-slate-200">
+                              {landlord?.displayName || 'Unassigned'}
+                            </span>
+                          </TableCell>
+                          <TableCell className="hidden text-right md:table-cell">
+                            <span className="font-semibold tabular-nums text-[#1C2B33] dark:text-white">
+                              {minPrice === maxPrice ? formatKes(minPrice) : `${formatKes(minPrice)} - ${formatKes(maxPrice)}`}
+                            </span>
+                          </TableCell>
+                          <TableCell className="hidden sm:table-cell">
+                            <span className="inline-flex items-center rounded-full bg-sky-50 px-2.5 py-0.5 text-[11.5px] font-medium text-sky-700 ring-1 ring-sky-600/20 dark:bg-sky-500/15 dark:text-sky-300">
+                              Building
+                            </span>
+                          </TableCell>
+                          {profile.isSuperAdmin && (
+                            <TableCell className="hidden lg:table-cell">
+                              {platformName ? (
+                                <span className="inline-flex rounded-md bg-[#F0F2F5] px-2 py-0.5 text-xs font-medium text-[#5F6C7B] dark:bg-white/8 dark:text-slate-300">{platformName}</span>
+                              ) : (
+                                <span className="text-xs text-[#8A94A6]">-</span>
+                              )}
+                            </TableCell>
+                          )}
+                          <TableCell className="px-4 py-3 text-right sm:px-5">
+                            <ChevronDown className={`ml-auto h-4 w-4 text-[#8A94A6] transition-transform ${open ? 'rotate-180' : ''}`} />
+                          </TableCell>
+                        </TableRow>
+                        {open && row.units.map((unit) => renderAdminUnitRow(unit, true))}
+                      </Fragment>
                     );
                   })}
-                  {paginatedProps.length === 0 && (
+                  {paginatedPropertyRows.length === 0 && (
                     <TableRow className="hover:bg-transparent">
                       <TableCell colSpan={profile.isSuperAdmin ? 6 : 5} className="h-44 text-center">
                         <div className="flex flex-col items-center justify-center gap-2">
@@ -2453,10 +2579,10 @@ export default function AdminDashboard({
                 <Pagination
                   page={adminPropertyPage}
                   pageCount={Math.max(1, totalAdminPropertyPages)}
-                  total={filteredProps.length}
+                  total={adminPropertyRows.length}
                   pageSize={10}
                   onPageChange={setAdminPropertyPage}
-                  label="properties"
+                  label="buildings and units"
                 />
               </div>
             </CardContent>

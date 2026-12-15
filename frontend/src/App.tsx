@@ -255,6 +255,13 @@ export default function App() {
   }, []);
 
   const brandPlatformId = (impersonatedProfile ?? profile)?.platformId ?? null;
+  // Bumped when an agency saves its branding, so the sidebar logo and name refresh at once.
+  const [brandVersion, setBrandVersion] = useState(0);
+  useEffect(() => {
+    const onBrandingUpdated = () => setBrandVersion((v) => v + 1);
+    window.addEventListener('myboma:branding-updated', onBrandingUpdated);
+    return () => window.removeEventListener('myboma:branding-updated', onBrandingUpdated);
+  }, []);
   useEffect(() => {
     if (!user || !brandPlatformId) {
       setActiveBrand(null);
@@ -277,7 +284,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, brandPlatformId]);
+  }, [user?.id, brandPlatformId, brandVersion]);
 
   // Forced password reset state
   const [newPassword, setNewPassword] = useState('');
@@ -420,7 +427,10 @@ export default function App() {
     } catch { /* storage unavailable */ }
 
     if (user) {
-      const pref = localStorage.getItem(`myboma_default_page_${user.id}`);
+      // A reload returns to the page you were on; a fresh launch opens your chosen start page.
+      let lastTab: string | null = null;
+      try { lastTab = sessionStorage.getItem(`myboma_last_tab_${user.id}`); } catch { /* storage unavailable */ }
+      const pref = lastTab ?? localStorage.getItem(`myboma_default_page_${user.id}`);
       if (pref) setActiveTab(pref);
       initializeOneSignal().then(async () => {
         await syncOneSignalIdentity(user.id);
@@ -639,6 +649,9 @@ export default function App() {
       window.history.pushState({ mbTab: activeTab, mbDepth: (state.mbDepth || 0) + 1 }, '');
     }
     mainScrollRef.current?.scrollTo({ top: 0 });
+    try {
+      if (activeProfile) sessionStorage.setItem(`myboma_last_tab_${activeProfile.uid}`, activeTab);
+    } catch { /* storage unavailable */ }
   }, [activeTab, signedIn]);
   useEffect(() => {
     if (!signedIn) return;
@@ -672,9 +685,10 @@ export default function App() {
     mustChangePassword: Boolean(profile?.mustChangePassword),
     landlordNeedsSubscription,
   });
-  // Visitors to the homepage always see the homepage, never a spinner, while a returning
-  // session is checked; the workspace replaces it once the profile has loaded.
-  const screen = resolvedScreen === 'boot_loading' && pathname === '/' ? 'public_page' : resolvedScreen;
+  // Logged-out visitors to the homepage see it straight away; someone who was signed in gets
+  // the loading screen instead, so a reload never flashes the public homepage.
+  const screen =
+    resolvedScreen === 'boot_loading' && pathname === '/' && !hadSession && !user ? 'public_page' : resolvedScreen;
   useInAppLinks(screen === 'public_page' || screen === 'contact_page' || screen === 'invite_page');
   const onPublicScreen = screen === 'public_page' || screen === 'contact_page';
   // Fetch the other public pages' code while idle so switching between them never waits.
@@ -695,7 +709,33 @@ export default function App() {
   }, [onPublicScreen]);
 
   const mobileMenuSections: MobileMenuSection[] =
-    currentRole === 'admin'
+    currentRole === 'admin' && isAgencyManagerProfile
+      ? [
+          {
+            title: 'Agency',
+            items: [
+              { id: 'statements', label: 'Owner statements', description: 'Monthly statements to send owners' },
+              { id: 'branding', label: 'Branding', description: 'Your logo, name and colour' },
+            ],
+          },
+          {
+            title: 'People',
+            items: [
+              { id: 'tenants', label: 'Tenants', description: 'Leases and tenant records' },
+              { id: 'registered', label: 'Users', description: 'Everyone in your agency' },
+              { id: 'pending', label: 'Pending invites', description: 'Invitations not accepted yet' },
+              { id: 'caretakers', label: 'Caretakers & reports', description: 'Site staff and their reports' },
+            ],
+          },
+          {
+            title: 'Operations',
+            items: [
+              { id: 'maintenance', label: 'Maintenance', description: 'Repair requests' },
+              { id: 'automations', label: 'Notifications', description: 'Alerts and reminders' },
+            ],
+          },
+        ]
+      : currentRole === 'admin'
       ? [
           {
             title: 'Rent & operations',
@@ -744,7 +784,14 @@ export default function App() {
   // Phone bottom tabs per role. Any other page is opened from the Menu (or a dashboard
   // shortcut) and gets a back bar on phones.
   const mobileTabs: { id: string; label: string }[] =
-    currentRole === 'admin'
+    currentRole === 'admin' && isAgencyManagerProfile
+      ? [
+          { id: 'dashboard', label: 'Home' },
+          { id: 'landlords', label: 'Landlords' },
+          { id: 'finances', label: 'Payments' },
+          { id: 'properties', label: 'Properties' },
+        ]
+      : currentRole === 'admin'
       ? [
           { id: 'dashboard', label: 'Home' },
           { id: 'registered', label: 'Users' },
@@ -797,8 +844,9 @@ export default function App() {
 
   if (screen === 'boot_loading') {
     return (
-      <div className="flex h-screen w-full items-center justify-center bg-white dark:bg-zinc-950" role="status" aria-label="Loading">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-900 dark:border-zinc-800 dark:border-t-white" />
+      <div className="flex h-screen w-full flex-col items-center justify-center gap-5 bg-[#F7F7F9] dark:bg-[#0F1016]" role="status" aria-label="Loading">
+        <img src={tenantConfig.logoUrl} alt="" className="h-14 w-14 rounded-2xl bg-white object-contain p-2 shadow-sm" />
+        <div className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-200 border-t-[#5B21B6] dark:border-zinc-800 dark:border-t-violet-400" />
       </div>
     );
   }
@@ -1215,7 +1263,7 @@ export default function App() {
                   <button
                     type="button"
                     aria-label="Open account menu"
-                    className="relative flex h-10 items-center gap-2 rounded-full border border-zinc-200/80 bg-white/90 pl-1 pr-3 text-xs font-semibold text-zinc-800 shadow-[0_4px_16px_rgba(15,23,42,0.10)] backdrop-blur-md dark:border-white/[0.1] dark:bg-[#181922]/90 dark:text-zinc-100"
+                    className="relative flex h-10 items-center gap-2 rounded-full border border-zinc-200/80 bg-white pl-1 pr-3 text-xs font-semibold text-zinc-800 shadow-[0_4px_16px_rgba(15,23,42,0.10)] dark:border-white/[0.1] dark:bg-[#181922] dark:text-zinc-100"
                   >
                     <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-[11px] font-bold text-white dark:bg-zinc-100 dark:text-zinc-950">
                       {activeProfile.avatarUrl ? (
@@ -1236,7 +1284,7 @@ export default function App() {
         )}
         
         {/* Independent Scrollable Content Area */}
-        <main ref={mainScrollRef} className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
+        <main ref={mainScrollRef} className="app-scroll flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
           <div className="flex-1 min-w-0 w-full">
             {profile && showMobileBackBar && (
               <MobileBackBar

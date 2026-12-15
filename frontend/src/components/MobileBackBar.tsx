@@ -20,7 +20,7 @@ export default function MobileBackBar({
   return (
     <div
       className={cn(
-        'sticky top-0 z-20 flex h-12 items-center gap-1 border-b border-zinc-200/80 bg-white/95 px-1.5 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95',
+        'sticky top-0 z-20 flex h-12 items-center gap-1 border-b border-zinc-200/80 bg-white px-1.5 dark:border-white/[0.08] dark:bg-[#181922]',
         className,
       )}
     >

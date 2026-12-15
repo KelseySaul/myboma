@@ -4,12 +4,15 @@ import {
   Bell,
   Building2,
   ClipboardList,
+  Contact,
+  FileText,
   Globe,
   HelpCircle,
   Home,
   LayoutGrid,
   Mail,
   Moon,
+  Palette,
   Search,
   Settings,
   Sun,
@@ -74,6 +77,8 @@ export default function CommandPalette({ profile, currentRole, onNavigate, onHel
     }
   }, [open]);
 
+  const isAgencyManager = currentRole === 'admin' && profile.role === 'admin' && !profile.isAdmin && !profile.isSuperAdmin;
+
   const items = useMemo<CommandItem[]>(() => {
     const go = (tab: string) => () => {
       onNavigate(tab);
@@ -93,6 +98,14 @@ export default function CommandPalette({ profile, currentRole, onNavigate, onHel
         { id: 'caretakers', label: 'Caretakers & reports', section: 'Navigation', keywords: 'team staff caretakers reports', icon: Users, action: go('caretakers') },
         { id: 'automations', label: 'Notifications', section: 'Navigation', keywords: 'alerts reminders messages', icon: Bell, action: go('automations') },
       );
+      if (isAgencyManager) {
+        nav[0] = { ...nav[0], label: 'Portfolio', keywords: 'home summary agency portfolio occupancy dashboard' };
+        nav.push(
+          { id: 'landlords', label: 'Landlords', section: 'Agency', keywords: 'owners clients landlords managed', icon: Contact, action: go('landlords') },
+          { id: 'statements', label: 'Owner statements', section: 'Agency', keywords: 'statement pdf management fee commission payout owner', icon: FileText, action: go('statements') },
+          { id: 'branding', label: 'Branding', section: 'Agency', keywords: 'logo colour color brand name white label', icon: Palette, action: go('branding') },
+        );
+      }
       if (profile.isSuperAdmin) {
         nav.push(
           { id: 'verification', label: 'Listing verification', section: 'Administration', keywords: 'listings verify homepage photos approve', icon: Globe, action: go('verification') },
@@ -163,7 +176,7 @@ export default function CommandPalette({ profile, currentRole, onNavigate, onHel
     }
 
     return [...nav, ...actions];
-  }, [currentRole, profile.isSuperAdmin, onNavigate, onHelpClick, resolvedTheme, setTheme]);
+  }, [currentRole, profile.isSuperAdmin, isAgencyManager, onNavigate, onHelpClick, resolvedTheme, setTheme]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

@@ -1,6 +1,7 @@
 import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Loader2, SlidersHorizontal } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
+import { BottomSheet, SheetOption, SheetSection } from '../ui-mobile/BottomSheet';
 import type { PropertyStatus, RentPayment } from './types';
 
 export const kes = (amount: number) => `KSh ${Math.round(Number(amount) || 0).toLocaleString('en-KE')}`;
@@ -180,6 +181,75 @@ export function FilterChips<T extends string>({ options, value, onChange }: { op
         </button>
       ))}
     </div>
+  );
+}
+
+export interface FilterSheetSection {
+  title?: string;
+  value: string;
+  /** The "show everything" option; a section counts as active when it differs. */
+  defaultValue: string;
+  options: { id: string; label: string; count?: number }[];
+  onChange: (id: string) => void;
+}
+
+/**
+ * Phones: one "Filter" button that opens a bottom sheet with every filter group, instead
+ * of a row of chips that scrolls sideways. Shows the active choice so nothing is hidden.
+ */
+export function MobileFilterButton({ sections, className = '' }: { sections: FilterSheetSection[]; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const active = sections.filter((s) => s.value !== s.defaultValue);
+  const summary = active.map((s) => s.options.find((o) => o.id === s.value)?.label).filter(Boolean).join(', ');
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={summary ? `Filter: ${summary}` : 'Filter'}
+        className={`inline-flex h-10 min-w-0 max-w-[55%] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-sm font-medium ${
+          active.length
+            ? 'border-violet-300 bg-violet-50 text-[#5B21B6] dark:border-violet-400/40 dark:bg-violet-500/15 dark:text-violet-200'
+            : 'border-[#D5D2E3] bg-white text-zinc-800 dark:border-white/12 dark:bg-[#161722] dark:text-zinc-100'
+        } ${className}`}
+      >
+        <SlidersHorizontal className="h-4 w-4 shrink-0" />
+        <span className="truncate">{summary || 'Filter'}</span>
+      </button>
+      <BottomSheet
+        open={open}
+        onOpenChange={setOpen}
+        title="Filter"
+        footer={
+          <div className="flex gap-2">
+            {active.length > 0 && (
+              <ActionButton variant="secondary" className="h-11 flex-1" onClick={() => sections.forEach((s) => s.onChange(s.defaultValue))}>
+                Clear
+              </ActionButton>
+            )}
+            <ActionButton className="h-11 flex-1" onClick={() => setOpen(false)}>Done</ActionButton>
+          </div>
+        }
+      >
+        {sections.map((section, index) => (
+          <SheetSection key={section.title ?? index} title={section.title}>
+            {section.options.map((option) => (
+              <SheetOption
+                key={option.id}
+                label={option.label}
+                count={option.count}
+                selected={section.value === option.id}
+                onSelect={() => {
+                  section.onChange(option.id);
+                  // A single group closes on pick; with several the Done button closes it.
+                  if (sections.length === 1) setOpen(false);
+                }}
+              />
+            ))}
+          </SheetSection>
+        ))}
+      </BottomSheet>
+    </>
   );
 }
 

@@ -20,6 +20,7 @@ import {
   parseExtraUnitsPurchase,
   parsePlanPurchaseExtraUnits,
   parseSubscriptionPlan,
+  planGrantsAgency,
   FREE_PLAN,
   type BillingPeriod,
   type BuiltInSubscriptionTier,
@@ -161,10 +162,10 @@ export const activateLandlordSubscription = async (
 
     if (claimed.length === 0) return false;
 
-    // Agency / Property Manager plans (Pro Plus or any custom plan with agencyAccess) grant
+    // Only the Agency tier (Pro Plus, or a custom plan with agencyAccess) grants
     // the scoped agency-admin role (`role: 'admin'`, never `isAdmin`). Platform admins keep their role.
     const isPlatformAdmin = Boolean(current?.isAdmin || current?.isSuperAdmin);
-    const grantsAgency = Boolean(dbPlan?.agencyAccess || input.tier === 'proplus');
+    const grantsAgency = planGrantsAgency(dbPlan, input.tier);
     const nextRole = isPlatformAdmin ? (current?.role ?? 'admin') : grantsAgency ? 'admin' : 'landlord';
 
     await tx
@@ -203,7 +204,7 @@ export const activateLandlordSubscription = async (
   const formattedAmount = `KES ${Number(input.amount).toLocaleString('en-KE')}`;
   const expiresFormatted = periodEnd.toLocaleDateString('en-KE', {day: 'numeric', month: 'long', year: 'numeric'});
   const periodStartFormatted = periodStart.toLocaleDateString('en-KE', {day: 'numeric', month: 'long', year: 'numeric'});
-  const grantsAgency = Boolean(dbPlan?.agencyAccess || input.tier === 'proplus');
+  const grantsAgency = planGrantsAgency(dbPlan, input.tier);
   const subscriberRoleLabel = grantsAgency ? 'Property Manager' : 'Landlord';
 
   const officialReceiptAttachment = buildOfficialReceiptAttachment({

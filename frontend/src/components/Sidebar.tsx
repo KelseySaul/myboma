@@ -119,14 +119,25 @@ function getRoleNavSections(
     case 'admin': {
       const isAgencyManager = !isSuperAdmin && !profile?.isAdmin;
       return [
-        {
-          title: 'Overview',
-          items: [overviewItem],
-        },
+        // Agencies get their own home: portfolio, landlords, owner statements and branding.
+        isAgencyManager
+          ? {
+              title: 'Agency',
+              items: [
+                { id: 'dashboard', label: 'Portfolio' },
+                { id: 'landlords', label: 'Landlords' },
+                { id: 'statements', label: 'Owner statements' },
+                { id: 'branding', label: 'Branding' },
+              ],
+            }
+          : {
+              title: 'Overview',
+              items: [overviewItem],
+            },
         {
           title: isAgencyManager ? 'Clients & portfolio' : 'Accounts & portfolio',
           items: [
-            { id: 'registered', label: isAgencyManager ? 'Landlords & users' : 'Users' },
+            { id: 'registered', label: 'Users' },
             { id: 'properties', label: 'Properties & buildings' },
             { id: 'pending', label: 'Pending invites' },
           ],

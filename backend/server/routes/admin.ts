@@ -7,7 +7,10 @@ import {invalidatePublicListings} from '../http/cache.ts';
 import {canAdministerBuilding, canWriteUser, isAgencyManagerOfLandlord, isSuperAdmin} from '../../db/authz.ts';
 import {updatePlatformBrandingSchema} from '../adminHandlers.ts';
 import {normalizeMediaArray, normalizeStoredFileUrl} from '../http/fileUrls.ts';
-import {toActor} from '../types.ts';
+import {toActor, type UserProfileRecord} from '../types.ts';
+import {agencyBrandingAccess, agencyOwnerIds, buildAgencyPortfolio, statementMonth} from '../agencyPortfolio.ts';
+import {loadOwnerStatements} from '../services/agency.ts';
+import {nonDepositBilled, nonDepositCollected, roundMoney} from '../../../shared/billing.ts';
 import {
   asyncHandler,
   getValidatedBody,
@@ -113,6 +116,118 @@ async function resolveAdminScope(actor: ReturnType<typeof toActor>): Promise<Adm
   return {mode: 'agency_manager'};
 }
 
+/** An agency: a Pro Plus property manager (`role === 'admin'`) without platform admin flags. */
+const isAgencyManagerProfile = (profile: UserProfileRecord) =>
+  profile.role === 'admin' && !profile.isAdmin && !profile.isSuperAdmin;
+
+type BrandFields = {
+  brandLogoUrl?: string | null;
+  brandPrimaryColor?: string | null;
+  brandSecondaryColor?: string | null;
+  brandFont?: string | null;
+};
+
+/**
+ * Creates or updates the dedicated brand platform of a client account (landlord or agency).
+ * A new platform takes the client, the people it manages and its own units and buildings
+ * with it, and makes the client its owner. Run inside withSystemAccess: the caller's RLS
+ * scope has no platform yet. Shared by the super admin whitelabel tool and agency branding.
+ */
+async function saveClientBrandPlatform(
+  target: {uid: string; email: string; platformId: string | null},
+  brandName: string,
+  fields: BrandFields,
+) {
+  return db.transaction(async (tx) => {
+    let existingPlatformId = target.platformId;
+    if (existingPlatformId) {
+      const existingPlatform = await tx.query.platforms.findFirst({
+        where: eq(schema.platforms.id, existingPlatformId),
+      });
+      if (!existingPlatform) existingPlatformId = null;
+    }
+
+    if (existingPlatformId) {
+      const setPatch: Record<string, unknown> = {name: brandName};
+      if (fields.brandLogoUrl !== undefined) setPatch.brandLogoUrl = fields.brandLogoUrl;
+      if (fields.brandPrimaryColor !== undefined) setPatch.brandPrimaryColor = fields.brandPrimaryColor;
+      if (fields.brandSecondaryColor !== undefined) setPatch.brandSecondaryColor = fields.brandSecondaryColor;
+      if (fields.brandFont !== undefined) setPatch.brandFont = fields.brandFont;
+      const [updated] = await tx
+        .update(schema.platforms)
+        .set(setPatch)
+        .where(eq(schema.platforms.id, existingPlatformId))
+        .returning();
+      return updated;
+    }
+
+    const slugBase = brandName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'client';
+    const values = {
+      name: brandName,
+      ownerEmail: target.email.toLowerCase(),
+      brandLogoUrl: fields.brandLogoUrl ?? null,
+      brandPrimaryColor: fields.brandPrimaryColor ?? null,
+      brandSecondaryColor: fields.brandSecondaryColor ?? null,
+      brandFont: fields.brandFont ?? null,
+      status: 'active' as const,
+    };
+    let [created] = await tx
+      .insert(schema.platforms)
+      .values({...values, slug: `${slugBase}-${target.uid.slice(0, 8)}`})
+      .onConflictDoNothing({target: schema.platforms.slug})
+      .returning();
+    // A detached earlier platform can hold the plain slug; add a short random suffix.
+    if (!created) {
+      [created] = await tx
+        .insert(schema.platforms)
+        .values({...values, slug: `${slugBase}-${target.uid.slice(0, 8)}-${Math.random().toString(36).slice(2, 6)}`})
+        .returning();
+    }
+
+    // Attach the client and any landlords/caretakers directly managed by them to their dedicated brand platform.
+    await tx
+      .update(schema.users)
+      .set({platformId: created.id})
+      .where(or(eq(schema.users.uid, target.uid), eq(schema.users.managedByAdminId, target.uid)));
+    await tx
+      .update(schema.properties)
+      .set({platformId: created.id})
+      .where(eq(schema.properties.landlordId, target.uid));
+    await tx
+      .update(schema.buildings)
+      .set({platformId: created.id})
+      .where(eq(schema.buildings.landlordId, target.uid));
+    await tx
+      .insert(schema.platformMemberships)
+      .values({platformId: created.id, userId: target.uid, role: 'owner'})
+      .onConflictDoNothing();
+
+    return created;
+  });
+}
+
+/** The platform an agency's account sits on, and what it may do with that platform's brand. */
+async function loadAgencyBrandPlatform(profile: UserProfileRecord) {
+  if (!profile.platformId) return {platform: null, access: 'create' as const};
+  const [platform, membership] = await withSystemAccess(() =>
+    Promise.all([
+      db.query.platforms.findFirst({where: eq(schema.platforms.id, profile.platformId!)}),
+      db.query.platformMemberships.findFirst({
+        where: and(
+          eq(schema.platformMemberships.platformId, profile.platformId!),
+          eq(schema.platformMemberships.userId, profile.uid),
+          eq(schema.platformMemberships.role, 'owner'),
+        ),
+        columns: {id: true},
+      }),
+    ]),
+  );
+  return {
+    platform: platform ?? null,
+    access: agencyBrandingAccess({agencyEmail: profile.email, platform: platform ?? null, isOwnerMember: Boolean(membership)}),
+  };
+}
+
 /**
  * Fetches all lowercased emails invited by any of the given landlord/manager owner IDs.
  * Kept as an explicit `db.select` query (never embedded inside `db.query.*.findMany`)
@@ -126,6 +241,13 @@ async function getInvitedEmailsForOwners(ownerIds: string[]): Promise<string[]> 
     .where(inArray(schema.users.invitedByUserId, ownerIds));
   return [...new Set(rows.map((r) => r.email.trim().toLowerCase()).filter(Boolean))];
 }
+
+/**
+ * The shared demo landlord and its sample tenants are a public showcase, not customers:
+ * keep them out of admin lists and platform totals (the demo itself still shows its data).
+ */
+const notDemoOwner = (col: any) => sql`${col} NOT IN (SELECT uid FROM public.users WHERE "isDemo")`;
+const notDemoUser = sql`NOT ${schema.users.isDemo} AND coalesce(${schema.users.registrationSource}, '') <> 'demo'`;
 
 export function registerAdminRoutes(bffRouter: Router) {
   /**
@@ -175,7 +297,7 @@ export function registerAdminRoutes(bffRouter: Router) {
         // ownership boundary — never exclude their own pre-upgrade properties/buildings/payments
         // or invited users if platformId differs or was assigned later.
         const withLandlordScope = (col: any, base: any) =>
-          scope.mode === 'agency_manager' ? inArray(col, managedOwnerIds) : base;
+          scope.mode === 'agency_manager' ? inArray(col, managedOwnerIds) : and(base, notDemoOwner(col));
 
         const agencyUsersFilter =
           scope.mode === 'agency_manager'
@@ -188,7 +310,7 @@ export function registerAdminRoutes(bffRouter: Router) {
               )
             : undefined;
 
-        const usersWhere = agencyUsersFilter ?? platformWhere(schema.users.platformId);
+        const usersWhere = agencyUsersFilter ?? and(platformWhere(schema.users.platformId), notDemoUser);
 
         const [users, properties, invitationRows, paymentRows, buildings, platforms] = await Promise.all([
           db
@@ -335,6 +457,7 @@ export function registerAdminRoutes(bffRouter: Router) {
     requireSuperAdmin,
     asyncHandler(async (req, res) => {
       const accounts = await db.query.users.findMany({
+        where: notDemoUser,
         orderBy: desc(schema.users.createdAt),
         limit: 500,
         columns: {
@@ -509,7 +632,7 @@ export function registerAdminRoutes(bffRouter: Router) {
         }
 
         const scoped = (landlordCol: any, platformCol: any, propertyIdCol?: any) => {
-          if (!isOwnerScoped) return platformWhere(platformCol);
+          if (!isOwnerScoped) return and(platformWhere(platformCol), notDemoOwner(landlordCol));
           const ownerCond =
             propertyIdCol && managedPropertyIds.length > 0
               ? or(inArray(landlordCol, targetIds), inArray(propertyIdCol, managedPropertyIds))
@@ -526,7 +649,7 @@ export function registerAdminRoutes(bffRouter: Router) {
                 ...(invitedEmails.length > 0 ? [inArray(sql`lower(${schema.users.email})`, invitedEmails)] : []),
               ),
             )
-          : platformWhere(schema.users.platformId);
+          : and(platformWhere(schema.users.platformId), notDemoUser);
         const count = sql<number>`count(*)::int`;
 
         const activityWhere = superAdmin
@@ -648,6 +771,405 @@ export function registerAdminRoutes(bffRouter: Router) {
       });
 
       res.json(payload);
+    }),
+  );
+
+  /* Agency portfolio ---------------------------------------------------------------------
+   * Agency-only views (role 'admin' without platform admin flags). Everything is scoped to
+   * the agency's own uid plus `users.managedByAdminId = agency uid`; agencyOwnerIds and
+   * buildAgencyPortfolio (../agencyPortfolio.ts) enforce that again on the rows. */
+
+  /** Per-landlord cards (units, occupancy, month's collections, arrears, open repairs) and totals. */
+  bffRouter.get(
+    '/admin/agency/portfolio',
+    requireAuth,
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const profile = req.profile!;
+      if (!isAgencyManagerProfile(profile)) {
+        res.status(403).json({error: 'Only agency accounts have a portfolio.'});
+        return;
+      }
+      const agencyId = profile.uid;
+      const today = billingToday();
+      const {month, from, to} = statementMonth(req.query.month, today);
+
+      const owners = await db
+        .select({
+          uid: schema.users.uid,
+          managedByAdminId: schema.users.managedByAdminId,
+          displayName: schema.users.displayName,
+          email: schema.users.email,
+          avatarUrl: schema.users.avatarUrl,
+          phone: schema.users.phone,
+          managementFeePercent: schema.users.managementFeePercent,
+        })
+        .from(schema.users)
+        .where(or(eq(schema.users.uid, agencyId), eq(schema.users.managedByAdminId, agencyId)));
+      const ownerIds = agencyOwnerIds(agencyId, owners);
+      const count = sql<number>`count(*)::int`;
+      const unpaidBalance = sql`greatest(0, ${schema.rentPayments.amount} - coalesce(${schema.rentPayments.amountPaid}, 0))`;
+
+      const [units, arrears, openRepairs, tenants, statements, platform] = await Promise.all([
+        db
+          .select({
+            landlordId: schema.properties.landlordId,
+            units: count,
+            occupied: sql<number>`(count(*) filter (where ${schema.properties.status} <> 'available'))::int`,
+          })
+          .from(schema.properties)
+          .where(inArray(schema.properties.landlordId, ownerIds))
+          .groupBy(schema.properties.landlordId),
+        db
+          .select({landlordId: schema.rentPayments.landlordId, amount: sql<string>`coalesce(sum(${unpaidBalance}), 0)`})
+          .from(schema.rentPayments)
+          .where(
+            and(
+              inArray(schema.rentPayments.landlordId, ownerIds),
+              sql`${schema.rentPayments.status} <> 'paid' and (${schema.rentPayments.status} = 'overdue' or ${schema.rentPayments.dueDate} < ${today})`,
+            ),
+          )
+          .groupBy(schema.rentPayments.landlordId),
+        db
+          .select({landlordId: schema.maintenanceRequests.landlordId, n: count})
+          .from(schema.maintenanceRequests)
+          .where(and(inArray(schema.maintenanceRequests.landlordId, ownerIds), sql`${schema.maintenanceRequests.status} <> 'resolved'`))
+          .groupBy(schema.maintenanceRequests.landlordId),
+        db
+          .select({landlordId: schema.leases.landlordId, n: count})
+          .from(schema.leases)
+          .where(and(inArray(schema.leases.landlordId, ownerIds), eq(schema.leases.status, 'active')))
+          .groupBy(schema.leases.landlordId),
+        loadOwnerStatements(ownerIds, from, to),
+        profile.platformId
+          ? db.query.platforms.findFirst({
+              where: eq(schema.platforms.id, profile.platformId),
+              columns: {name: true, brandLogoUrl: true, brandPrimaryColor: true},
+            })
+          : Promise.resolve(undefined),
+      ]);
+
+      const portfolio = buildAgencyPortfolio({agencyId, owners, units, arrears, openRepairs, tenants, statements});
+      res.json({
+        month,
+        from,
+        to,
+        agency: {
+          uid: agencyId,
+          name: profile.displayName && profile.displayName !== 'User' ? profile.displayName : profile.email,
+          brand: platform
+            ? {
+                name: platform.name,
+                brandLogoUrl: platform.brandLogoUrl ? normalizeStoredFileUrl(req, platform.brandLogoUrl) : null,
+                brandPrimaryColor: platform.brandPrimaryColor,
+              }
+            : null,
+        },
+        totals: portfolio.totals,
+        landlords: portfolio.landlords.map((l) => ({...l, avatarUrl: l.avatarUrl ? normalizeStoredFileUrl(req, l.avatarUrl) : null})),
+      });
+    }),
+  );
+
+  /**
+   * One landlord the agency manages (or the agency's own units): units, current tenants and
+   * the owner statement for `?month=YYYY-MM` (rent collected, management fee, expenses, net).
+   */
+  bffRouter.get(
+    '/admin/agency/landlords/:uid',
+    requireAuth,
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const profile = req.profile!;
+      if (!isAgencyManagerProfile(profile)) {
+        res.status(403).json({error: 'Only agency accounts have a portfolio.'});
+        return;
+      }
+      const uidCheck = uuidSchema.safeParse(req.params.uid);
+      if (!uidCheck.success) {
+        res.status(400).json({error: 'Invalid landlord id.'});
+        return;
+      }
+      const agencyId = profile.uid;
+      const landlordId = uidCheck.data;
+      // Not found (rather than forbidden) for anyone the agency does not manage, so ids of
+      // other agencies' landlords can't be probed.
+      const [owner] = await db
+        .select({
+          uid: schema.users.uid,
+          displayName: schema.users.displayName,
+          email: schema.users.email,
+          phone: schema.users.phone,
+          avatarUrl: schema.users.avatarUrl,
+          managementFeePercent: schema.users.managementFeePercent,
+        })
+        .from(schema.users)
+        .where(
+          and(
+            eq(schema.users.uid, landlordId),
+            landlordId === agencyId ? undefined : eq(schema.users.managedByAdminId, agencyId),
+          ),
+        )
+        .limit(1);
+      if (!owner) {
+        res.status(404).json({error: 'Landlord not found.'});
+        return;
+      }
+
+      const today = billingToday();
+      const {month, from, to} = statementMonth(req.query.month, today);
+      const unpaidBalance = sql<string>`greatest(0, ${schema.rentPayments.amount} - coalesce(${schema.rentPayments.amountPaid}, 0))`;
+
+      const [properties, buildings, leases, monthInvoices, arrearsRows, [statement]] = await Promise.all([
+        db
+          .select({
+            id: schema.properties.id,
+            title: schema.properties.title,
+            unitNumber: schema.properties.unitNumber,
+            status: schema.properties.status,
+            price: schema.properties.price,
+            buildingId: schema.properties.buildingId,
+          })
+          .from(schema.properties)
+          .where(eq(schema.properties.landlordId, landlordId))
+          .orderBy(schema.properties.title),
+        db
+          .select({id: schema.buildings.id, name: schema.buildings.name, managementFeePercent: schema.buildings.managementFeePercent})
+          .from(schema.buildings)
+          .where(eq(schema.buildings.landlordId, landlordId)),
+        db
+          .select({
+            id: schema.leases.id,
+            propertyId: schema.leases.propertyId,
+            tenantEmail: schema.leases.tenantEmail,
+            tenantUserId: schema.leases.tenantUserId,
+            rentAmount: schema.leases.rentAmount,
+            startDate: schema.leases.startDate,
+          })
+          .from(schema.leases)
+          .where(and(eq(schema.leases.landlordId, landlordId), eq(schema.leases.status, 'active'))),
+        db
+          .select({
+            propertyId: schema.rentPayments.propertyId,
+            amount: schema.rentPayments.amount,
+            amountPaid: schema.rentPayments.amountPaid,
+            depositPortion: schema.rentPayments.depositPortion,
+            invoiceType: schema.rentPayments.invoiceType,
+          })
+          .from(schema.rentPayments)
+          .where(
+            and(
+              eq(schema.rentPayments.landlordId, landlordId),
+              sql`${schema.rentPayments.dueDate} >= ${from} and ${schema.rentPayments.dueDate} <= ${to}`,
+            ),
+          ),
+        db
+          .select({propertyId: schema.rentPayments.propertyId, amount: sql<string>`coalesce(sum(${unpaidBalance}), 0)`})
+          .from(schema.rentPayments)
+          .where(
+            and(
+              eq(schema.rentPayments.landlordId, landlordId),
+              sql`${schema.rentPayments.status} <> 'paid' and (${schema.rentPayments.status} = 'overdue' or ${schema.rentPayments.dueDate} < ${today})`,
+            ),
+          )
+          .groupBy(schema.rentPayments.propertyId),
+        loadOwnerStatements([landlordId], from, to),
+      ]);
+
+      const propertyIds = properties.map((p) => p.id);
+      const tenantUserIds = [...new Set(leases.map((l) => l.tenantUserId).filter((id): id is string => Boolean(id)))];
+      const [expenseRows, tenantUsers] = await Promise.all([
+        db
+          .select({
+            id: schema.expenses.id,
+            propertyId: schema.expenses.propertyId,
+            category: schema.expenses.category,
+            description: schema.expenses.description,
+            amount: schema.expenses.amount,
+            expenseDate: schema.expenses.expenseDate,
+          })
+          .from(schema.expenses)
+          .where(
+            and(
+              propertyIds.length
+                ? or(eq(schema.expenses.landlordId, landlordId), inArray(schema.expenses.propertyId, propertyIds))
+                : eq(schema.expenses.landlordId, landlordId),
+              sql`${schema.expenses.expenseDate} >= ${from} and ${schema.expenses.expenseDate} <= ${to}`,
+            ),
+          )
+          .orderBy(schema.expenses.expenseDate),
+        tenantUserIds.length
+          ? db
+              .select({uid: schema.users.uid, displayName: schema.users.displayName, phone: schema.users.phone})
+              .from(schema.users)
+              .where(inArray(schema.users.uid, tenantUserIds))
+          : Promise.resolve([]),
+      ]);
+
+      const buildingById = new Map(buildings.map((b) => [b.id, b]));
+      const tenantById = new Map(tenantUsers.map((t) => [t.uid, t]));
+      const arrearsByProperty = new Map(arrearsRows.map((r) => [r.propertyId, Number(r.amount)]));
+      const leaseByProperty = new Map(leases.map((l) => [l.propertyId, l]));
+      const ownerFee = Number(owner.managementFeePercent ?? 0);
+      const unitLabel = (p: (typeof properties)[number]) => (p.unitNumber ? `${p.title} (${p.unitNumber})` : p.title);
+      // Same fee rule as the owner statement: the building's rate when set, else the landlord's.
+      const feeFor = (p: (typeof properties)[number]) => {
+        const override = p.buildingId ? buildingById.get(p.buildingId)?.managementFeePercent : null;
+        return override === null || override === undefined ? ownerFee : Number(override);
+      };
+
+      const lines = properties
+        .map((p) => {
+          const invoices = monthInvoices.filter((i) => i.propertyId === p.id);
+          const billed = roundMoney(invoices.reduce((total, i) => total + nonDepositBilled(i), 0));
+          const collected = roundMoney(invoices.reduce((total, i) => total + nonDepositCollected(i), 0));
+          const feePercent = Math.max(0, Math.min(100, feeFor(p)));
+          return {propertyId: p.id, unit: unitLabel(p), billed, collected, feePercent, fee: roundMoney((collected * feePercent) / 100)};
+        })
+        .filter((line) => line.billed > 0 || line.collected > 0);
+
+      const propertyById = new Map(properties.map((p) => [p.id, p]));
+      const tenantName = (lease: (typeof leases)[number]) => {
+        const user = lease.tenantUserId ? tenantById.get(lease.tenantUserId) : undefined;
+        return user?.displayName && user.displayName !== 'User' ? user.displayName : lease.tenantEmail;
+      };
+
+      res.json({
+        month,
+        from,
+        to,
+        landlord: {
+          uid: owner.uid,
+          name: owner.displayName && owner.displayName !== 'User' ? owner.displayName : owner.email,
+          email: owner.email,
+          phone: owner.phone,
+          avatarUrl: owner.avatarUrl ? normalizeStoredFileUrl(req, owner.avatarUrl) : null,
+          isAgency: owner.uid === agencyId,
+          managementFeePercent: ownerFee,
+        },
+        properties: properties.map((p) => {
+          const lease = leaseByProperty.get(p.id);
+          return {
+            id: p.id,
+            unit: unitLabel(p),
+            building: p.buildingId ? buildingById.get(p.buildingId)?.name ?? null : null,
+            status: p.status,
+            rent: Number(p.price),
+            tenant: lease ? tenantName(lease) : null,
+            arrears: roundMoney(arrearsByProperty.get(p.id) ?? 0),
+          };
+        }),
+        tenants: leases.map((lease) => {
+          const user = lease.tenantUserId ? tenantById.get(lease.tenantUserId) : undefined;
+          const property = propertyById.get(lease.propertyId);
+          return {
+            leaseId: lease.id,
+            name: tenantName(lease),
+            email: lease.tenantEmail,
+            phone: user?.phone ?? null,
+            unit: property ? unitLabel(property) : '',
+            rent: Number(lease.rentAmount),
+            startDate: String(lease.startDate),
+            arrears: roundMoney(arrearsByProperty.get(lease.propertyId) ?? 0),
+          };
+        }),
+        statement: {
+          opening: statement?.opening ?? 0,
+          billed: statement?.billed ?? 0,
+          collected: statement?.collected ?? 0,
+          commission: statement?.commission ?? 0,
+          expenses: statement?.expenses ?? 0,
+          net: statement?.net ?? 0,
+          payouts: statement?.payouts ?? 0,
+          closing: statement?.closing ?? 0,
+          lines,
+          expenseLines: expenseRows.map((e) => ({
+            id: e.id,
+            date: String(e.expenseDate),
+            description: e.description,
+            category: e.category,
+            unit: e.propertyId && propertyById.get(e.propertyId) ? unitLabel(propertyById.get(e.propertyId)!) : null,
+            amount: Number(e.amount),
+          })),
+        },
+      });
+    }),
+  );
+
+  /** The agency's own brand (if it has a platform) and whether it may edit it. */
+  bffRouter.get(
+    '/admin/agency/branding',
+    requireAuth,
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const profile = req.profile!;
+      if (!isAgencyManagerProfile(profile)) {
+        res.status(403).json({error: 'Only agency accounts can brand their workspace.'});
+        return;
+      }
+      const {platform, access} = await loadAgencyBrandPlatform(profile);
+      res.json({
+        access,
+        defaultName: profile.displayName && profile.displayName !== 'User' ? profile.displayName : profile.email.split('@')[0],
+        brand: platform
+          ? {
+              name: platform.name,
+              brandLogoUrl: platform.brandLogoUrl ? normalizeStoredFileUrl(req, platform.brandLogoUrl) : null,
+              brandPrimaryColor: platform.brandPrimaryColor,
+            }
+          : null,
+      });
+    }),
+  );
+
+  /**
+   * Self-serve branding for an agency: updates ONLY the platform the agency owns, or creates
+   * one for it (as the super admin whitelabel tool does). Never another workspace's brand.
+   */
+  bffRouter.put(
+    '/admin/agency/branding',
+    requireAuth,
+    requireAdmin,
+    validateBody(updatePlatformBrandingSchema),
+    asyncHandler(async (req, res) => {
+      const profile = req.profile!;
+      if (!isAgencyManagerProfile(profile)) {
+        res.status(403).json({error: 'Only agency accounts can brand their workspace.'});
+        return;
+      }
+      await ensureAccountLifecycleColumns();
+      const {platform: current, access} = await loadAgencyBrandPlatform(profile);
+      if (access === 'forbidden') {
+        res.status(403).json({error: 'Your workspace brand is managed by your platform owner.'});
+        return;
+      }
+      const body = getValidatedBody<z.infer<typeof updatePlatformBrandingSchema>>(req);
+      const brandName = (body.name?.trim() || current?.name || profile.displayName || profile.email.split('@')[0] || 'Agency').slice(0, 120);
+      const fields: BrandFields = {
+        brandLogoUrl: body.brandLogoUrl !== undefined ? body.brandLogoUrl?.trim() || null : undefined,
+        brandPrimaryColor: body.brandPrimaryColor !== undefined ? body.brandPrimaryColor?.trim() || null : undefined,
+      };
+      const platform = await withSystemAccess(() =>
+        saveClientBrandPlatform(
+          {uid: profile.uid, email: profile.email, platformId: access === 'create' ? null : profile.platformId ?? null},
+          brandName,
+          fields,
+        ),
+      );
+      await recordAudit(profile, 'AGENCY_BRANDING_UPDATE', 'platform', platform.id, {
+        brandName: platform.name,
+        brandPrimaryColor: platform.brandPrimaryColor,
+        created: access === 'create',
+      });
+      res.json({
+        updated: true,
+        platformId: platform.id,
+        brand: {
+          name: platform.name,
+          brandLogoUrl: platform.brandLogoUrl ? normalizeStoredFileUrl(req, platform.brandLogoUrl) : null,
+          brandPrimaryColor: platform.brandPrimaryColor,
+        },
+      });
     }),
   );
 
@@ -990,67 +1512,7 @@ export function registerAdminRoutes(bffRouter: Router) {
         brandFont: body.brandFont !== undefined ? body.brandFont?.trim() || null : undefined,
       };
 
-      const platform = await withSystemAccess(() =>
-        db.transaction(async (tx) => {
-          let existingPlatformId = target.platformId;
-          if (existingPlatformId) {
-            const existingPlatform = await tx.query.platforms.findFirst({
-              where: eq(schema.platforms.id, existingPlatformId),
-            });
-            if (!existingPlatform) existingPlatformId = null;
-          }
-
-          if (existingPlatformId) {
-            const setPatch: Record<string, unknown> = {name: brandingFields.name};
-            if (brandingFields.brandLogoUrl !== undefined) setPatch.brandLogoUrl = brandingFields.brandLogoUrl;
-            if (brandingFields.brandPrimaryColor !== undefined) setPatch.brandPrimaryColor = brandingFields.brandPrimaryColor;
-            if (brandingFields.brandSecondaryColor !== undefined) setPatch.brandSecondaryColor = brandingFields.brandSecondaryColor;
-            if (brandingFields.brandFont !== undefined) setPatch.brandFont = brandingFields.brandFont;
-            const [updated] = await tx
-              .update(schema.platforms)
-              .set(setPatch)
-              .where(eq(schema.platforms.id, existingPlatformId))
-              .returning();
-            return updated;
-          }
-
-          const slugBase = brandName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'client';
-          const slug = `${slugBase}-${target.uid.slice(0, 8)}`;
-          const [created] = await tx
-            .insert(schema.platforms)
-            .values({
-              name: brandName,
-              slug,
-              ownerEmail: target.email.toLowerCase(),
-              brandLogoUrl: brandingFields.brandLogoUrl ?? null,
-              brandPrimaryColor: brandingFields.brandPrimaryColor ?? null,
-              brandSecondaryColor: brandingFields.brandSecondaryColor ?? null,
-              brandFont: brandingFields.brandFont ?? null,
-              status: 'active',
-            })
-            .returning();
-
-          // Attach the client and any landlords/caretakers directly managed by them to their dedicated brand platform.
-          await tx
-            .update(schema.users)
-            .set({platformId: created.id})
-            .where(or(eq(schema.users.uid, target.uid), eq(schema.users.managedByAdminId, target.uid)));
-          await tx
-            .update(schema.properties)
-            .set({platformId: created.id})
-            .where(eq(schema.properties.landlordId, target.uid));
-          await tx
-            .update(schema.buildings)
-            .set({platformId: created.id})
-            .where(eq(schema.buildings.landlordId, target.uid));
-          await tx
-            .insert(schema.platformMemberships)
-            .values({platformId: created.id, userId: target.uid, role: 'owner'})
-            .onConflictDoNothing();
-
-          return created;
-        }),
-      );
+      const platform = await withSystemAccess(() => saveClientBrandPlatform(target, brandName, brandingFields));
 
       await recordAudit(req.profile!, 'CLIENT_WHITELABEL_UPDATE', 'platform', platform.id, {
         clientUid: target.uid,
@@ -1152,6 +1614,7 @@ export function registerAdminRoutes(bffRouter: Router) {
             createdAt: schema.users.createdAt,
           })
           .from(schema.users)
+          .where(notDemoUser)
           .orderBy(desc(schema.users.createdAt)),
         db
           .select({

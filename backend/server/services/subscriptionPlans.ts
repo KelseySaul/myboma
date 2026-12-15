@@ -13,11 +13,14 @@ import {
   applyAccountLimits,
   getDynamicPlanAmount,
   parseSubscriptionPlan,
+  resolvePlanPerks,
   type AccountLimitAdjustments,
   type BillingPeriod,
   type BuiltInSubscriptionTier,
   type DynamicSubscriptionPlan,
   type PlanAudienceType,
+  type PlanPerk,
+  type PlanRank,
 } from '../../../shared/landlordSubscription.ts';
 
 const CACHE_TTL_MS = 30_000;
@@ -185,12 +188,15 @@ export async function resolvePlanAmountKes(tierId: string, billing: BillingPerio
 }
 
 /**
- * Resolves live unit limit, building limit, and feature entitlements for a user profile
- * directly from the database-backed `subscription_plans` table.
+ * Resolves live unit limit, building limit, feature entitlements and plan perks for a user
+ * profile directly from the database-backed `subscription_plans` table.
+ * Perks follow the tier rank rules in shared/landlordSubscription.ts (resolvePlanPerks).
  */
 export async function resolveLivePlanEntitlements(profile: {
   isAdmin?: boolean | null;
   isSuperAdmin?: boolean | null;
+  isDemo?: boolean | null;
+  role?: string | null;
   subscriptionPlan?: string | null;
   subscriptionStatus?: string | null;
   subscriptionExpiresAt?: Date | string | null;
@@ -201,6 +207,8 @@ export async function resolveLivePlanEntitlements(profile: {
   caretakerAccess: boolean;
   agencyAccess: boolean;
   planLabel: string;
+  planRank: PlanRank;
+  perks: PlanPerk[];
 }> {
   if (profile.isSuperAdmin || profile.isAdmin) {
     return {
@@ -210,6 +218,7 @@ export async function resolveLivePlanEntitlements(profile: {
       caretakerAccess: true,
       agencyAccess: true,
       planLabel: 'Admin',
+      ...perksOf(profile, null),
     };
   }
   const active =
@@ -224,6 +233,7 @@ export async function resolveLivePlanEntitlements(profile: {
       caretakerAccess: false,
       agencyAccess: false,
       planLabel: 'No active plan',
+      ...perksOf(profile, null),
     };
   }
   const plan = await getSubscriptionPlanById(parsed.tier);
@@ -235,6 +245,7 @@ export async function resolveLivePlanEntitlements(profile: {
       caretakerAccess: false,
       agencyAccess: false,
       planLabel: parsed.tier,
+      ...perksOf(profile, null),
     };
   }
   const limits = applyAccountLimits({maxListings: plan.maxListings, maxBuildings: plan.maxBuildings}, profile);
@@ -245,7 +256,24 @@ export async function resolveLivePlanEntitlements(profile: {
     caretakerAccess: plan.caretakerAccess,
     agencyAccess: plan.agencyAccess,
     planLabel: plan.label,
+    ...perksOf(profile, plan),
   };
+}
+
+const perksOf = (
+  profile: {isAdmin?: boolean | null; isSuperAdmin?: boolean | null; isDemo?: boolean | null; role?: string | null},
+  plan: DynamicSubscriptionPlan | null,
+): {planRank: PlanRank; perks: PlanPerk[]} => {
+  const {rank, perks} = resolvePlanPerks({...profile, plan});
+  return {planRank: rank, perks};
+};
+
+/** True when the account's live, active plan includes the perk (admins always; demo is Pro or higher). */
+export async function hasLivePlanPerk(
+  profile: Parameters<typeof resolveLivePlanEntitlements>[0],
+  perk: PlanPerk,
+): Promise<boolean> {
+  return (await resolveLivePlanEntitlements(profile)).perks.includes(perk);
 }
 
 export const slugifyPlanId = (raw: string): string =>

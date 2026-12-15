@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
-import { Banknote, BellRing, Building2, Home, Mail, Plus, UserPlus, Wrench } from 'lucide-react';
+import { Banknote, BellRing, Building2, CheckCircle2, ChevronDown, ChevronRight, Home, Mail, Plus, ShieldCheck, UserPlus, Wallet, Wrench } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconTile, type TileTone } from '@/components/ui/icon-tile';
 import { invoiceBalance, nonDepositBilled, nonDepositCollected } from '../../../../shared/billing';
 import type { LandlordTab, MaintenanceRequest, Property, RentPayment } from './types';
 import { ActionButton, EmptyBlock, Panel, Skeleton, StatusPill, daysLate, isLate, kes } from './ui';
 import UnitRentBoard from './UnitRentBoard';
+import SetupChecklist, { useSetupChecklist, type SetupStep } from './SetupChecklist';
 
 interface OverviewTabProps {
   firstName: string;
@@ -14,6 +16,16 @@ interface OverviewTabProps {
   payments: RentPayment[];
   requests: MaintenanceRequest[];
   pendingInvitesCount?: number;
+  uid: string;
+  buildingsCount: number;
+  tenantsCount: number;
+  /** Whether a rent payout method is saved; null when it does not apply (admin views). */
+  payoutReady: boolean | null;
+  /** Phones use the floating "+" button, so the row of add buttons is hidden there. */
+  mobileFab?: boolean;
+  onOpenSettings: () => void;
+  /** Opens the add-several-units dialog; set when the landlord has buildings. */
+  onAddUnitsToBuilding?: () => void;
   tenantName: (emailOrId: string) => string;
   propertyName: (id: string) => string;
   maintenanceEnabled: boolean;
@@ -36,8 +48,19 @@ interface OverviewTabProps {
 
 const monthKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}`;
 
+interface AttentionItem {
+  id: string;
+  icon: LucideIcon;
+  tone: TileTone;
+  title: string;
+  detail: string;
+  onOpen: () => void;
+  action?: { label: string; onClick: () => void; loading?: boolean };
+}
+
 export default function OverviewTab(props: OverviewTabProps) {
   const { properties, payments, requests, loading } = props;
+  const [boardOpen, setBoardOpen] = useState(false);
 
   const now = new Date();
   const thisMonth = monthKey(now);
@@ -66,6 +89,113 @@ export default function OverviewTab(props: OverviewTabProps) {
   const occupied = rentedCount + bookedCount;
   const vacant = properties.filter((p) => p.status === 'available').length;
   const openRepairs = requests.filter((r) => r.status !== 'resolved');
+  const vacantUnits = properties.filter((p) => p.status === 'available' && p.type !== 'bnb');
+  const verifying = payments.filter((p) => p.status === 'verifying');
+  const lateTenantCount = new Set(late.map((p) => String(p.tenantId).toLowerCase())).size;
+
+  const setupSteps: SetupStep[] = [
+    {
+      id: 'property',
+      label: 'Add your first property',
+      hint: 'A house, or a building with units',
+      done: properties.length > 0 || props.buildingsCount > 0,
+      onStart: props.onAddProperty,
+    },
+    {
+      id: 'units',
+      label: 'Add units',
+      hint: 'Each unit gets its own rent and tenant',
+      done: properties.length > 0,
+      onStart: props.onAddUnitsToBuilding ?? props.onAddProperty,
+    },
+    {
+      id: 'tenant',
+      label: 'Invite a tenant',
+      hint: 'They get a link to pay rent from their phone',
+      done: props.tenantsCount > 0,
+      onStart: props.onInviteTenant,
+    },
+    ...(props.payoutReady === null
+      ? []
+      : [{
+          id: 'payout',
+          label: 'Choose how rent is paid',
+          hint: 'M-Pesa, bank or cash',
+          done: props.payoutReady,
+          onStart: props.onOpenSettings,
+        }]),
+  ];
+  const checklist = useSetupChecklist(props.uid, setupSteps);
+  const checklistShowing = checklist.visible;
+
+  // Phone Home leads with the few things that need the landlord today, most urgent first.
+  const attention: AttentionItem[] = [];
+  if (late.length > 0) {
+    attention.push({
+      id: 'late',
+      icon: BellRing,
+      tone: 'danger',
+      title: `${lateTenantCount} ${lateTenantCount === 1 ? 'tenant is' : 'tenants are'} overdue`,
+      detail: `${kes(lateTotal)} unpaid`,
+      onOpen: () => props.onOpenTab('finances'),
+      action: { label: 'Remind', onClick: () => props.onRemindAll(late), loading: props.isBusy('remind-bulk') },
+    });
+  }
+  if (verifying.length > 0) {
+    attention.push({
+      id: 'verifying',
+      icon: ShieldCheck,
+      tone: 'maintenance',
+      title: `${verifying.length} ${verifying.length === 1 ? 'payment' : 'payments'} to confirm`,
+      detail: 'Check the M-Pesa or bank codes tenants sent',
+      onOpen: () => props.onOpenTab('finances'),
+    });
+  }
+  if (props.maintenanceEnabled && openRepairs.length > 0) {
+    const urgent = openRepairs.filter((r) => r.priority === 'urgent' || r.priority === 'high').length;
+    attention.push({
+      id: 'repairs',
+      icon: Wrench,
+      tone: 'maintenance',
+      title: `${openRepairs.length} open ${openRepairs.length === 1 ? 'repair' : 'repairs'}`,
+      detail: urgent > 0 ? `${urgent} marked urgent` : openRepairs[0].title,
+      onOpen: () => props.onOpenTab('maintenance'),
+    });
+  }
+  // While the setup checklist is up it already carries this step.
+  if (props.payoutReady === false && !checklistShowing) {
+    attention.push({
+      id: 'payout',
+      icon: Wallet,
+      tone: 'payments',
+      title: 'Choose how you get paid',
+      detail: 'Add your M-Pesa or bank details',
+      onOpen: props.onOpenSettings,
+    });
+  }
+  if (vacantUnits.length > 0) {
+    const only = vacantUnits.length === 1 ? vacantUnits[0] : null;
+    attention.push({
+      id: 'vacant',
+      icon: Home,
+      tone: 'properties',
+      title: only ? `${only.unitNumber ? `Unit ${only.unitNumber}` : only.title} is vacant` : `${vacantUnits.length} units are vacant`,
+      detail: only ? 'Move a tenant in or list it' : 'Move tenants in or list them',
+      onOpen: () => props.onOpenTab('properties'),
+      action: only ? { label: 'Assign', onClick: () => props.onAssignProperty(only) } : undefined,
+    });
+  }
+  const pendingInvites = props.pendingInvitesCount ?? 0;
+  if (pendingInvites > 0) {
+    attention.push({
+      id: 'invites',
+      icon: Mail,
+      tone: 'invites',
+      title: `${pendingInvites} ${pendingInvites === 1 ? 'invite is' : 'invites are'} not accepted yet`,
+      detail: 'Resend the link if it has expired',
+      onOpen: () => props.onOpenTab('pending'),
+    });
+  }
 
   // Rent actually received in each of the last six months (partial + full, excluding refundable deposits).
   const history = useMemo(() => {
@@ -105,7 +235,28 @@ export default function OverviewTab(props: OverviewTabProps) {
     );
   }
 
+  // Phones: keep the name clear of the floating profile pill at the top right.
+  const greetingBlock = (
+    <div className="min-w-0 max-sm:pr-36">
+      <h1 className="truncate text-xl font-bold tracking-tight text-zinc-950 dark:text-white sm:text-3xl">
+        {greeting}, {props.firstName}
+      </h1>
+      <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400 sm:mt-1 sm:text-sm">
+        <span className="sm:hidden">{now.toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}</span>
+        <span className="hidden sm:inline">Here is how your rentals are doing in {now.toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}.</span>
+      </p>
+    </div>
+  );
+
   if (properties.length === 0) {
+    if (checklistShowing) {
+      return (
+        <div className="space-y-4 sm:space-y-6">
+          {greetingBlock}
+          <SetupChecklist steps={setupSteps} onDismiss={checklist.dismiss} />
+        </div>
+      );
+    }
     return (
       <Panel>
         <EmptyBlock
@@ -161,16 +312,9 @@ export default function OverviewTab(props: OverviewTabProps) {
   return (
     <div className="space-y-4 sm:space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-zinc-950 dark:text-white sm:text-3xl">
-            {greeting}, {props.firstName}
-          </h1>
-          <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400 sm:mt-1 sm:text-sm">
-            <span className="sm:hidden">{now.toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}</span>
-            <span className="hidden sm:inline">Here is how your rentals are doing in {now.toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })}.</span>
-          </p>
-        </div>
-        <div data-tour="landlord-quick-actions" className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible">
+        {greetingBlock}
+        {/* Phones reach these (and more) through the floating "+" button instead. */}
+        <div data-tour="landlord-quick-actions" className={`${props.mobileFab ? 'hidden sm:flex' : 'flex'} no-scrollbar flex-nowrap gap-2 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible`}>
           {(props.pendingInvitesCount ?? 0) > 0 && (
             <ActionButton size="sm" variant="secondary" className="shrink-0" icon={<Mail className="h-4 w-4" />} onClick={() => props.onOpenTab('pending')}>
               {props.pendingInvitesCount} pending
@@ -181,6 +325,10 @@ export default function OverviewTab(props: OverviewTabProps) {
           <ActionButton size="sm" variant="secondary" className="shrink-0" icon={<Banknote className="h-4 w-4" />} onClick={() => props.onOpenTab('finances')}>Record payment</ActionButton>
         </div>
       </div>
+
+      {checklistShowing && <SetupChecklist steps={setupSteps} onDismiss={checklist.dismiss} />}
+
+      <NeedsAttention items={attention.slice(0, 4)} />
 
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4 lg:gap-3.5">
         {stats.map(({ label, value, note, tab, icon, tone }) => {
@@ -208,7 +356,22 @@ export default function OverviewTab(props: OverviewTabProps) {
         })}
       </div>
 
+      {/* Phones keep the unit-by-unit board folded away until asked for. */}
+      <button
+        type="button"
+        onClick={() => setBoardOpen((open) => !open)}
+        aria-expanded={boardOpen}
+        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white px-4 py-3 text-left text-sm font-semibold text-zinc-950 sm:hidden dark:border-white/[0.08] dark:bg-[#181922] dark:text-white"
+      >
+        <span className="flex items-center gap-3">
+          <IconTile icon={Wallet} tone="payments" size="md" />
+          {boardOpen ? 'Hide rent status by unit' : 'See rent status by unit'}
+        </span>
+        <ChevronDown className={`h-4 w-4 shrink-0 text-zinc-400 transition-transform ${boardOpen ? 'rotate-180' : ''}`} />
+      </button>
+
       {/* At-a-Glance Unit-by-Unit Rent Status Board (sorted overdue-first) */}
+      <div className={boardOpen ? '' : 'hidden sm:block'}>
       <UnitRentBoard
         compact
         properties={properties}
@@ -222,14 +385,17 @@ export default function OverviewTab(props: OverviewTabProps) {
         onAssign={props.onAssignProperty}
         onViewAll={() => props.onOpenTab('finances')}
       />
+      </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-[1.35fr_1fr]">
         <Panel title="Rent received, last 6 months">
           <RentChart months={history} />
         </Panel>
 
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-6">
+          {/* On phones the Needs attention card covers repairs. */}
           <Panel
+            className="hidden sm:block"
             title="Repairs"
             action={props.maintenanceEnabled && openRepairs.length > 0 && <Button type="button" variant="link" size="sm" onClick={() => props.onOpenTab('maintenance')}>See all</Button>}
           >
@@ -277,6 +443,46 @@ export default function OverviewTab(props: OverviewTabProps) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Phone Home: the short list of things to do today, or a calm all-clear. */
+function NeedsAttention({ items }: { items: AttentionItem[] }) {
+  return (
+    <section className="rounded-2xl border border-zinc-200/80 bg-white sm:hidden dark:border-white/[0.08] dark:bg-[#181922]">
+      {items.length === 0 ? (
+        <div className="flex items-center gap-3 px-4 py-4">
+          <IconTile icon={CheckCircle2} tone="payments" size="lg" />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-zinc-950 dark:text-white">You're all caught up</p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">No late rent, repairs or empty units right now.</p>
+          </div>
+        </div>
+      ) : (
+        <>
+          <h2 className="px-4 pb-1 pt-3.5 text-sm font-semibold text-zinc-950 dark:text-white">Needs attention</h2>
+          <ul className="divide-y divide-zinc-100 dark:divide-white/[0.06]">
+            {items.map((item) => (
+              <li key={item.id} className="flex items-center gap-2 pr-3">
+                <button type="button" onClick={item.onOpen} className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 text-left">
+                  <IconTile icon={item.icon} tone={item.tone} size="md" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-zinc-950 dark:text-white">{item.title}</span>
+                    <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{item.detail}</span>
+                  </span>
+                  {!item.action && <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300 dark:text-zinc-600" />}
+                </button>
+                {item.action && (
+                  <ActionButton size="sm" variant="secondary" className="shrink-0" loading={item.action.loading} onClick={item.action.onClick}>
+                    {item.action.label}
+                  </ActionButton>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 

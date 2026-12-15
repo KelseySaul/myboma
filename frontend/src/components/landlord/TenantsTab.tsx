@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Bell, CheckCircle2, Download, FileEdit, MoreVertical, Send, ShieldCheck, Trash2, UserMinus, UserPlus, Users, Wallet } from 'lucide-react';
+import { Bell, CheckCircle2, Download, FileEdit, MoreHorizontal, MoreVertical, Send, ShieldCheck, Trash2, UserMinus, UserPlus, Users, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import type { Lease, Tenant } from './types';
-import { ActionButton, EmptyBlock, FilterChips, Panel, SearchInput, StatusPill, kes, shortDate } from './ui';
+import { ActionButton, EmptyBlock, FilterChips, MobileFilterButton, Panel, SearchInput, StatusPill, kes, shortDate } from './ui';
 
 type Filter = 'all' | 'active' | 'invited' | 'overdue';
 
@@ -14,6 +14,8 @@ interface TenantsTabProps {
   tenantName?: (email: string) => string;
   propertyName?: (id: string) => string;
   isBusy: (key: string) => boolean;
+  /** Phones use the floating "+" button to invite, so the header button is hidden there. */
+  mobileFab?: boolean;
   onInvite: () => void;
   onResend: (tenant: Tenant) => void;
   onAssign: (tenant: Tenant) => void;
@@ -37,6 +39,7 @@ export default function TenantsTab({
   tenantName,
   propertyName,
   isBusy,
+  mobileFab,
   onInvite,
   onResend,
   onAssign,
@@ -107,16 +110,49 @@ export default function TenantsTab({
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white">Tenants</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 max-sm:pr-36 dark:text-white">Tenants</h1>
           <p className="text-sm text-zinc-500">{counts.active} living in your units · {counts.invited} waiting to accept their invite</p>
         </div>
-        <div className="flex gap-2">
+        <div className="hidden gap-2 sm:flex">
           {tenants.length > 0 && <ActionButton variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportCsv}>Export</ActionButton>}
           <ActionButton icon={<UserPlus className="h-4 w-4" />} onClick={onInvite}>Invite tenant</ActionButton>
         </div>
+        {/* Phones: inviting lives on the "+" button when there is one; Export sits under "More". */}
+        {!mobileFab && (
+          <ActionButton className="w-full sm:hidden" icon={<UserPlus className="h-4 w-4" />} onClick={onInvite}>Invite tenant</ActionButton>
+        )}
       </div>
 
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex items-center gap-2 sm:hidden">
+        <div className="min-w-0 flex-1">
+          <SearchInput value={search} onChange={setSearch} placeholder="Search name, email, phone or unit" />
+        </div>
+        <MobileFilterButton
+          sections={[
+            {
+              value: filter,
+              defaultValue: 'all',
+              onChange: (id) => setFilter(id as Filter),
+              options: [
+                { id: 'all', label: 'All', count: counts.all },
+                { id: 'active', label: 'Living in a unit', count: counts.active },
+                { id: 'invited', label: 'Invite sent', count: counts.invited },
+                { id: 'overdue', label: 'Behind on rent', count: counts.overdue },
+              ],
+            },
+          ]}
+        />
+        {tenants.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button type="button" variant="outline" size="icon" className="h-10 w-10 shrink-0 rounded-xl" aria-label="More options"><MoreHorizontal /></Button>} />
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={exportCsv}><Download className="h-4 w-4" /> Export to spreadsheet</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+
+      <div className="hidden flex-col gap-3 sm:flex lg:flex-row lg:items-center lg:justify-between">
         <FilterChips
           value={filter}
           onChange={setFilter}
@@ -165,6 +201,8 @@ export default function TenantsTab({
                       onUnassign={onUnassign}
                       onRemove={onRemove}
                       onEditLeaseTerms={onEditLeaseTerms}
+                      onRemindTenant={tenant.balance > 0 ? onRemindTenant : undefined}
+                      onRecordTenantPayment={tenant.balance > 0 ? onRecordTenantPayment : undefined}
                       className="md:hidden"
                     />
                   </div>
@@ -216,8 +254,9 @@ export default function TenantsTab({
                     <p className={`text-sm font-semibold tabular-nums ${tenant.balance > 0 ? 'text-zinc-950 dark:text-white' : 'text-zinc-400'}`}>
                       {tenant.balance > 0 ? kes(tenant.balance) : 'Paid up'}
                     </p>
+                    {/* Below md these live in the row's menu, so each card has one tap target. */}
                     {tenant.balance > 0 && (onRemindTenant || onRecordTenantPayment) && (
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="hidden flex-wrap items-center gap-1.5 md:flex">
                         {onRemindTenant && (
                           <ActionButton
                             size="sm"
@@ -316,19 +355,25 @@ export default function TenantsTab({
   );
 }
 
-function TenantMenu({ tenant, onResend, onAssign, onUnassign, onRemove, onEditLeaseTerms, className = '' }: {
+function TenantMenu({ tenant, onResend, onAssign, onUnassign, onRemove, onEditLeaseTerms, onRemindTenant, onRecordTenantPayment, className = '' }: {
   tenant: Tenant;
   onResend: (t: Tenant) => void;
   onAssign: (t: Tenant) => void;
   onUnassign: (t: Tenant) => void;
   onRemove: (t: Tenant) => void;
   onEditLeaseTerms?: (lease: Lease, tenantLabel: string) => void;
+  /** Passed on phones, where the row has no Remind / Record buttons of its own. */
+  onRemindTenant?: (t: Tenant) => void;
+  onRecordTenantPayment?: (t: Tenant) => void;
   className?: string;
 }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" aria-label={`Options for ${tenant.email}`} className={className}><MoreVertical /></Button>} />
       <DropdownMenuContent align="end">
+        {onRecordTenantPayment && <DropdownMenuItem onClick={() => onRecordTenantPayment(tenant)}><Wallet className="h-4 w-4" /> Record payment</DropdownMenuItem>}
+        {onRemindTenant && <DropdownMenuItem onClick={() => onRemindTenant(tenant)}><Bell className="h-4 w-4" /> Send rent reminder</DropdownMenuItem>}
+        {(onRecordTenantPayment || onRemindTenant) && <DropdownMenuSeparator />}
         {!tenant.hasAccount && <DropdownMenuItem onClick={() => onResend(tenant)}><Send className="h-4 w-4" /> Resend invite</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => onAssign(tenant)}><UserPlus className="h-4 w-4" /> Assign to a unit</DropdownMenuItem>
         {tenant.lease && onEditLeaseTerms && (

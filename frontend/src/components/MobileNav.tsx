@@ -73,7 +73,7 @@ function TabButton({
  */
 export function MobileTabBar({ tabs, activeId, onSelect, role, dotIds = [], menu }: MobileTabBarProps) {
   return (
-    <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#181922]/95">
+    <nav className="sm:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-200/80 bg-white dark:border-white/[0.08] dark:bg-[#181922]">
       <div className="flex h-15 items-center justify-around px-1">
         {tabs.map((tab) => {
           const meta = navMeta(tab.id, role);

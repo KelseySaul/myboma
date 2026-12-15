@@ -14,6 +14,7 @@ import {
 } from '../../../shared/billing.ts';
 import {billingToday, daysUntilDueDate} from '../../../shared/rentInvoices.ts';
 import {asyncHandler, requireAuth} from '../http/middleware.ts';
+import {hasLivePlanPerk} from '../services/subscriptionPlans.ts';
 import type {UserProfileRecord} from '../types.ts';
 import {billingScope} from './billing.ts';
 
@@ -166,7 +167,57 @@ const rentRollRows = (p: Portfolio) =>
     })
     .sort((a, b) => a.unit.localeCompare(b.unit));
 
+/** Arrears aging per tenant and unit: each open balance sits in the bucket of its own age. */
+const agingByTenant = (p: Portfolio) => {
+  const emptyBuckets = () => Object.fromEntries(AGING_BUCKETS.map((bucket) => [bucket, 0])) as Record<AgingBucket, number>;
+  const rows = new Map<string, {propertyId: string; unit: string; tenant: string; buckets: Record<AgingBucket, number>; total: number; invoices: number; oldestDaysOverdue: number}>();
+  const totals = emptyBuckets();
+  for (const invoice of p.invoices) {
+    if (invoice.status === 'paid') continue;
+    const balance = invoiceBalance(invoice);
+    if (balance <= 0) continue;
+    const daysOverdue = Math.max(0, -daysUntilDueDate(String(invoice.dueDate), p.today));
+    const bucket = agingBucket(daysOverdue);
+    const key = `${invoice.propertyId}|${invoice.tenantId.toLowerCase()}`;
+    const row = rows.get(key) ?? {
+      propertyId: invoice.propertyId,
+      unit: p.unitLabel(invoice.propertyId),
+      tenant: p.tenantName(invoice.tenantId),
+      buckets: emptyBuckets(),
+      total: 0,
+      invoices: 0,
+      oldestDaysOverdue: 0,
+    };
+    row.buckets[bucket] = roundMoney(row.buckets[bucket] + balance);
+    row.total = roundMoney(row.total + balance);
+    row.invoices += 1;
+    row.oldestDaysOverdue = Math.max(row.oldestDaysOverdue, daysOverdue);
+    rows.set(key, row);
+    totals[bucket] = roundMoney(totals[bucket] + balance);
+  }
+  return {
+    asOf: p.today,
+    buckets: AGING_BUCKETS,
+    totals: {...totals, total: roundMoney(Object.values(totals).reduce((s, v) => s + v, 0))},
+    rows: [...rows.values()].sort((a, b) => b.oldestDaysOverdue - a.oldestDaysOverdue || b.total - a.total),
+  };
+};
+
 export function registerReportRoutes(bffRouter: Router) {
+  // Arrears aging report (Pro and up; platform admins always).
+  bffRouter.get(
+    '/landlord/reports/arrears-aging',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!(await hasLivePlanPerk(req.profile!, 'arrearsReports'))) {
+        res.status(403).json({error: 'The arrears aging report comes with the Pro plan.', code: 'plan_upgrade_required', perk: 'arrearsReports'});
+        return;
+      }
+      const portfolio = await loadPortfolio(req.profile!, req.query as Record<string, unknown>);
+      res.json(agingByTenant(portfolio));
+    }),
+  );
+
   bffRouter.get(
     '/landlord/reports/summary',
     requireAuth,

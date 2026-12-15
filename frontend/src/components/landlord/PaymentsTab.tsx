@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, ChevronDown, Download, Plus, Receipt, Send, Wallet, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Download, FileDown, Plus, Receipt, Send, Wallet, XCircle } from 'lucide-react';
 import { SectionTabs } from '@/components/ui/section-tabs';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { invoiceBalance, nonDepositCollected } from '../../../../shared/billing';
-import { getMyMpesaStk } from '../../lib/api';
+import { getArrearsAgingReport, getMyMpesaStk, type ArrearsAgingBucket } from '../../lib/api';
+import { downloadReceiptPdf } from '../../lib/receiptPdf';
+import { PlanLockedBadge, UpgradeHint, openPlanAndBilling, usePlanPerks } from '../PlanLockedBadge';
+import { perkTierLabel } from '../../../../shared/landlordSubscription';
 import type { UserProfile } from '../../App';
 import type { Booking, Building, Expense, Property, RentPayment } from './types';
 import { ActionButton, EmptyBlock, FilterChips, Panel, SearchInput, StatusPill, daysLate, isLate, kes, shortDate } from './ui';
@@ -18,7 +21,7 @@ import ReportsPanel from './billing/ReportsPanel';
 import OwnerStatementsPanel from './billing/OwnerStatementsPanel';
 
 type Filter = 'all' | 'unpaid' | 'late' | 'verifying' | 'paid';
-type Section = 'invoices' | 'paybill' | 'meters' | 'reports' | 'owners' | 'setup';
+type Section = 'invoices' | 'paybill' | 'meters' | 'reports' | 'aging' | 'owners' | 'setup';
 
 interface PaymentsTabProps {
   profile: UserProfile;
@@ -58,6 +61,99 @@ const methodLabelFor = (p: RentPayment) => {
   return p.paymentProvider ? PROVIDERS[p.paymentProvider] ?? p.paymentProvider : '';
 };
 
+/** Branded PDF receipt for a paid invoice (Starter and up). */
+const downloadInvoiceReceipt = (payment: RentPayment, tenant: string, unit: string) => {
+  const reference = `MB-RENT-${payment.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`;
+  const lines = payment.lineItems?.length
+    ? payment.lineItems.map((line) => ({ description: line.description || line.kind, detail: unit, amount: Number(line.amount || 0) }))
+    : [{ description: `Rent (${new Date(payment.dueDate).toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })})`, detail: unit, amount: Number(payment.amount) }];
+  return downloadReceiptPdf({
+    title: 'Rent receipt',
+    receiptNumber: reference,
+    issuedAt: payment.paidAt,
+    status: 'Paid',
+    billedTo: { name: tenant, extra: [unit] },
+    items: lines,
+    meta: [
+      ['Due date', shortDate(payment.dueDate)],
+      ['Paid on', shortDate(payment.paidAt)],
+      ['Paid with', methodLabelFor(payment) || 'Not recorded'],
+      ['Reference', reference],
+    ],
+    fileName: `MyBoma-receipt-${reference}`,
+  });
+};
+
+const AGING_COLUMNS: Array<{ id: ArrearsAgingBucket; label: string }> = [
+  { id: 'current', label: 'Not yet due' },
+  { id: '1-30', label: '1 to 30 days' },
+  { id: '31-60', label: '31 to 60 days' },
+  { id: '61-90', label: '61 to 90 days' },
+  { id: '90+', label: 'Over 90 days' },
+];
+
+/** Arrears aging per tenant and unit (Pro and up). */
+function ArrearsAgingPanel({ accountIds }: { accountIds?: string[] }) {
+  const { data, isPending, error } = useQuery({
+    queryKey: ['landlord', 'reports', 'arrears-aging', accountIds?.join(',') ?? 'own'],
+    queryFn: () => getArrearsAgingReport(accountIds),
+  });
+  if (error) return <EmptyBlock title="Could not load the arrears report" body={(error as Error).message} />;
+  if (isPending || !data) return <EmptyBlock title="Loading arrears" body="Adding up open balances by age." />;
+  return (
+    <div className="space-y-4 sm:space-y-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {[...AGING_COLUMNS, { id: 'total' as const, label: 'Total owed' }].map((col) => (
+          <div key={col.id} className={`rounded-xl border border-[#221844]/[0.09] bg-white p-3.5 dark:border-white/[0.08] dark:bg-[#181922] ${col.id === 'total' ? 'finance-highlight' : 'stat-tint'}`}>
+            <p className="truncate text-xs text-[#5D5A73] dark:text-slate-400">{col.label}</p>
+            <p className={`mt-1.5 text-lg font-bold tabular-nums ${col.id === '90+' || col.id === '61-90' ? 'text-rose-600 dark:text-rose-400' : 'text-[#161426] dark:text-white'}`}>
+              {kes(data.totals[col.id])}
+            </p>
+          </div>
+        ))}
+      </div>
+      <Panel title={`Arrears by tenant (as of ${shortDate(data.asOf)})`}>
+        {data.rows.length === 0 ? (
+          <EmptyBlock icon={<Receipt className="h-5 w-5" />} title="No open balances" body="Every tenant is up to date." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[44rem] text-sm">
+              <thead>
+                <tr className="border-b border-[#221844]/[0.07] text-left text-xs text-[#5D5A73] dark:border-white/[0.07] dark:text-slate-400">
+                  <th className="px-4 py-2.5 font-medium sm:px-5">Tenant</th>
+                  {AGING_COLUMNS.map((col) => (
+                    <th key={col.id} className="px-3 py-2.5 text-right font-medium">{col.label}</th>
+                  ))}
+                  <th className="px-4 py-2.5 text-right font-medium sm:px-5">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#221844]/[0.06] dark:divide-white/[0.06]">
+                {data.rows.map((row) => (
+                  <tr key={`${row.propertyId}-${row.tenant}`}>
+                    <td className="px-4 py-3 sm:px-5">
+                      <p className="truncate font-medium text-[#161426] dark:text-white">{row.tenant || 'No tenant'}</p>
+                      <p className="truncate text-xs text-[#5D5A73] dark:text-slate-400">
+                        {row.unit}
+                        {row.oldestDaysOverdue > 0 ? ` · oldest ${row.oldestDaysOverdue} days late` : ''}
+                      </p>
+                    </td>
+                    {AGING_COLUMNS.map((col) => (
+                      <td key={col.id} className={`px-3 py-3 text-right tabular-nums ${row.buckets[col.id] > 0 ? 'text-[#161426] dark:text-white' : 'text-[#8A86A1]'}`}>
+                        {row.buckets[col.id] > 0 ? kes(row.buckets[col.id]) : '-'}
+                      </td>
+                    ))}
+                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-[#161426] dark:text-white sm:px-5">{kes(row.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
 export default function PaymentsTab(props: PaymentsTabProps) {
   const { properties, payments, expenses, bookings } = props;
   const [section, setSection] = useState<Section>('invoices');
@@ -67,6 +163,9 @@ export default function PaymentsTab(props: PaymentsTabProps) {
   const [invoiceAction, setInvoiceAction] = useState<InvoiceAction>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const { data: mpesa } = useQuery({ queryKey: ['me', 'mpesa-stk'], queryFn: getMyMpesaStk, enabled: !props.accountIds });
+  // Plan perks; a super admin inspecting other accounts (accountIds) is an admin and has them all.
+  const plan = usePlanPerks(props.profile);
+  const openPlans = () => openPlanAndBilling(props.onOpenSettings);
 
   const now = new Date();
   const inThisMonth = (value?: string | null) => {
@@ -151,7 +250,8 @@ export default function PaymentsTab(props: PaymentsTabProps) {
     { id: 'paybill', label: 'Payment inbox' },
     { id: 'meters', label: 'Meter readings' },
     { id: 'reports', label: 'Reports' },
-    ...(isAgencyOrAdmin ? [{ id: 'owners' as const, label: 'Owner statements' }] : []),
+    { id: 'aging', label: 'Arrears aging' },
+    ...(isAgencyOrAdmin && plan.has('ownerStatements') ? [{ id: 'owners' as const, label: 'Owner statements' }] : []),
     // Billing rules belong to the signed-in landlord, not to accounts a super admin inspects.
     ...(!props.accountIds ? [{ id: 'setup' as const, label: 'Billing setup' }] : []),
   ];
@@ -205,6 +305,15 @@ export default function PaymentsTab(props: PaymentsTabProps) {
         />
       )}
       {section === 'reports' && <ReportsPanel accountIds={props.accountIds} />}
+      {section === 'aging' &&
+        (plan.has('arrearsReports') ? (
+          <ArrearsAgingPanel accountIds={props.accountIds} />
+        ) : (
+          <div className="space-y-3">
+            <UpgradeHint perk="arrearsReports" text="See who owes what, grouped by how many days late." onNavigate={props.onOpenSettings} />
+            <EmptyBlock icon={<Receipt className="h-5 w-5" />} title="Arrears aging report" body="Every open balance per tenant and unit, split into 1 to 30, 31 to 60, 61 to 90 and 90+ days late." />
+          </div>
+        ))}
       {section === 'owners' && <OwnerStatementsPanel accountIds={props.accountIds} currentUid={props.profile.uid} />}
       {section === 'setup' && (
         <BillingSetup profile={props.profile} properties={properties} buildings={props.buildings} propertyName={props.propertyName} onChanged={props.onRefresh} onOpenSettings={props.onOpenSettings} />
@@ -384,6 +493,25 @@ export default function PaymentsTab(props: PaymentsTabProps) {
                         {partPaid && <span className="text-xs font-normal text-[#5D5A73]">of {kes(payment.amount)}</span>}
                         <ChevronDown className={`h-3.5 w-3.5 text-[#8A86A1] transition ${expanded === payment.id ? 'rotate-180' : ''} ${itemised || partPaid ? '' : 'opacity-50'}`} />
                       </button>
+                      {payment.status === 'paid' && (
+                        <ActionButton
+                          size="sm"
+                          variant="ghost"
+                          icon={<FileDown className="h-3.5 w-3.5" />}
+                          onClick={() => {
+                            if (!plan.has('pdfReceipts')) {
+                              toast.info(`PDF receipts come with the ${perkTierLabel('pdfReceipts')} plan.`, { action: { label: 'See plans', onClick: openPlans } });
+                              return;
+                            }
+                            downloadInvoiceReceipt(payment, props.tenantName(payment.tenantId), props.propertyName(payment.propertyId)).catch(() =>
+                              toast.error('Could not create the PDF receipt.'),
+                            );
+                          }}
+                        >
+                          Receipt
+                          {!plan.has('pdfReceipts') && <PlanLockedBadge perk="pdfReceipts" className="ml-1" />}
+                        </ActionButton>
+                      )}
                       {payment.status !== 'paid' && (
                         <div className="flex flex-wrap gap-2">
                           {!isVerifying && (
