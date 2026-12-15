@@ -34,8 +34,7 @@ export default function MobileBackBar({
         {label}
       </button>
       {title && (
-        // On phones the right of this bar is where the floating profile pill sits.
-        <span className="hidden min-w-0 flex-1 truncate pr-3 text-right text-sm font-medium text-zinc-500 sm:block dark:text-zinc-400">{title}</span>
+        <span className="min-w-0 flex-1 truncate pr-3 text-right text-sm font-medium text-zinc-500 dark:text-zinc-400">{title}</span>
       )}
     </div>
   );

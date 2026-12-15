@@ -23,7 +23,6 @@ import ListingDialog from './listings/LazyListingDialog';
 import { priceUnit, type Listing } from './listings/types';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { resolveMediaUrl } from '../lib/fileUrl';
-import { MobileTabBar } from './MobileNav';
 import { navMeta } from './navMeta';
 import { searchListings } from '../../../shared/listingSearch';
 
@@ -550,15 +549,6 @@ export default function HunterDashboard({
         prefill={profile ? { name: profile.displayName, email: profile.email, phone: profile.phone } : undefined}
       />
 
-      {/* Mobile Bottom Navigation Bar for signed-in hunters */}
-      {profile && variant !== 'embedded' && (
-        <MobileTabBar
-          role="hunter"
-          activeId={filterType}
-          onSelect={setFilterType}
-          tabs={[...PROPERTY_FILTERS, { id: 'saved', label: 'Saved' }]}
-        />
-      )}
     </div>
   );
 }

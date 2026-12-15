@@ -237,7 +237,7 @@ export default function OverviewTab(props: OverviewTabProps) {
 
   // Phones: keep the name clear of the floating profile pill at the top right.
   const greetingBlock = (
-    <div className="min-w-0 max-sm:pr-36">
+    <div className="min-w-0">
       <h1 className="truncate text-xl font-bold tracking-tight text-zinc-950 dark:text-white sm:text-3xl">
         {greeting}, {props.firstName}
       </h1>
