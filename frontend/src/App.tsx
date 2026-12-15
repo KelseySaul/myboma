@@ -1215,7 +1215,7 @@ export default function App() {
                   <button
                     type="button"
                     aria-label="Open account menu"
-                    className="relative flex h-10 items-center gap-2 rounded-full border border-zinc-200/80 bg-white/90 pl-1 pr-3 text-xs font-semibold text-zinc-800 shadow-[0_4px_16px_rgba(15,23,42,0.10)] backdrop-blur-md dark:border-white/[0.1] dark:bg-[#181922]/90 dark:text-zinc-100"
+                    className="relative flex h-10 items-center gap-2 rounded-full border border-zinc-200/80 bg-white pl-1 pr-3 text-xs font-semibold text-zinc-800 shadow-[0_4px_16px_rgba(15,23,42,0.10)] dark:border-white/[0.1] dark:bg-[#181922] dark:text-zinc-100"
                   >
                     <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-zinc-900 text-[11px] font-bold text-white dark:bg-zinc-100 dark:text-zinc-950">
                       {activeProfile.avatarUrl ? (
@@ -1236,7 +1236,7 @@ export default function App() {
         )}
         
         {/* Independent Scrollable Content Area */}
-        <main ref={mainScrollRef} className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
+        <main ref={mainScrollRef} className="app-scroll flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
           <div className="flex-1 min-w-0 w-full">
             {profile && showMobileBackBar && (
               <MobileBackBar

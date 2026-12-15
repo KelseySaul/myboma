@@ -127,6 +127,13 @@ async function getInvitedEmailsForOwners(ownerIds: string[]): Promise<string[]> 
   return [...new Set(rows.map((r) => r.email.trim().toLowerCase()).filter(Boolean))];
 }
 
+/**
+ * The shared demo landlord and its sample tenants are a public showcase, not customers:
+ * keep them out of admin lists and platform totals (the demo itself still shows its data).
+ */
+const notDemoOwner = (col: any) => sql`${col} NOT IN (SELECT uid FROM public.users WHERE "isDemo")`;
+const notDemoUser = sql`NOT ${schema.users.isDemo} AND coalesce(${schema.users.registrationSource}, '') <> 'demo'`;
+
 export function registerAdminRoutes(bffRouter: Router) {
   /**
    * Consolidates the admin dashboard's users + properties + invitations + rentPayments
@@ -175,7 +182,7 @@ export function registerAdminRoutes(bffRouter: Router) {
         // ownership boundary — never exclude their own pre-upgrade properties/buildings/payments
         // or invited users if platformId differs or was assigned later.
         const withLandlordScope = (col: any, base: any) =>
-          scope.mode === 'agency_manager' ? inArray(col, managedOwnerIds) : base;
+          scope.mode === 'agency_manager' ? inArray(col, managedOwnerIds) : and(base, notDemoOwner(col));
 
         const agencyUsersFilter =
           scope.mode === 'agency_manager'
@@ -188,7 +195,7 @@ export function registerAdminRoutes(bffRouter: Router) {
               )
             : undefined;
 
-        const usersWhere = agencyUsersFilter ?? platformWhere(schema.users.platformId);
+        const usersWhere = agencyUsersFilter ?? and(platformWhere(schema.users.platformId), notDemoUser);
 
         const [users, properties, invitationRows, paymentRows, buildings, platforms] = await Promise.all([
           db
@@ -335,6 +342,7 @@ export function registerAdminRoutes(bffRouter: Router) {
     requireSuperAdmin,
     asyncHandler(async (req, res) => {
       const accounts = await db.query.users.findMany({
+        where: notDemoUser,
         orderBy: desc(schema.users.createdAt),
         limit: 500,
         columns: {
@@ -509,7 +517,7 @@ export function registerAdminRoutes(bffRouter: Router) {
         }
 
         const scoped = (landlordCol: any, platformCol: any, propertyIdCol?: any) => {
-          if (!isOwnerScoped) return platformWhere(platformCol);
+          if (!isOwnerScoped) return and(platformWhere(platformCol), notDemoOwner(landlordCol));
           const ownerCond =
             propertyIdCol && managedPropertyIds.length > 0
               ? or(inArray(landlordCol, targetIds), inArray(propertyIdCol, managedPropertyIds))
@@ -526,7 +534,7 @@ export function registerAdminRoutes(bffRouter: Router) {
                 ...(invitedEmails.length > 0 ? [inArray(sql`lower(${schema.users.email})`, invitedEmails)] : []),
               ),
             )
-          : platformWhere(schema.users.platformId);
+          : and(platformWhere(schema.users.platformId), notDemoUser);
         const count = sql<number>`count(*)::int`;
 
         const activityWhere = superAdmin
@@ -1152,6 +1160,7 @@ export function registerAdminRoutes(bffRouter: Router) {
             createdAt: schema.users.createdAt,
           })
           .from(schema.users)
+          .where(notDemoUser)
           .orderBy(desc(schema.users.createdAt)),
         db
           .select({
