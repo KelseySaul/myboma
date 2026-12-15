@@ -51,6 +51,8 @@ export async function ensureAccountLifecycleColumns(): Promise<void> {
         "acceptedAt" timestamptz
       )
     `);
+    // Team access levels (backend/migrations/25-team-staff-access.sql).
+    await rootDb.execute(sql`ALTER TABLE public.co_managers ADD COLUMN IF NOT EXISTS access text NOT NULL DEFAULT 'full'`);
     await rootDb.execute(sql`
       CREATE UNIQUE INDEX IF NOT EXISTS co_managers_owner_email_uq ON public.co_managers ("ownerId", lower(email))
     `);
