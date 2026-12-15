@@ -1,4 +1,6 @@
 import {randomUUID, timingSafeEqual} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import path from 'node:path';
 import {and, desc, eq, inArray, isNotNull, sql} from 'drizzle-orm';
 import {handlePaystackCallback, paystackConfigured} from '../services/paystack.ts';
 import {type Express, type Request, type Response} from 'express';
@@ -151,6 +153,23 @@ export function registerPublicRoutes(app: Express) {
     }),
   );
   app.get('/api/legal', publicLimiter, (_req, res) => res.json(LEGAL_DOCUMENTS));
+
+  /**
+   * Live update for the Android app: the web bundle the last deploy packaged
+   * (deploy/deploy.sh writes frontend/dist/app-bundle/latest.json). The app compares the
+   * version with its own build and downloads the zip when they differ, so the app always
+   * matches the website. 204 when no bundle has been packaged.
+   */
+  app.get('/api/public/app-bundle', publicLimiter, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    try {
+      const latest = JSON.parse(readFileSync(path.join(process.cwd(), 'frontend', 'dist', 'app-bundle', 'latest.json'), 'utf8'));
+      if (typeof latest?.version !== 'string' || typeof latest?.url !== 'string') throw new Error('invalid');
+      res.json({version: latest.version, url: new URL(latest.url, appBaseUrl).href});
+    } catch {
+      res.status(204).end();
+    }
+  });
 
   /** Public catalog of active prepaid plans (prices, unit limits, building limits, features). */
   app.get(

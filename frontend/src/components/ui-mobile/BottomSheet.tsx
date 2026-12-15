@@ -39,10 +39,22 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
   const skipFocusReturn = useRef(false);
   const drag = useRef<{ startY: number; dy: number; pointerId: number } | null>(null);
 
+  // The action (often opening a dialog) waits until the sheet has finished sliding away:
+  // opening a second modal mid-animation made both flicker as they fought over focus.
+  const pendingAction = useRef<(() => void) | null>(null);
+  const pendingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const runPending = () => {
+    clearTimeout(pendingTimer.current);
+    const action = pendingAction.current;
+    pendingAction.current = null;
+    action?.();
+  };
   const act = (action: () => void) => {
     skipFocusReturn.current = true;
+    pendingAction.current = action;
     onOpenChange(false);
-    action();
+    // Fallback in case the close animation never reports completion.
+    pendingTimer.current = setTimeout(runPending, 400);
   };
 
   // Drag the handle/header down to dismiss. The popup follows the finger with an inline
@@ -73,7 +85,13 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
   };
 
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
+    <DialogPrimitive.Root
+      open={open}
+      onOpenChange={(next) => onOpenChange(next)}
+      onOpenChangeComplete={(isOpen) => {
+        if (!isOpen) runPending();
+      }}
+    >
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-zinc-950/50 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <DialogPrimitive.Popup
@@ -101,12 +119,12 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
             {description && <DialogPrimitive.Description className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">{description}</DialogPrimitive.Description>}
           </div>
           <SheetContext.Provider value={{ act }}>
-            <div className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-3', footer ? 'pb-2' : 'pb-[max(1rem,env(safe-area-inset-bottom))]')}>
+            <div className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-3', footer ? 'pb-2' : 'pb-[max(1rem,var(--sab))]')}>
               {children}
             </div>
           </SheetContext.Provider>
           {footer && (
-            <div className="shrink-0 border-t border-zinc-100 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-white/[0.06]">{footer}</div>
+            <div className="shrink-0 border-t border-zinc-100 px-4 pt-3 pb-[max(0.75rem,var(--sab))] dark:border-white/[0.06]">{footer}</div>
           )}
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>

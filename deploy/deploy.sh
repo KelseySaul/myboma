@@ -21,7 +21,34 @@ as_app "npm ci --include=dev --no-audit --no-fund"
 
 echo "==> Building frontend"
 rm -rf frontend/dist-next
-as_app "npx vite build --config frontend/vite.config.ts --outDir '$APP/frontend/dist-next'"
+BUILD_ID=$(git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M%S)
+as_app "VITE_APP_BUILD_ID='$BUILD_ID' npx vite build --config frontend/vite.config.ts --outDir '$APP/frontend/dist-next'"
+
+# Android app live update: zip this build (before older assets are mixed in below) so the
+# app can download it and match the website without a new APK. See frontend/src/lib/liveUpdate.ts.
+echo "==> Packaging app update $BUILD_ID"
+if python3 - "$APP/frontend/dist-next" "$BUILD_ID" <<'PY'
+import json, os, sys, zipfile
+root, build = sys.argv[1], sys.argv[2]
+out_dir = os.path.join(root, 'app-bundle')
+os.makedirs(out_dir, exist_ok=True)
+zip_path = os.path.join(out_dir, f'{build}.zip')
+with zipfile.ZipFile(zip_path + '.tmp', 'w', zipfile.ZIP_DEFLATED) as z:
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if os.path.join(dirpath, d) != out_dir]
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            z.write(full, os.path.relpath(full, root))
+os.replace(zip_path + '.tmp', zip_path)
+with open(os.path.join(out_dir, 'latest.json'), 'w') as f:
+    json.dump({'version': build, 'url': f'/app-bundle/{build}.zip'}, f)
+PY
+then
+  chown -R myboma: frontend/dist-next/app-bundle 2>/dev/null || true
+else
+  echo "!! Could not package the app update; the app keeps its current version."
+fi
+
 if [ -d frontend/dist/assets ]; then
   # -n: never overwrite the new build; -p: keep old timestamps so they age out.
   cp -rnp frontend/dist/assets/. frontend/dist-next/assets/

@@ -16,7 +16,7 @@ const clientPrefix = () => (Capacitor.isNativePlatform() ? '/api/mobile' : '/api
 const DEFAULT_NATIVE_API_BASE = 'https://myboma.org';
 
 /** In dev, use same-origin `/api` (Vite proxies to the gateway on :3001). Native APK always defaults to myboma.org. */
-const apiBaseUrl = () => {
+export const apiBaseUrl = () => {
   const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
   if (configured) return configured;
   return Capacitor.isNativePlatform() ? DEFAULT_NATIVE_API_BASE : '';

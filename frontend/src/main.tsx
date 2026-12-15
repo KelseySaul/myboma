@@ -17,6 +17,8 @@ if (Capacitor.isNativePlatform()) {
   void import('@capgo/capacitor-updater')
     .then(({ CapacitorUpdater }) => CapacitorUpdater.notifyAppReady())
     .catch(() => undefined); /* ignore updater init issues so they never block startup */
+  // Fetch the website's current build in the background so the app matches it.
+  void import('./lib/liveUpdate').then(({ checkForLiveUpdate }) => checkForLiveUpdate());
 
   // Android back button: step back through in-app pages (each one is a history entry), and
   // only leave the app from the first page. Without a listener Android closes the app outright.

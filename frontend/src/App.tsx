@@ -1286,6 +1286,15 @@ export default function App() {
         {/* Independent Scrollable Content Area */}
         <main ref={mainScrollRef} className="app-scroll flex-1 overflow-y-auto overflow-x-hidden min-w-0 w-full flex flex-col justify-between">
           <div className="flex-1 min-w-0 w-full">
+            {/* Phones: room for the floating profile pill on pages without a back bar, so it
+                never covers a page's own buttons. Home and Menu are laid out around it. */}
+            {profile &&
+              !showMobileBackBar &&
+              !(activeTab === 'settings' && hasMobileMenu) &&
+              activeTab !== 'menu' &&
+              !(currentRole === 'landlord' && (!activeTab || activeTab === 'dashboard')) && (
+                <div aria-hidden className="h-12 sm:hidden" />
+              )}
             {profile && showMobileBackBar && (
               <MobileBackBar
                 className="sm:hidden"

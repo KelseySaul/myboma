@@ -340,7 +340,7 @@ function CameraCaptureModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-3 px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+        <div className="flex items-center justify-between gap-3 px-5 py-4 pb-[calc(1rem+var(--sab))]">
           {previewUrl && capturedFile ? (
             <>
               <Button

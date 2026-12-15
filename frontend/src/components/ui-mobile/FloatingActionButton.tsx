@@ -12,7 +12,7 @@ export function FloatingActionButton({ className, children, ...props }: ButtonHT
     <button
       type="button"
       className={cn(
-        'fixed right-4 bottom-[calc(60px+env(safe-area-inset-bottom)+16px)] z-30 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#5B21B6] text-white shadow-[0_8px_24px_rgba(91,33,182,0.38)] transition-transform duration-150 active:scale-95 sm:hidden dark:bg-violet-600',
+        'fixed right-4 bottom-[calc(60px+var(--sab)+16px)] z-30 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#5B21B6] text-white shadow-[0_8px_24px_rgba(91,33,182,0.38)] transition-transform duration-150 active:scale-95 sm:hidden dark:bg-violet-600',
         className,
       )}
       {...props}
