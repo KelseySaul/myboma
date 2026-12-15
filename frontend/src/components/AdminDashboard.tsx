@@ -75,6 +75,9 @@ import {
 import { getBrandFontOption } from '../../../shared/whitelabel';
 import { useAdminDashboard, useAdminPendingInvites, useAuditLogs, useSubscriptionPlans, useSuperAdminAccounts } from '../lib/queries';
 import AdminOverview from './admin/AdminOverview';
+import AgencyPortfolio from './agency/AgencyPortfolio';
+import AgencyStatements from './agency/AgencyStatements';
+import AgencyBrandingSection from './agency/AgencyBrandingSection';
 import SuperAdminRevenueView from './admin/SuperAdminRevenueView';
 import SuperAdminPlansView from './admin/SuperAdminPlansView';
 import UserPlanDialog, { type PlanTargetUser } from './admin/UserPlanDialog';
@@ -167,7 +170,15 @@ const TAB_TITLES: Record<string, { title: string; description: string }> = {
   platforms: { title: 'Platforms', description: 'Separate workspaces for agencies and their landlords.' },
   verification: { title: 'Listing verification', description: 'Check new listings before they appear on the homepage.' },
   audit: { title: 'Activity log', description: 'A record of important actions, newest first.' },
+  // Agency (Pro Plus property manager) pages
+  landlords: { title: 'Landlords', description: 'The owners you manage for, with their units, rent and repairs.' },
+  statements: { title: 'Owner statements', description: 'Monthly statements for each owner, ready to download.' },
+  branding: { title: 'Branding', description: 'Your agency name, logo and colour.' },
 };
+
+/** An agency's home is its portfolio rather than the platform overview. */
+const AGENCY_HOME_TITLE = { title: 'Portfolio', description: 'Your landlords, units and rent at a glance.' };
+const AGENCY_TABS = ['landlords', 'statements', 'branding'];
 
 export default function AdminDashboard({
   profile,
@@ -180,6 +191,7 @@ export default function AdminDashboard({
   const queryClient = useQueryClient();
   const { data: livePlans = DEFAULT_SUBSCRIPTION_PLANS } = useSubscriptionPlans();
   const isSuperAdminScoped = Boolean(profile.isSuperAdmin && onChangeSuperAdminAccountIds);
+  const isAgencyManager = profile.role === 'admin' && !profile.isAdmin && !profile.isSuperAdmin;
   const selectedAccountIds = superAdminAccountIds ?? [];
   const selectedAccountIdsKey = selectedAccountIds.join(',');
   // Platform-wide aggregate is supported on the backend when no individual account is selected,
@@ -1244,6 +1256,12 @@ export default function AdminDashboard({
   );
 
   const showPlatformFilter = profile.isSuperAdmin && !['revenue', 'plans', 'audit', 'verification'].includes(activeTab);
+  const tabTitle =
+    isAgencyManager && (activeTab === 'dashboard' || !activeTab) ? AGENCY_HOME_TITLE : TAB_TITLES[activeTab || 'dashboard'];
+  const openInviteLandlord = () => {
+    setActiveTab('registered');
+    setIsInviteUserOpen(true);
+  };
 
   return (
     <div className="db w-full min-w-0 pb-24 sm:pb-12 animate-in fade-in duration-300">
@@ -1252,10 +1270,10 @@ export default function AdminDashboard({
         <div className="flex flex-col justify-between gap-2 md:flex-row md:items-center sm:gap-4">
           <div className="min-w-0">
             <h1 className="truncate text-base font-semibold tracking-[-0.02em] text-zinc-950 sm:text-xl dark:text-white">
-              {TAB_TITLES[activeTab || 'dashboard']?.title ?? 'Overview'}
+              {tabTitle?.title ?? 'Overview'}
             </h1>
             <p className="mt-0.5 truncate text-[11px] text-zinc-500 sm:text-xs dark:text-slate-400">
-              {TAB_TITLES[activeTab || 'dashboard']?.description ?? ''}
+              {tabTitle?.description ?? ''}
             </p>
           </div>
 
@@ -1485,8 +1503,29 @@ export default function AdminDashboard({
         </div>
       </div>
 
+      {/* ── Agency pages: portfolio home, landlords, owner statements, branding ── */}
+      {isAgencyManager && (activeTab === 'dashboard' || !activeTab || AGENCY_TABS.includes(activeTab)) && (
+        <div className="px-3 pt-3.5 sm:px-6 sm:pt-6 md:px-8">
+          {(activeTab === 'dashboard' || !activeTab || activeTab === 'landlords') && (
+            <AgencyPortfolio
+              key={activeTab || 'dashboard'}
+              profile={profile}
+              view={activeTab === 'landlords' ? 'landlords' : 'portfolio'}
+              onNavigate={setActiveTab}
+              onInviteLandlord={openInviteLandlord}
+            />
+          )}
+          {activeTab === 'statements' && <AgencyStatements profile={profile} onNavigate={setActiveTab} />}
+          {activeTab === 'branding' && (
+            <div className="max-w-3xl">
+              <AgencyBrandingSection uid={profile.uid} />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ── Overview (real numbers from /admin/overview) ── */}
-      {(activeTab === 'dashboard' || !activeTab) && (
+      {!isAgencyManager && (activeTab === 'dashboard' || !activeTab) && (
         <div className="px-3 pt-3.5 sm:px-6 sm:pt-6 md:px-8">
           {isSuperAdminScoped && (
             <SuperAdminAccountFilterBar

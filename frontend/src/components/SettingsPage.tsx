@@ -54,6 +54,7 @@ import { downloadReceiptPdf } from '../lib/receiptPdf';
 import { clearQueryCache } from '../lib/queryClient';
 import { queryKeys } from '../lib/queries';
 import { promptForPush, type UserProfile } from '../App';
+import BiometricToggle from './onboarding/BiometricToggle';
 import {
   BILLING_PERIODS,
   DEFAULT_SUBSCRIPTION_PLANS,
@@ -80,8 +81,18 @@ import LandlordSubscriptionPay from './LandlordSubscriptionPay';
 import AddUnitsDialog from './AddUnitsDialog';
 import MobileBackBar from './MobileBackBar';
 import PhotoCaptureControl from './PhotoCaptureControl';
+import AgencyBrandingSection from './agency/AgencyBrandingSection';
 import { tenantConfig } from '../config/tenant';
 import { ACCOUNT_DELETION_GRACE_DAYS } from '../../../shared/accountLifecycle';
+import {
+  PLAN_PERK_LABELS,
+  PLAN_RANK_LABELS,
+  getProfilePlanPerks,
+  perksAddedAtRank,
+  planGrantsAgency,
+  type PlanRank,
+} from '../../../shared/landlordSubscription';
+import { PlanLockedBadge, UpgradeHint, usePlanPerks } from './PlanLockedBadge';
 
 /** Profile columns the API returns beyond the minimal base UserProfile. */
 type SettingsProfile = UserProfile & {
@@ -275,8 +286,16 @@ export default function SettingsPage({
     { id: 'security', label: 'Security', hint: 'Password & session', icon: Lock, tone: 'audit' },
     { id: 'preferences', label: 'Preferences', hint: 'Start page & alerts', icon: SlidersHorizontal, tone: 'settings' },
     { id: 'app', label: 'Mobile app', hint: 'Download for Android', icon: Smartphone, tone: 'brand' },
-    ...(showReadOnlyBranding
-      ? [{ id: 'branding' as const, label: 'Branding', hint: 'Whitelabel theme', icon: Palette, tone: 'platforms' as const }]
+    ...(isPropertyManager || showReadOnlyBranding
+      ? [
+          {
+            id: 'branding' as const,
+            label: 'Branding',
+            hint: isPropertyManager ? 'Logo, name & colour' : 'Whitelabel theme',
+            icon: Palette,
+            tone: 'platforms' as const,
+          },
+        ]
       : []),
   ];
 
@@ -539,7 +558,8 @@ export default function SettingsPage({
           )}
           {activeSection === 'preferences' && <PreferencesSection profile={profile} />}
           {activeSection === 'app' && <MobileAppSection />}
-          {activeSection === 'branding' && showReadOnlyBranding && <ReadOnlyBrandingSection profile={profile} />}
+          {activeSection === 'branding' &&
+            (isPropertyManager ? <AgencyBrandingSection uid={profile.uid} /> : showReadOnlyBranding && <ReadOnlyBrandingSection profile={profile} />)}
           </>)}
         </main>
       </div>
@@ -922,6 +942,7 @@ function PasswordSection() {
 /* Landlord Rent Collection & Payouts ------------------------------------- */
 
 function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved: () => void }) {
+  const stkLocked = !usePlanPerks(profile).has('mpesaAutoMatch');
   const [method, setMethod] = useState<RentPayoutMethod>(profile.rentPayoutMethod || 'mpesa');
   const [mpesaType, setMpesaType] = useState<MpesaAccountType>(profile.mpesaAccountType || 'phone');
   const [form, setForm] = useState({
@@ -1202,11 +1223,13 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
         <details className="rounded-2xl border border-zinc-200/90 bg-white dark:border-zinc-800 dark:bg-zinc-900">
           <summary className="cursor-pointer select-none px-5 py-3.5 text-sm font-medium text-zinc-700 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white">
             Optional: Connect your own Safaricom Daraja API (automatic M-Pesa prompts)
+            {stkLocked && <PlanLockedBadge perk="mpesaAutoMatch" className="ml-2 align-middle" />}
           </summary>
           <div className="border-t border-zinc-100 p-4 dark:border-zinc-800">
             <MpesaStkCard
               accountLabel={mpesaType === 'till' ? 'Till' : 'Paybill'}
               accountNumber={mpesaType === 'till' ? profile.mpesaTillNumber : profile.mpesaPaybillNumber}
+              locked={stkLocked}
             />
           </div>
         </details>
@@ -1217,7 +1240,16 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
 
 /* Landlord-owned M-Pesa prompts (STK Push straight to their Till / Paybill) */
 
-function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; accountNumber?: string | null }) {
+function MpesaStkCard({
+  accountLabel,
+  accountNumber,
+  locked = false,
+}: {
+  accountLabel: string;
+  accountNumber?: string | null;
+  /** Plan lacks mpesaAutoMatch (Pro): keys already saved keep working and can be turned off, but not added or replaced. */
+  locked?: boolean;
+}) {
   const [status, setStatus] = useState<MpesaStkStatus | null>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1263,7 +1295,7 @@ function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; a
   };
 
   const configured = Boolean(status?.configured);
-  const showForm = editing || (status !== null && !configured);
+  const showForm = !locked && (editing || (status !== null && !configured));
 
   return (
     <SectionCard
@@ -1296,15 +1328,21 @@ function MpesaStkCard({ accountLabel, accountNumber }: { accountLabel: string; a
             </p>
           </div>
           <div className="flex gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)} disabled={busy}>
-              Replace keys
-            </Button>
+            {!locked && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)} disabled={busy}>
+                Replace keys
+              </Button>
+            )}
             <Button type="button" variant="outline" size="sm" onClick={remove} disabled={busy}>
               Turn off
             </Button>
           </div>
         </div>
       ) : null}
+
+      {locked && status !== null && !configured && (
+        <UpgradeHint perk="mpesaAutoMatch" text="Send M-Pesa prompts and match Paybill / Till payments automatically." />
+      )}
 
       {showForm && (
         <div className="space-y-4">
@@ -1488,6 +1526,10 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
   const plan = parseSubscriptionPlan(profile.subscriptionPlan ?? null);
   const tier = plan ? plans.find((p) => p.id === plan.tier) ?? null : null;
   const currentMonthlyPrice = tier?.monthlyPriceKes ?? 0;
+  // What this plan unlocks and what the next tier adds (same rules the server enforces).
+  const { rank: perkRank, perks: includedPerks } = getProfilePlanPerks(profile, plans);
+  const nextRank = perkRank < 3 ? ((perkRank + 1) as PlanRank) : null;
+  const nextPerks = nextRank !== null ? perksAddedAtRank(nextRank).filter((perk) => !includedPerks.includes(perk)) : [];
   const active = profile.subscriptionStatus === 'active';
   const expires = profile.subscriptionExpiresAt ? new Date(profile.subscriptionExpiresAt) : null;
   const [open, setOpen] = useState(false);
@@ -1661,6 +1703,42 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
               ))}
             </ul>
           )}
+
+          <div className="mt-4 grid gap-3 border-t border-zinc-200/70 pt-4 dark:border-zinc-700/70 sm:grid-cols-2">
+            <div>
+              <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">Your plan includes</p>
+              <ul className="mt-2 space-y-1.5 text-xs text-zinc-700 dark:text-zinc-300">
+                {includedPerks.length === 0 ? (
+                  <li className="text-zinc-500">Rent ledger, one-tap reminders and expense tracking</li>
+                ) : (
+                  includedPerks.map((perk) => (
+                    <li key={perk} className="flex items-start gap-2">
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span>{PLAN_PERK_LABELS[perk]}</span>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </div>
+            {nextRank !== null && nextPerks.length > 0 && (
+              <div className="rounded-xl border border-violet-200/80 bg-violet-50/60 p-3.5 dark:border-violet-500/25 dark:bg-violet-500/10">
+                <p className="text-xs font-semibold text-violet-900 dark:text-violet-200">{PLAN_RANK_LABELS[nextRank]} adds</p>
+                <ul className="mt-2 space-y-1.5 text-xs text-violet-950 dark:text-violet-200">
+                  {nextPerks.map((perk) => (
+                    <li key={perk} className="flex items-start gap-2">
+                      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-300" />
+                      <span>{PLAN_PERK_LABELS[perk]}</span>
+                    </li>
+                  ))}
+                </ul>
+                {!profile.complimentary && !profile.isDemo && (
+                  <Button size="sm" variant="outline" className="mt-3" onClick={() => setOpen(true)}>
+                    See {PLAN_RANK_LABELS[nextRank]}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">
@@ -1760,7 +1838,7 @@ function PlanSection({ profile }: { profile: SettingsProfile }) {
                   <span className="mt-0.5 block text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
                     {formatPlanLimitSummary(t.maxListings, t.maxBuildings)}
                   </span>
-                  {t.agencyAccess && (
+                  {planGrantsAgency(t, t.id) && (
                     <span className="mt-1 inline-block rounded bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
                       Property Manager / Agency tools
                     </span>
@@ -1937,6 +2015,8 @@ function PreferencesSection({ profile }: { profile: SettingsProfile }) {
           </Button>
         ) : null}
       </div>
+
+      <BiometricToggle />
 
       <p className="border-t border-zinc-100 pt-4 text-xs text-zinc-500 dark:border-zinc-800">
         Email receipts, move-out statements, and rent reminders stay enabled automatically so you never miss a payment record.

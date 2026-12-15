@@ -18,8 +18,10 @@ import {unsubscribeFromWaitlist} from '../lib/waitlist';
 import { startDemoSession } from '../lib/api';
 import { Capacitor } from '@capacitor/core';
 import { tenantConfig } from '../config/tenant';
+import { shouldShowWelcome, type WelcomeChoice } from './onboarding/welcome';
 
 const HunterDashboard = lazy(() => import('./HunterDashboard'));
+const WelcomeScreens = lazy(() => import('./onboarding/WelcomeScreens'));
 
 const ListingsSkeleton = () => (
   <div className="grid grid-cols-2 gap-4 px-2 py-8 sm:grid-cols-3 lg:grid-cols-4">
@@ -50,6 +52,9 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
   const [pwaPrompt, setPwaPrompt] = useState<any>(null);
   const [pwaVisible, setPwaVisible] = useState(false);
   const pwaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [showWelcome, setShowWelcome] = useState(() => isNative && shouldShowWelcome());
+  // House hunters from the intro get a lighter sign-in nudge instead of the full welcome card.
+  const [browsingFirst, setBrowsingFirst] = useState(false);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -137,6 +142,23 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
     setIsAuthOpen(true);
   };
 
+  const openSignUp = () => {
+    setAuthIntent({ mode: 'signup' });
+    setIsAuthOpen(true);
+  };
+
+  const finishWelcome = (choice: WelcomeChoice) => {
+    setShowWelcome(false);
+    if (choice === 'landlord') openLandlordSignup();
+    else if (choice === 'signin') openSignIn();
+    else setBrowsingFirst(true);
+  };
+
+  // A sign-in opened from elsewhere (deep link, navbar) takes over from the intro for now.
+  useEffect(() => {
+    if (isAuthOpen) setShowWelcome(false);
+  }, [isAuthOpen]);
+
   const scrollToHomes = () => document.getElementById('homes')?.scrollIntoView({ behavior: 'smooth' });
   /** Signs in to the shared read-only demo landlord account and opens its dashboard. */
   const tryDemo = async () => {
@@ -209,27 +231,39 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
     <div className="flex min-h-screen flex-col overflow-x-hidden bg-white selection:bg-violet-200 selection:text-violet-950">
       {isNative ? (
         <section className="container mx-auto px-3 pb-8 pt-[calc(var(--sat)+5rem)] sm:px-4">
-          <div className="mb-5 overflow-hidden rounded-2xl border border-zinc-200/80 bg-[#14141A] p-5 text-white shadow-sm">
-            <h1 className="text-xl font-extrabold tracking-tight text-white">
-              Find your next home. Manage rentals simply.
-            </h1>
-            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+          {browsingFirst ? (
+            <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl bg-violet-50 px-4 py-3">
+              <p className="text-sm text-violet-950">Sign in to save homes and message landlords.</p>
               <button
                 type="button"
                 onClick={openSignIn}
-                className="inline-flex h-10 items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-zinc-950 transition active:scale-[0.98]"
+                className="inline-flex h-9 shrink-0 items-center rounded-full bg-[#5B21B6] px-4 text-xs font-semibold text-white transition active:scale-[0.97]"
               >
                 Sign in
               </button>
-              <button
-                type="button"
-                onClick={openLandlordSignup}
-                className="inline-flex h-10 items-center justify-center rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-semibold text-white transition active:scale-[0.98]"
-              >
-                List your property free
-              </button>
             </div>
-          </div>
+          ) : (
+            <div className="mb-5 rounded-3xl bg-[#5B21B6] p-5 text-white shadow-lg shadow-violet-900/15">
+              <h1 className="text-[1.35rem] font-extrabold leading-tight tracking-tight">Find your next home</h1>
+              <p className="mt-1.5 text-sm text-white/75">Browse homes for rent. Landlords can manage rentals here too.</p>
+              <div className="mt-5 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={openSignIn}
+                  className="inline-flex h-12 items-center justify-center rounded-2xl bg-white text-sm font-semibold text-[#5B21B6] transition active:scale-[0.98]"
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  onClick={openSignUp}
+                  className="inline-flex h-12 items-center justify-center rounded-2xl border border-white/25 bg-white/10 text-sm font-semibold text-white transition active:scale-[0.98]"
+                >
+                  Create account
+                </button>
+              </div>
+            </div>
+          )}
           <Suspense fallback={<ListingsSkeleton />}>
             <HunterDashboard
               profile={null}
@@ -273,6 +307,12 @@ export default function LandingPage({ isAuthOpen, setIsAuthOpen, externalAuthInt
           <PublicFaqSection />
           <GetStarted onStartLandlord={() => openLandlordSignup()} onSignIn={openSignIn} />
         </>
+      )}
+
+      {showWelcome && (
+        <Suspense fallback={<div className="fixed inset-0 z-[100] bg-white" />}>
+          <WelcomeScreens onDone={finishWelcome} />
+        </Suspense>
       )}
 
       <AuthDialog

@@ -1277,3 +1277,109 @@ export const importStatement = (source: 'mpesa_statement' | 'bank', rows: Statem
     method: 'POST',
     body: {source, rows},
   });
+
+/* Plan perks: arrears aging report (Pro and up) ---------------------------- */
+
+export type ArrearsAgingBucket = 'current' | '1-30' | '31-60' | '61-90' | '90+';
+
+export interface ArrearsAgingRow {
+  propertyId: string;
+  unit: string;
+  tenant: string;
+  buckets: Record<ArrearsAgingBucket, number>;
+  total: number;
+  invoices: number;
+  oldestDaysOverdue: number;
+}
+
+export interface ArrearsAgingReport {
+  asOf: string;
+  buckets: ArrearsAgingBucket[];
+  totals: Record<ArrearsAgingBucket, number> & {total: number};
+  rows: ArrearsAgingRow[];
+}
+
+export const getArrearsAgingReport = (accountIds?: string[]) =>
+  bffRequest<ArrearsAgingReport>(`/landlord/reports/arrears-aging${accountQs(accountIds, {})}`);
+
+/* Agency portfolio and self-serve branding (agency accounts only) ----------------- */
+
+export interface AgencyBrand {
+  name: string;
+  brandLogoUrl: string | null;
+  brandPrimaryColor: string | null;
+}
+
+export interface AgencyPortfolioLandlord {
+  uid: string;
+  name: string;
+  email: string;
+  avatarUrl: string | null;
+  phone: string | null;
+  /** The agency's own units, shown as their own card. */
+  isAgency: boolean;
+  managementFeePercent: number;
+  units: number;
+  occupied: number;
+  tenants: number;
+  billed: number;
+  collected: number;
+  commission: number;
+  expenses: number;
+  net: number;
+  /** Still owed to the owner at the end of the month. */
+  payable: number;
+  arrears: number;
+  openRepairs: number;
+}
+
+export interface AgencyPortfolio {
+  month: string;
+  from: string;
+  to: string;
+  agency: {uid: string; name: string; brand: AgencyBrand | null};
+  totals: {
+    landlords: number;
+    units: number;
+    occupied: number;
+    occupancyPercent: number;
+    collected: number;
+    commission: number;
+    arrears: number;
+    openRepairs: number;
+  };
+  landlords: AgencyPortfolioLandlord[];
+}
+
+export interface AgencyLandlordDetail {
+  month: string;
+  from: string;
+  to: string;
+  landlord: {uid: string; name: string; email: string; phone: string | null; avatarUrl: string | null; isAgency: boolean; managementFeePercent: number};
+  properties: Array<{id: string; unit: string; building: string | null; status: string; rent: number; tenant: string | null; arrears: number}>;
+  tenants: Array<{leaseId: string; name: string; email: string; phone: string | null; unit: string; rent: number; startDate: string; arrears: number}>;
+  statement: {
+    opening: number;
+    billed: number;
+    collected: number;
+    commission: number;
+    expenses: number;
+    net: number;
+    payouts: number;
+    closing: number;
+    lines: Array<{propertyId: string; unit: string; billed: number; collected: number; feePercent: number; fee: number}>;
+    expenseLines: Array<{id: string; date: string; description: string; category: string; unit: string | null; amount: number}>;
+  };
+}
+
+export const getAgencyPortfolio = (month?: string) =>
+  bffRequest<AgencyPortfolio>(`/admin/agency/portfolio${month ? `?month=${encodeURIComponent(month)}` : ''}`);
+
+export const getAgencyLandlord = (landlordId: string, month?: string) =>
+  bffRequest<AgencyLandlordDetail>(`/admin/agency/landlords/${landlordId}${month ? `?month=${encodeURIComponent(month)}` : ''}`);
+
+export const getAgencyBranding = () =>
+  bffRequest<{access: 'create' | 'update' | 'forbidden'; defaultName: string; brand: AgencyBrand | null}>('/admin/agency/branding');
+
+export const updateAgencyBranding = (body: {name: string; brandLogoUrl: string | null; brandPrimaryColor: string | null}) =>
+  bffRequest<{updated: boolean; platformId: string; brand: AgencyBrand}>('/admin/agency/branding', {method: 'PUT', body});

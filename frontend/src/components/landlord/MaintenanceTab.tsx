@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Wrench } from 'lucide-react';
+import { CheckCircle2, Hammer, RotateCcw, Wrench } from 'lucide-react';
+import { BottomSheet, SheetAction } from '../ui-mobile/BottomSheet';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import type { MaintenanceRequest, RequestStatus } from './types';
-import { ActionButton, EmptyBlock, FilterChips, Panel, SearchInput, StatusPill, shortDate } from './ui';
+import { ActionButton, EmptyBlock, FilterChips, MobileFilterButton, Panel, SearchInput, StatusPill, shortDate } from './ui';
 
 type Filter = 'open' | RequestStatus | 'all';
 
@@ -22,6 +23,9 @@ export default function MaintenanceTab({ enabled, requests, propertyName, tenant
   const [filter, setFilter] = useState<Filter>('open');
   const [search, setSearch] = useState('');
   const [notesById, setNotesById] = useState<Record<string, string>>({});
+  // Phones: one Update button per request opens this sheet with the status and note actions.
+  const [sheetRequest, setSheetRequest] = useState<MaintenanceRequest | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -32,6 +36,14 @@ export default function MaintenanceTab({ enabled, requests, propertyName, tenant
   }, [requests, filter, search]);
 
   const { pageItems, ...pager } = usePagination(filtered, 10);
+
+  const filterOptions: { id: Filter; label: string; count: number }[] = [
+    { id: 'open', label: 'Open', count: requests.filter((r) => r.status !== 'resolved').length },
+    { id: 'pending', label: 'New', count: requests.filter((r) => r.status === 'pending').length },
+    { id: 'in-progress', label: 'In progress', count: requests.filter((r) => r.status === 'in-progress').length },
+    { id: 'resolved', label: 'Fixed', count: requests.filter((r) => r.status === 'resolved').length },
+    { id: 'all', label: 'All', count: requests.length },
+  ];
 
   if (!enabled) {
     return (
@@ -53,18 +65,17 @@ export default function MaintenanceTab({ enabled, requests, propertyName, tenant
         <p className="text-sm text-zinc-500">Requests from your tenants, most urgent first.</p>
       </div>
 
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <FilterChips
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { id: 'open', label: 'Open', count: requests.filter((r) => r.status !== 'resolved').length },
-            { id: 'pending', label: 'New', count: requests.filter((r) => r.status === 'pending').length },
-            { id: 'in-progress', label: 'In progress', count: requests.filter((r) => r.status === 'in-progress').length },
-            { id: 'resolved', label: 'Fixed', count: requests.filter((r) => r.status === 'resolved').length },
-            { id: 'all', label: 'All', count: requests.length },
-          ]}
+      <div className="flex items-center gap-2 sm:hidden">
+        <div className="min-w-0 flex-1">
+          <SearchInput value={search} onChange={setSearch} placeholder="Search repairs" />
+        </div>
+        <MobileFilterButton
+          sections={[{ value: filter, defaultValue: 'open', onChange: (id) => setFilter(id as Filter), options: filterOptions }]}
         />
+      </div>
+
+      <div className="hidden flex-col gap-3 sm:flex lg:flex-row lg:items-center lg:justify-between">
+        <FilterChips value={filter} onChange={setFilter} options={filterOptions} />
         <SearchInput value={search} onChange={setSearch} placeholder="Search repairs" />
       </div>
 
@@ -96,7 +107,19 @@ export default function MaintenanceTab({ enabled, requests, propertyName, tenant
                           {propertyName(request.propertyId)} · {tenantName(request.tenantId)} · {shortDate(request.createdAt)}
                         </p>
                       </div>
-                      <div className="flex shrink-0 flex-wrap gap-2">
+                      <ActionButton
+                        size="sm"
+                        variant="secondary"
+                        className="self-start sm:hidden"
+                        loading={isBusy(`req-${request.id}`)}
+                        onClick={() => {
+                          setSheetRequest(request);
+                          setSheetOpen(true);
+                        }}
+                      >
+                        Update
+                      </ActionButton>
+                      <div className="hidden shrink-0 flex-wrap gap-2 sm:flex">
                         {request.status === 'pending' && (
                           <ActionButton size="sm" variant="secondary" loading={isBusy(`req-${request.id}`)} onClick={() => onStatusChange(request, 'in-progress', noteDraft)}>
                             Start work
@@ -113,7 +136,7 @@ export default function MaintenanceTab({ enabled, requests, propertyName, tenant
                         )}
                       </div>
                     </div>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="hidden gap-2 sm:flex sm:flex-row sm:items-center">
                       <input
                         type="text"
                         value={noteDraft}
@@ -140,6 +163,71 @@ export default function MaintenanceTab({ enabled, requests, propertyName, tenant
           </>
         )}
       </Panel>
+
+      {sheetRequest && (
+        <RequestSheet
+          open={sheetOpen}
+          onOpenChange={setSheetOpen}
+          request={sheetRequest}
+          subtitle={`${propertyName(sheetRequest.propertyId)} · ${tenantName(sheetRequest.tenantId)}`}
+          note={notesById[sheetRequest.id] ?? sheetRequest.resolutionNotes ?? ''}
+          onNoteChange={(value) => setNotesById((prev) => ({ ...prev, [sheetRequest.id]: value }))}
+          onStatusChange={onStatusChange}
+        />
+      )}
     </div>
+  );
+}
+
+/** Phone sheet for one repair: move it along, and leave the tenant an update note. */
+function RequestSheet({ open, onOpenChange, request, subtitle, note, onNoteChange, onStatusChange }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  request: MaintenanceRequest;
+  subtitle: string;
+  note: string;
+  onNoteChange: (value: string) => void;
+  onStatusChange: MaintenanceTabProps['onStatusChange'];
+}) {
+  const noteChanged = note.trim() !== (request.resolutionNotes ?? '').trim();
+  return (
+    <BottomSheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title={request.title}
+      description={subtitle}
+      footer={
+        <div className="space-y-2">
+          <textarea
+            value={note}
+            onChange={(e) => onNoteChange(e.target.value)}
+            rows={2}
+            aria-label="Update note for the tenant"
+            placeholder="Update note for the tenant, e.g. Plumber coming Tuesday 10am"
+            className="w-full resize-none rounded-xl border border-zinc-200 bg-zinc-50/70 px-3 py-2 text-base text-zinc-900 outline-none focus:border-zinc-900 focus:bg-white dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+          />
+          <ActionButton
+            variant="secondary"
+            className="h-11 w-full"
+            disabled={!noteChanged}
+            onClick={() => {
+              onStatusChange(request, request.status, note);
+              onOpenChange(false);
+            }}
+          >
+            Save note
+          </ActionButton>
+        </div>
+      }
+    >
+      {request.status === 'pending' && (
+        <SheetAction icon={Hammer} tone="maintenance" label="Start work" hint="Tell the tenant it is being handled" onSelect={() => onStatusChange(request, 'in-progress', note)} />
+      )}
+      {request.status !== 'resolved' ? (
+        <SheetAction icon={CheckCircle2} tone="payments" label="Mark fixed" hint="The tenant is told it is done" onSelect={() => onStatusChange(request, 'resolved', note)} />
+      ) : (
+        <SheetAction icon={RotateCcw} tone="neutral" label="Reopen" hint="Move it back to in progress" onSelect={() => onStatusChange(request, 'in-progress', note)} />
+      )}
+    </BottomSheet>
   );
 }

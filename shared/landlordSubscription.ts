@@ -215,7 +215,7 @@ export const SUBSCRIPTION_TIERS: Record<BuiltInSubscriptionTier, SubscriptionTie
     },
     highlights: [
       'Digital tenant & rent ledger',
-      'Manual payment logging & basic receipts',
+      'Manual payment logging & one-tap rent reminders',
       'Expense tracking',
     ],
   },
@@ -255,8 +255,8 @@ export const SUBSCRIPTION_TIERS: Record<BuiltInSubscriptionTier, SubscriptionTie
     },
     highlights: [
       'Everything in Free',
-      'Automated SMS & Email rent reminders',
-      'Auto-generated PDF rent receipts',
+      'Automatic SMS & email rent reminders',
+      'Downloadable PDF rent receipts',
       'Maintenance & repair ticket hub',
     ],
   },
@@ -279,9 +279,9 @@ export const SUBSCRIPTION_TIERS: Record<BuiltInSubscriptionTier, SubscriptionTie
     },
     highlights: [
       'Everything in Starter',
-      'Automated M-Pesa Paybill / Till reconciliation',
-      'Tenant self-service portal & arrears aging reports',
-      'Caretaker / staff role access',
+      'M-Pesa prompts & automatic Paybill / Till matching',
+      'Arrears aging report',
+      'Caretaker & staff access',
     ],
   },
   proplus: {
@@ -302,9 +302,10 @@ export const SUBSCRIPTION_TIERS: Record<BuiltInSubscriptionTier, SubscriptionTie
     },
     highlights: [
       'Everything in Pro',
-      'Multi-user admin & accountant permissions',
-      'Whitelabel branding (custom domain & logo)',
-      'Bulk water/electricity meter billing & API',
+      'Manage other landlords',
+      'Owner statements',
+      'Staff & accountant seats',
+      'Your own branding',
     ],
   },
 };
@@ -432,6 +433,161 @@ const getPlanFeatures = (
     label: parsed.tier,
   };
 };
+
+/* Plan perks ------------------------------------------------------------------
+ * One source of truth for what each tier unlocks beyond unit and building limits.
+ * Every perk hangs off a tier rank: 0 Free, 1 Starter, 2 Pro, 3 Agency / Enterprise.
+ *
+ * Rank rules:
+ * - Built-in plans take their rank from their slug (free 0, basic 1, starter 1, pro 2,
+ *   proplus 3), whatever flags their database row carries. So Pro stays Pro even when its
+ *   row has agencyAccess switched on.
+ * - Custom Super Admin plans derive it from their flags: agencyAccess → 3, caretakerAccess → 2,
+ *   any paid price → 1, a free (KSh 0) plan → 0. An unknown custom plan counts as paid (1).
+ * - Platform admins (isAdmin / isSuperAdmin) get every perk.
+ * - The shared demo landlord is lifted to at least Pro so the public demo shows everything.
+ * The caretakers perk keeps following the plan's own caretakerAccess flag when it has one.
+ */
+export type PlanRank = 0 | 1 | 2 | 3;
+
+export type PlanPerk =
+  | 'autoReminders'
+  | 'pdfReceipts'
+  | 'mpesaAutoMatch'
+  | 'arrearsReports'
+  | 'caretakers'
+  | 'agencyAccess'
+  | 'ownerStatements'
+  | 'staffSeats'
+  | 'selfBranding';
+
+/** Lowest tier rank that includes each perk. */
+export const PLAN_PERK_MIN_RANK: Record<PlanPerk, PlanRank> = {
+  autoReminders: 1,
+  pdfReceipts: 1,
+  mpesaAutoMatch: 2,
+  arrearsReports: 2,
+  caretakers: 2,
+  agencyAccess: 3,
+  ownerStatements: 3,
+  staffSeats: 3,
+  selfBranding: 3,
+};
+
+export const ALL_PLAN_PERKS = Object.keys(PLAN_PERK_MIN_RANK) as PlanPerk[];
+
+/** Short tier names used on "locked" badges. */
+export const PLAN_RANK_LABELS: Record<PlanRank, string> = {0: 'Free', 1: 'Starter', 2: 'Pro', 3: 'Agency'};
+
+/** Plain-language perk names for plan cards and upgrade hints. */
+export const PLAN_PERK_LABELS: Record<PlanPerk, string> = {
+  autoReminders: 'Automatic SMS & email rent reminders',
+  pdfReceipts: 'Downloadable PDF rent receipts',
+  mpesaAutoMatch: 'M-Pesa prompts & automatic Paybill / Till matching',
+  arrearsReports: 'Arrears aging report',
+  caretakers: 'Caretaker & staff access',
+  agencyAccess: 'Manage other landlords',
+  ownerStatements: 'Owner statements',
+  staffSeats: 'Staff & accountant seats',
+  selfBranding: 'Your own branding',
+};
+
+const BUILT_IN_PLAN_RANKS: Record<BuiltInSubscriptionTier, PlanRank> = {
+  free: 0,
+  basic: 1,
+  starter: 1,
+  pro: 2,
+  proplus: 3,
+};
+
+/** The plan fields the rank needs; a DynamicSubscriptionPlan fits. */
+export type PlanRankInput = {
+  id?: string | null;
+  monthlyPriceKes?: number | null;
+  caretakerAccess?: boolean | null;
+  agencyAccess?: boolean | null;
+};
+
+export const getPlanRank = (plan: PlanRankInput | null | undefined): PlanRank => {
+  if (!plan) return 0;
+  const id = String(plan.id ?? '').trim().toLowerCase();
+  if (id in BUILT_IN_PLAN_RANKS) return BUILT_IN_PLAN_RANKS[id as BuiltInSubscriptionTier];
+  if (plan.agencyAccess) return 3;
+  if (plan.caretakerAccess) return 2;
+  return plan.monthlyPriceKes === 0 ? 0 : 1;
+};
+
+export type PlanPerkInput = {
+  /** The account's plan, or null when it has none (or none that is active). */
+  plan?: PlanRankInput | null;
+  role?: string | null;
+  isAdmin?: boolean | null;
+  isSuperAdmin?: boolean | null;
+  isDemo?: boolean | null;
+};
+
+/** Rank and perk list for an account. Pure: the server and the app both use it. */
+export const resolvePlanPerks = (input: PlanPerkInput): {rank: PlanRank; perks: PlanPerk[]} => {
+  if (input.isAdmin || input.isSuperAdmin) return {rank: 3, perks: [...ALL_PLAN_PERKS]};
+  let rank = getPlanRank(input.plan);
+  if (input.isDemo && rank < 2) rank = 2;
+  const caretakerFlag = input.plan?.caretakerAccess;
+  const perks = ALL_PLAN_PERKS.filter((perk) => {
+    if (perk === 'caretakers' && typeof caretakerFlag === 'boolean' && !input.isDemo) return caretakerFlag;
+    return rank >= PLAN_PERK_MIN_RANK[perk];
+  });
+  return {rank, perks};
+};
+
+/** The account's plan as the app sees it: live plan list first, then the built-in table. */
+const findProfilePlan = (
+  subscriptionPlan: string | null | undefined,
+  plans?: DynamicSubscriptionPlan[],
+): PlanRankInput | null => {
+  const parsed = parseSubscriptionPlan(subscriptionPlan);
+  if (!parsed) return null;
+  const live = plans?.find((p) => p.id === parsed.tier);
+  if (live) return live;
+  const builtIn = SUBSCRIPTION_TIERS[parsed.tier as BuiltInSubscriptionTier];
+  if (builtIn) {
+    return {
+      id: builtIn.id,
+      monthlyPriceKes: builtIn.monthlyBaseKes,
+      caretakerAccess: builtIn.features.caretakerAccess,
+      agencyAccess: builtIn.features.agencyAccess,
+    };
+  }
+  return {id: parsed.tier};
+};
+
+export type PlanPerkProfile = {
+  subscriptionPlan?: string | null;
+  role?: string | null;
+  isAdmin?: boolean | null;
+  isSuperAdmin?: boolean | null;
+  isDemo?: boolean | null;
+};
+
+/** Perks for a signed-in profile (client side). The server resolves the same from the database. */
+export const getProfilePlanPerks = (profile: PlanPerkProfile, plans?: DynamicSubscriptionPlan[]) =>
+  resolvePlanPerks({...profile, plan: findProfilePlan(profile.subscriptionPlan, plans)});
+
+export const profileHasPerk = (profile: PlanPerkProfile, perk: PlanPerk, plans?: DynamicSubscriptionPlan[]) =>
+  getProfilePlanPerks(profile, plans).perks.includes(perk);
+
+/** Perks a tier adds on top of the one below it. */
+export const perksAddedAtRank = (rank: PlanRank): PlanPerk[] =>
+  ALL_PLAN_PERKS.filter((perk) => PLAN_PERK_MIN_RANK[perk] === rank);
+
+/**
+ * Whether buying a plan makes the account an agency (scoped 'admin' role that manages other
+ * landlords). Only the Agency tier does: proplus, or a custom plan with agencyAccess.
+ */
+export const planGrantsAgency = (plan: PlanRankInput | null | undefined, tierId: string) =>
+  getPlanRank(plan ?? {id: tierId}) >= PLAN_PERK_MIN_RANK.agencyAccess;
+
+/** Short tier name of the lowest plan that includes a perk (for "Pro" style badges). */
+export const perkTierLabel = (perk: PlanPerk) => PLAN_RANK_LABELS[PLAN_PERK_MIN_RANK[perk]];
 
 export const FREE_PLAN = encodeSubscriptionPlan('free', 'monthly');
 

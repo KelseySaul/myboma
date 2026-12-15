@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { Banknote, Building2, HardHat, Home, KeyRound, LayoutGrid, Receipt, UserPlus } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getExtraUnitMonthlyPrice, getSubscriptionFeatures, isFreePlan, parseSubscriptionPlan, type PendingLandlordSubscription } from '../../../shared/landlordSubscription';
@@ -66,6 +67,10 @@ import {
 import { CompleteDepositRefundDialog, MoveOutSettlementDialog } from './landlord/MoveOutSettlementDialog';
 import { useBusy } from './landlord/ui';
 import LeaseTermsDialog from './landlord/LeaseTermsDialog';
+import { BottomSheet, SheetAction } from './ui-mobile/BottomSheet';
+import { FloatingActionButton } from './ui-mobile/FloatingActionButton';
+import type { TileTone } from '@/components/ui/icon-tile';
+import type { LucideIcon } from 'lucide-react';
 import { invoiceBalance } from '../../../shared/billing';
 import type {
   Booking,
@@ -750,12 +755,57 @@ export default function LandlordDashboard({
     setAssign({ open: true, email: tenant.email });
   };
 
+  /* Phone "+" button --------------------------------------------------------- */
+
+  // Phones get one "+" button for every add action instead of rows of buttons. Only the
+  // landlord's own workspace uses it; admins viewing these tabs keep the page buttons.
+  const [addSheetOpen, setAddSheetOpen] = useState(false);
+  const fabTabs: LandlordTab[] = ['dashboard', 'properties', 'tenants', 'maintenance', 'pending'];
+  const mobileFab =
+    profile.role === 'landlord' && !needsAccountSelection && !(profile.isDemo && isDemoLockedTab(tab)) && fabTabs.includes(tab);
+
+  // Rent goes somewhere only once a payout method (and its details) is saved in Settings.
+  const payoutReady = useMemo(() => {
+    if (profile.role !== 'landlord' || isSuperAdminScoped) return null;
+    const method = profile.rentPayoutMethod;
+    if (method === 'cash') return true;
+    if (method === 'bank') return Boolean(profile.bankName && profile.bankAccountNumber);
+    if (method === 'mpesa') {
+      if (profile.mpesaAccountType === 'paybill') return Boolean(profile.mpesaPaybillNumber && profile.mpesaPaybillAccount);
+      if (profile.mpesaAccountType === 'till') return Boolean(profile.mpesaTillNumber);
+      return Boolean(profile.mpesaSettlementPhone);
+    }
+    return false;
+  }, [profile, isSuperAdminScoped]);
+
+  const addActions: { id: string; icon: LucideIcon; tone: TileTone; label: string; hint: string; onSelect: () => void }[] = [
+    { id: 'property', icon: Home, tone: 'properties', label: 'Add property', hint: 'A house or unit with its rent', onSelect: openAddProperty },
+    ...(allowBuildings
+      ? [{ id: 'building', icon: Building2, tone: 'commercial' as TileTone, label: 'Add building', hint: 'Group units under one address', onSelect: () => setBuildingDialog({ open: true, building: null }) }]
+      : []),
+    ...(allowBuildings && buildings.length > 0
+      ? [{ id: 'units', icon: LayoutGrid, tone: 'properties' as TileTone, label: 'Add units', hint: 'Several units in a building at once', onSelect: () => setBulkOpen(true) }]
+      : []),
+    { id: 'tenant', icon: UserPlus, tone: 'tenants', label: 'Invite tenant', hint: 'Send them a setup link by email', onSelect: () => setInviteOpen(true) },
+    ...(vacantUnits.length > 0
+      ? [{ id: 'assign', icon: KeyRound, tone: 'invites' as TileTone, label: 'Move a tenant in', hint: 'Put a tenant in a vacant unit', onSelect: () => setAssign({ open: true }) }]
+      : []),
+    { id: 'payment', icon: Banknote, tone: 'payments', label: 'Record payment', hint: 'Rent received in cash, M-Pesa or bank', onSelect: () => setActiveTab('finances') },
+    { id: 'expense', icon: Receipt, tone: 'revenue', label: 'Log expense', hint: 'Repairs, bills and other costs', onSelect: () => setExpenseOpen(true) },
+    { id: 'caretaker', icon: HardHat, tone: 'caretakers', label: 'Add a caretaker', hint: 'Someone to look after your buildings', onSelect: () => setActiveTab('caretakers') },
+  ];
+  // The current page's main action goes first.
+  const leadAction = tab === 'properties' ? 'property' : tab === 'tenants' || tab === 'pending' ? 'tenant' : null;
+  const sortedAddActions = leadAction
+    ? [...addActions.filter((a) => a.id === leadAction), ...addActions.filter((a) => a.id !== leadAction)]
+    : addActions;
+
   /* Render ------------------------------------------------------------------- */
 
   const firstName = profile.displayName?.split(' ')[0] || 'there';
 
   return (
-    <div className="w-full min-w-0 px-3.5 pb-24 pt-4 sm:px-6 sm:pb-10 sm:pt-6 lg:px-8 animate-in fade-in duration-300">
+    <div className={`w-full min-w-0 px-3.5 pt-4 sm:px-6 sm:pb-10 sm:pt-6 lg:px-8 animate-in fade-in duration-300 ${mobileFab ? 'pb-32' : 'pb-24'}`}>
       {isSuperAdminScoped && (
         <SuperAdminAccountFilterBar
           profile={profile}
@@ -783,6 +833,13 @@ export default function LandlordDashboard({
               payments={payments}
               requests={requests}
               pendingInvitesCount={pendingInvitations.length}
+              uid={profile.uid}
+              buildingsCount={buildings.length}
+              tenantsCount={tenants.length}
+              payoutReady={payoutReady}
+              mobileFab={mobileFab}
+              onOpenSettings={() => setActiveTab('settings')}
+              onAddUnitsToBuilding={allowBuildings && buildings.length > 0 ? () => setBulkOpen(true) : undefined}
               tenantName={tenantName}
               propertyName={propertyName}
               maintenanceEnabled={features.maintenanceHub}
@@ -809,6 +866,7 @@ export default function LandlordDashboard({
               buildings={buildings}
               allowBuildings={allowBuildings}
               onFreePlan={onFreePlan}
+              mobileFab={mobileFab}
               tenantName={tenantName}
               onAdd={openAddProperty}
               onAddBulk={() => setBulkOpen(true)}
@@ -830,6 +888,7 @@ export default function LandlordDashboard({
               tenantName={tenantName}
               propertyName={propertyName}
               isBusy={isBusy}
+              mobileFab={mobileFab}
               onInvite={() => setInviteOpen(true)}
               onResend={resendInvite}
               onAssign={openAssignForTenant}
@@ -866,6 +925,7 @@ export default function LandlordDashboard({
               invitations={pendingInvitations}
               properties={properties}
               isBusy={isBusy}
+              mobileFab={mobileFab}
               onInvite={() => setInviteOpen(true)}
               onResend={resendInvite}
               onCancel={cancelInvite}
@@ -918,6 +978,21 @@ export default function LandlordDashboard({
               onOpenTab={(next) => setActiveTab(next)}
             />
           )}
+        </>
+      )}
+
+      {mobileFab && !loading && (
+        <>
+          <FloatingActionButton
+            aria-label="Add"
+            data-tour={tab === 'properties' ? 'landlord-add-property' : tab === 'dashboard' ? 'landlord-quick-actions' : undefined}
+            onClick={() => setAddSheetOpen(true)}
+          />
+          <BottomSheet open={addSheetOpen} onOpenChange={setAddSheetOpen} title="Add">
+            {sortedAddActions.map(({ id, ...action }) => (
+              <SheetAction key={id} {...action} />
+            ))}
+          </BottomSheet>
         </>
       )}
 

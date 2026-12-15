@@ -6,6 +6,8 @@ import {
   Bookmark,
   Building2,
   ClipboardList,
+  Contact,
+  FileText,
   Gauge,
   Globe,
   HardHat,
@@ -14,6 +16,7 @@ import {
   Layers,
   LayoutGrid,
   Mail,
+  Palette,
   Settings,
   Store,
   TrendingUp,
@@ -62,6 +65,10 @@ const NAV_META: Record<string, NavMeta> = {
   audit: { icon: ClipboardList, tone: 'audit', symbol: 'list_alt' },
   verification: { icon: BadgeCheck, tone: 'help', symbol: 'list_alt' },
   settings: { icon: Settings, tone: 'settings', symbol: 'settings' },
+  // Agency (Pro Plus property manager) pages
+  landlords: { icon: Contact, tone: 'invites', symbol: 'group' },
+  statements: { icon: FileText, tone: 'revenue', symbol: 'list_alt' },
+  branding: { icon: Palette, tone: 'platforms', symbol: 'settings' },
   // House-hunter listing filters
   all: HOME,
   residential: { icon: Building2, tone: 'properties', symbol: 'apartment' },

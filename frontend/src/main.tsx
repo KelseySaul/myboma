@@ -10,6 +10,7 @@ import { Capacitor } from '@capacitor/core';
 import { authStorageReady } from './lib/auth-client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/queryClient';
+import BiometricLock from './components/onboarding/BiometricLock';
 
 if (Capacitor.isNativePlatform()) {
   // Native-only, so the updater plugin is loaded on demand and stays out of the web bundle.
@@ -93,7 +94,10 @@ const renderApp = () => {
         <ErrorBoundary>
           <QueryClientProvider client={queryClient}>
             <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
-              <App />
+              {/* Native-only fingerprint / face lock; renders the app as-is on the web. */}
+              <BiometricLock>
+                <App />
+              </BiometricLock>
             </ThemeProvider>
           </QueryClientProvider>
         </ErrorBoundary>

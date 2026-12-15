@@ -7,6 +7,7 @@ import {appBaseUrl, buildAccountPortalUrl} from './http/config.ts';
 import type {SendEmailInput} from './services/email.ts';
 import {smsTenant} from './services/ledger.ts';
 import {sendPushToEmail} from './services/notify.ts';
+import {resolveLivePlanEntitlements} from './services/subscriptionPlans.ts';
 import {toActor} from './types.ts';
 import type {AuthenticatedRequest} from './types.ts';
 
@@ -199,31 +200,35 @@ export const processAutomatedRentReminders = async (deps: NotificationDependenci
 
   // Check landlord account status so reminders never fire for suspended accounts.
   const landlordIds = [...new Set(rows.map((r) => r.payment.landlordId))];
-  const landlords = await db
-    .select({
-      uid: schema.users.uid,
-      status: schema.users.status,
-      isAdmin: schema.users.isAdmin,
-      isSuperAdmin: schema.users.isSuperAdmin,
-      subscriptionPlan: schema.users.subscriptionPlan,
-      subscriptionStatus: schema.users.subscriptionStatus,
-      subscriptionExpiresAt: schema.users.subscriptionExpiresAt,
-    })
-    .from(schema.users)
-    .where(inArray(schema.users.uid, landlordIds));
+  const accountColumns = {
+    uid: schema.users.uid,
+    status: schema.users.status,
+    role: schema.users.role,
+    isAdmin: schema.users.isAdmin,
+    isSuperAdmin: schema.users.isSuperAdmin,
+    isDemo: schema.users.isDemo,
+    managedByAdminId: schema.users.managedByAdminId,
+    subscriptionPlan: schema.users.subscriptionPlan,
+    subscriptionStatus: schema.users.subscriptionStatus,
+    subscriptionExpiresAt: schema.users.subscriptionExpiresAt,
+  };
+  const landlords = await db.select(accountColumns).from(schema.users).where(inArray(schema.users.uid, landlordIds));
+  const managerIds = [...new Set(landlords.map((l) => l.managedByAdminId).filter((id): id is string => Boolean(id)))];
+  const managers = managerIds.length
+    ? await db.select(accountColumns).from(schema.users).where(inArray(schema.users.uid, managerIds))
+    : [];
+  const managerById = new Map(managers.map((m) => [m.uid, m]));
 
-  const activeLandlordIds = new Set(
-    landlords
-      .filter((l) => {
-        if (l.status === 'suspended') return false;
-        if (l.isAdmin || l.isSuperAdmin) return true;
-        const activeSub =
-          l.subscriptionStatus === 'active' &&
-          (!l.subscriptionExpiresAt || new Date(l.subscriptionExpiresAt) > today);
-        return activeSub;
-      })
-      .map((l) => l.uid),
-  );
+  // Scheduled reminders are a Starter-and-up perk (manual "Remind" works on every plan). The
+  // perk only counts on an active plan; an agency's plan also covers the landlords it manages.
+  const hasAutoReminders = async (account: (typeof landlords)[number] | undefined) =>
+    Boolean(account && account.status !== 'suspended' && (await resolveLivePlanEntitlements(account)).perks.includes('autoReminders'));
+  const activeLandlordIds = new Set<string>();
+  for (const landlord of landlords) {
+    if (landlord.status === 'suspended') continue;
+    const manager = landlord.managedByAdminId ? managerById.get(landlord.managedByAdminId) : undefined;
+    if ((await hasAutoReminders(landlord)) || (await hasAutoReminders(manager))) activeLandlordIds.add(landlord.uid);
+  }
 
   for (const row of rows) {
     const payment = row.payment;

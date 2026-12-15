@@ -47,6 +47,14 @@ import {
   getLandlordMpesaStatus,
   saveLandlordMpesaCredentials,
 } from '../services/landlordMpesa.ts';
+import {hasLivePlanPerk} from '../services/subscriptionPlans.ts';
+
+/** Turning on M-Pesa prompts / online checkout is a Pro perk; keys already saved keep working. */
+const MPESA_AUTO_MATCH_LOCKED = {
+  error: 'M-Pesa prompts and automatic Paybill matching come with the Pro plan. Upgrade in Settings, Plan & billing.',
+  code: 'plan_upgrade_required',
+  perk: 'mpesaAutoMatch',
+} as const;
 
 // Photos are re-encoded to WebP on the server (services/images.ts), so the stored file is
 // small no matter what the phone sends.
@@ -305,6 +313,10 @@ export function registerUserRoutes(bffRouter: Router) {
     asyncHandler(async (req, res) => {
       await ensureAccountLifecycleColumns();
       const body = getValidatedBody<z.infer<typeof selfProfileUpdateSchema>>(req);
+      if (body.rentOnlineCheckoutEnabled === true && !(await hasLivePlanPerk(req.profile!, 'mpesaAutoMatch'))) {
+        res.status(403).json(MPESA_AUTO_MATCH_LOCKED);
+        return;
+      }
       await db.update(schema.users).set(body).where(eq(schema.users.uid, req.profile!.uid));
       res.json({updated: true});
     }),
@@ -406,6 +418,10 @@ export function registerUserRoutes(bffRouter: Router) {
     validateBody(mpesaStkCredentialsSchema),
     asyncHandler(async (req, res) => {
       const body = getValidatedBody<z.infer<typeof mpesaStkCredentialsSchema>>(req);
+      if (!(await hasLivePlanPerk(req.profile!, 'mpesaAutoMatch'))) {
+        res.status(403).json(MPESA_AUTO_MATCH_LOCKED);
+        return;
+      }
       // Prove the keys work before saving, so tenants never see a prompt that fails.
       try {
         await getDarajaAccessToken(body.consumerKey, body.consumerSecret);

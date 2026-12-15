@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Building2, ChevronRight, Home, MapPin, MoreVertical, Pencil, Plus, Trash2, UserPlus, Users } from 'lucide-react';
+import { ArrowLeft, Building2, ChevronRight, Home, MapPin, MoreHorizontal, MoreVertical, Pencil, Plus, Trash2, UserPlus, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { resolveMediaUrl } from '../../lib/fileUrl';
 import type { Building, Property } from './types';
 import { MIN_LISTING_PHOTOS } from './PropertyFormDialog';
-import { ActionButton, EmptyBlock, FilterChips, Panel, SearchInput, StatusPill, kes } from './ui';
+import { ActionButton, EmptyBlock, FilterChips, MobileFilterButton, Panel, SearchInput, StatusPill, kes } from './ui';
 
 type StatusFilter = 'all' | 'available' | 'rented' | 'booked';
 
@@ -15,6 +15,8 @@ interface PropertiesTabProps {
   buildings: Building[];
   allowBuildings: boolean;
   onFreePlan: boolean;
+  /** Phones use the floating "+" button for adding, so the header buttons are hidden there. */
+  mobileFab?: boolean;
   tenantName: (emailOrId: string) => string;
   onAdd: () => void;
   onAddBulk: () => void;
@@ -69,7 +71,7 @@ export default function PropertiesTab(props: PropertiesTabProps) {
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white">Your properties</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 max-sm:pr-36 dark:text-white">Your properties</h1>
           <p className="text-sm text-zinc-500">
             {props.allowBuildings && buildings.length > 0 ? `${buildings.length} ${buildings.length === 1 ? 'building' : 'buildings'} · ` : ''}
             {count('rented')} occupied
@@ -78,7 +80,7 @@ export default function PropertiesTab(props: PropertiesTabProps) {
             {count('available')} vacant
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="hidden flex-wrap gap-2 sm:flex">
           <div data-tour="landlord-add-property">
             <ActionButton icon={<Plus className="h-4 w-4" />} onClick={props.onAdd}>Add property</ActionButton>
           </div>
@@ -89,6 +91,23 @@ export default function PropertiesTab(props: PropertiesTabProps) {
             </>
           )}
         </div>
+        {/* Phones without the "+" button: one primary action, the rest under "More". */}
+        {!props.mobileFab && (
+          <div className="flex gap-2 sm:hidden">
+            <div data-tour="landlord-add-property" className="flex-1">
+              <ActionButton className="w-full" icon={<Plus className="h-4 w-4" />} onClick={props.onAdd}>Add property</ActionButton>
+            </div>
+            {props.allowBuildings && (
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button type="button" variant="outline" size="icon" aria-label="More add options"><MoreHorizontal /></Button>} />
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={props.onAddBuilding}><Building2 className="h-4 w-4" /> Add building</DropdownMenuItem>
+                  {buildings.length > 0 && <DropdownMenuItem onClick={props.onAddBulk}><Plus className="h-4 w-4" /> Add several units</DropdownMenuItem>}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        )}
       </div>
 
       {props.onFreePlan && (
@@ -98,7 +117,43 @@ export default function PropertiesTab(props: PropertiesTabProps) {
         </div>
       )}
 
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      {/* Phones: search plus one Filter button (status and building) in a bottom sheet. */}
+      <div className="flex items-center gap-2 sm:hidden">
+        <div className="min-w-0 flex-1">
+          <SearchInput value={search} onChange={setSearch} placeholder="Search name, unit or tenant" />
+        </div>
+        <MobileFilterButton
+          sections={[
+            {
+              title: 'Status',
+              value: status,
+              defaultValue: 'all',
+              onChange: (id) => setStatus(id as StatusFilter),
+              options: [
+                { id: 'all', label: 'All', count: count('all') },
+                { id: 'rented', label: 'Occupied', count: count('rented') },
+                { id: 'available', label: 'Vacant', count: count('available') },
+                { id: 'booked', label: 'Booked', count: count('booked') },
+              ],
+            },
+            ...(props.allowBuildings && buildings.length > 0
+              ? [{
+                  title: 'Building',
+                  value: building,
+                  defaultValue: 'all',
+                  onChange: setBuilding,
+                  options: [
+                    { id: 'all', label: 'All buildings' },
+                    { id: 'none', label: 'Not in a building' },
+                    ...buildings.map((b) => ({ id: b.id, label: b.name })),
+                  ],
+                }]
+              : []),
+          ]}
+        />
+      </div>
+
+      <div className="hidden flex-col gap-3 sm:flex lg:flex-row lg:items-center lg:justify-between">
         <FilterChips
           value={status}
           onChange={setStatus}

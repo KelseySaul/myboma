@@ -9,6 +9,8 @@ interface PendingInvitesTabProps {
   invitations: Invitation[];
   properties: Property[];
   isBusy: (key: string) => boolean;
+  /** Phones use the floating "+" button to invite, so the header button is hidden there. */
+  mobileFab?: boolean;
   onInvite: () => void;
   onResend: (invitation: Invitation) => void;
   onCancel: (invitation: Invitation) => void;
@@ -39,6 +41,7 @@ export default function PendingInvitesTab({
   invitations,
   properties,
   isBusy,
+  mobileFab,
   onInvite,
   onResend,
   onCancel,
@@ -73,7 +76,7 @@ export default function PendingInvitesTab({
               : `${invitations.length} ${invitations.length === 1 ? 'person' : 'people'} waiting to accept their 7-day setup link.`}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className={`${mobileFab ? 'hidden sm:flex' : 'flex'} items-center gap-2`}>
           <ActionButton icon={<UserPlus className="h-4 w-4" />} onClick={onInvite}>
             Invite tenant
           </ActionButton>
