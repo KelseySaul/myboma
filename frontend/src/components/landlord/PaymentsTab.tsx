@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, ChevronDown, Download, FileDown, Plus, Receipt, Send, Wallet, XCircle } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { BarChart3, CheckCircle2, ChevronDown, Download, FileDown, FileText, Gauge, Hourglass, Inbox, Plus, Receipt, Send, Settings2, Wallet, XCircle } from 'lucide-react';
+import type { TileTone } from '@/components/ui/icon-tile';
+import { SectionGrid } from '../ui-mobile/SectionGrid';
 import { SectionTabs } from '@/components/ui/section-tabs';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { invoiceBalance, nonDepositCollected } from '../../../../shared/billing';
@@ -245,15 +248,17 @@ export default function PaymentsTab(props: PaymentsTabProps) {
   const isAgencyOrAdmin = Boolean(
     props.profile.role === 'admin' || props.profile.isAdmin || props.profile.isSuperAdmin || props.accountIds,
   );
-  const sectionTabs: Array<{ id: Section; label: string }> = [
-    { id: 'invoices', label: 'Invoices' },
-    { id: 'paybill', label: 'Payment inbox' },
-    { id: 'meters', label: 'Meter readings' },
-    { id: 'reports', label: 'Reports' },
-    { id: 'aging', label: 'Arrears aging' },
-    ...(isAgencyOrAdmin && plan.has('ownerStatements') ? [{ id: 'owners' as const, label: 'Owner statements' }] : []),
+  const sectionTabs: Array<{ id: Section; label: string; icon: LucideIcon; tone: TileTone; locked?: boolean }> = [
+    { id: 'invoices', label: 'Invoices', icon: Receipt, tone: 'payments' },
+    { id: 'paybill', label: 'Payment inbox', icon: Inbox, tone: 'invites' },
+    { id: 'meters', label: 'Meter readings', icon: Gauge, tone: 'meters' },
+    { id: 'reports', label: 'Reports', icon: BarChart3, tone: 'reports' },
+    { id: 'aging', label: 'Arrears aging', icon: Hourglass, tone: 'maintenance', locked: !plan.has('arrearsReports') },
+    ...(isAgencyOrAdmin && plan.has('ownerStatements')
+      ? [{ id: 'owners' as const, label: 'Owner statements', icon: FileText, tone: 'revenue' as TileTone }]
+      : []),
     // Billing rules belong to the signed-in landlord, not to accounts a super admin inspects.
-    ...(!props.accountIds ? [{ id: 'setup' as const, label: 'Billing setup' }] : []),
+    ...(!props.accountIds ? [{ id: 'setup' as const, label: 'Billing setup', icon: Settings2, tone: 'settings' as TileTone }] : []),
   ];
 
   return (
@@ -281,7 +286,14 @@ export default function PaymentsTab(props: PaymentsTabProps) {
         )}
       </div>
 
-      <SectionTabs<Section> tabs={sectionTabs} value={section} onChange={setSection} />
+      {/* Phones: every section as a visible shortcut; wider screens: underlined tabs */}
+      <SectionGrid<Section> sections={sectionTabs} value={section} onChange={setSection} className="sm:hidden" />
+      <SectionTabs<Section>
+        tabs={sectionTabs.map(({ id, label }) => ({ id, label }))}
+        value={section}
+        onChange={setSection}
+        className="hidden sm:flex"
+      />
 
       {section === 'paybill' && (
         <PaybillInbox

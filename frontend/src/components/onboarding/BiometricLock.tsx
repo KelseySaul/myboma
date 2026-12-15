@@ -125,7 +125,7 @@ export default function BiometricLock({ children }: { children: ReactNode }) {
           aria-modal="true"
           aria-label="App locked"
           className="fixed inset-0 z-[10000] flex flex-col items-center justify-between bg-[#5B21B6] px-6 text-white"
-          style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 4rem)', paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 2rem)' }}
+          style={{ paddingTop: 'calc(var(--sat) + 4rem)', paddingBottom: 'calc(var(--sab) + 2rem)' }}
         >
           <div className="flex flex-col items-center text-center">
             <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white shadow-lg">

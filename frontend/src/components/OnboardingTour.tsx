@@ -472,7 +472,7 @@ export default function OnboardingTour({
       )}
 
       {/* Coachmark Card — stays clear of the mobile bottom nav */}
-      <div className="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] pointer-events-auto sm:inset-x-auto sm:bottom-6 sm:right-6 sm:w-[370px]">
+      <div className="fixed inset-x-3 bottom-[calc(4.5rem+var(--sab))] pointer-events-auto sm:inset-x-auto sm:bottom-6 sm:right-6 sm:w-[370px]">
         <div className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-[0_20px_50px_-12px_rgba(15,16,24,0.32)] dark:border-zinc-800 dark:bg-zinc-900">
           <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3 dark:border-zinc-800">
             <div className="flex items-center gap-2">

@@ -74,11 +74,13 @@
 }
 
 :root {
-    /* iOS PWA / notch safe areas (requires viewport-fit=cover) */
-    --sat: env(safe-area-inset-top, 0px);
-    --sab: env(safe-area-inset-bottom, 0px);
-    --sal: env(safe-area-inset-left, 0px);
-    --sar: env(safe-area-inset-right, 0px);
+    /* Notch / gesture-bar safe areas (requires viewport-fit=cover). The Android app's
+       Capacitor SystemBars sets --safe-area-inset-*, because older Android WebViews report
+       env(safe-area-inset-*) as 0; prefer it, falling back to env() on the web and iOS. */
+    --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+    --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+    --sal: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+    --sar: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
     --topbar-inner: 56px;
     --topbar-height: calc(var(--topbar-inner) + var(--sat));
     --impersonation-inner: 44px;
@@ -945,14 +947,14 @@ body {
 .app-scroll {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
-  scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(80px + var(--sab));
 }
 
 /* ---------- Mobile Bottom Nav Safe Area ---------- */
 .mobile-bottom-nav {
   bottom: 0 !important;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  height: calc(60px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--sab);
+  height: calc(60px + var(--sab));
 }
 
 .pwa-install-banner {

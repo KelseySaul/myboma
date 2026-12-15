@@ -117,10 +117,6 @@ export default function TenantsTab({
           {tenants.length > 0 && <ActionButton variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportCsv}>Export</ActionButton>}
           <ActionButton icon={<UserPlus className="h-4 w-4" />} onClick={onInvite}>Invite tenant</ActionButton>
         </div>
-        {/* Phones: inviting lives on the "+" button when there is one; Export sits under "More". */}
-        {!mobileFab && (
-          <ActionButton className="w-full sm:hidden" icon={<UserPlus className="h-4 w-4" />} onClick={onInvite}>Invite tenant</ActionButton>
-        )}
       </div>
 
       <div className="flex items-center gap-2 sm:hidden">
@@ -142,6 +138,13 @@ export default function TenantsTab({
             },
           ]}
         />
+        {/* Phones: inviting lives on the "+" button when there is one, otherwise on this
+            compact button, so the tenant list starts near the top. Export sits under "More". */}
+        {!mobileFab && (
+          <Button type="button" size="icon" className="h-10 w-10 shrink-0 rounded-xl" aria-label="Invite tenant" onClick={onInvite}>
+            <UserPlus />
+          </Button>
+        )}
         {tenants.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button type="button" variant="outline" size="icon" className="h-10 w-10 shrink-0 rounded-xl" aria-label="More options"><MoreHorizontal /></Button>} />

@@ -156,12 +156,49 @@ export async function verifyFirebasePhoneOtp(confirmation: ConfirmationResult, c
   }
 }
 
-/** Signs in with Google via Firebase signInWithPopup and returns a fresh verified Firebase ID token. */
+/**
+ * Android app: Google refuses sign-in inside an embedded WebView and the WebView has no
+ * popups, so use the phone's own Google account sheet. Its Google ID token (audience: the
+ * project's Web client ID) becomes a Firebase credential, giving the same Firebase ID token
+ * the web popup flow returns.
+ */
+async function signInWithNativeGoogle(): Promise<{ idToken: string; email: string | null; displayName: string | null }> {
+  const webClientId = (import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID || '').trim();
+  if (!webClientId) {
+    throw new Error('Google sign-in is not set up in the app yet. Please use your email and password for now.');
+  }
+  const { SocialLogin } = await import('@capgo/capacitor-social-login');
+  let googleIdToken: string | null = null;
+  try {
+    await SocialLogin.initialize({ google: { webClientId } });
+    const res = await SocialLogin.login({ provider: 'google', options: { scopes: ['email', 'profile'] } });
+    googleIdToken = (res.result as { idToken?: string | null }).idToken ?? null;
+  } catch (err: any) {
+    const message = String(err?.message || err || '');
+    if (/cancel/i.test(message)) throw new Error('Google sign-in was cancelled.');
+    throw new Error('Google sign-in failed on this phone. Please try again or use your email.');
+  }
+  if (!googleIdToken) throw new Error('Google did not return your account. Please try again.');
+
+  const auth = await getFirebaseAuth();
+  const { GoogleAuthProvider, signInWithCredential } = await import('firebase/auth');
+  const result = await signInWithCredential(auth, GoogleAuthProvider.credential(googleIdToken));
+  return {
+    idToken: await result.user.getIdToken(true),
+    email: result.user.email,
+    displayName: result.user.displayName,
+  };
+}
+
+/** Signs in with Google (popup on the web, the native account sheet in the app) and returns a fresh verified Firebase ID token. */
 export async function signInWithFirebaseGoogle(loginHint?: string): Promise<{
   idToken: string;
   email: string | null;
   displayName: string | null;
 }> {
+  const { Capacitor } = await import('@capacitor/core');
+  if (Capacitor.isNativePlatform()) return signInWithNativeGoogle();
+
   const auth = await getFirebaseAuth();
   const { GoogleAuthProvider, signInWithPopup } = await import('firebase/auth');
   const provider = new GoogleAuthProvider();
