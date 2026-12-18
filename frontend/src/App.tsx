@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { authClient, clearStoredToken } from './lib/auth-client';
-import { ApiError, getSession, completePasswordReset, bffRequest, setImpersonatedUser, getPlatformBranding, updateMyProfile, acceptCoManagerInvite, getActingAs, getStayOwnAccount, setActingAs, setStayOwnAccount, restoreAccount } from './lib/api';
+import { ApiError, getSession, completePasswordReset, bffRequest, setImpersonatedUser, setImpersonatedActAs, getPlatformBranding, updateMyProfile, acceptCoManagerInvite, getActingAs, getStayOwnAccount, setActingAs, setStayOwnAccount, restoreAccount, type CoManagedAccount } from './lib/api';
 import { resolveDefaultCoManagerOwnerId } from '../../shared/coManagerScope';
 import LandingPage from './components/LandingPage';
 import AccountMenu from './components/AccountMenu';
@@ -169,6 +169,10 @@ export default function App() {
   const [pendingDeletionAt, setPendingDeletionAt] = useState<string | null>(null);
   const [restoringAccount, setRestoringAccount] = useState(false);
   const [impersonatedProfile, setImpersonatedProfile] = useState<UserProfile | null>(null);
+  const [impersonatedCoManagedAccounts, setImpersonatedCoManagedAccounts] = useState<
+    Array<CoManagedAccount & { ownerProfile?: Record<string, any> | null }>
+  >([]);
+  const [impersonatedActAsOwnerId, setImpersonatedActAsOwnerId] = useState<string | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   // Lifted tab state — shared between Sidebar and the active dashboard
   const [activeTab, setActiveTab] = useState<string>('');
@@ -345,8 +349,48 @@ export default function App() {
     // super admins, read-only); clear cached Superadmin queries first and audit server-side.
     clearQueryCache();
     setImpersonatedUser(target.uid);
+    setImpersonatedActAs(null);
     setImpersonatedProfile(target);
-    void bffRequest(`/admin/impersonation/${target.uid}`, { method: 'POST' }).catch(() => undefined);
+    setImpersonatedCoManagedAccounts([]);
+    setImpersonatedActAsOwnerId(null);
+    void bffRequest<{
+      ok: boolean;
+      hasOwnPortfolio?: boolean;
+      coManagedAccounts?: Array<CoManagedAccount & { ownerProfile?: Record<string, any> | null }>;
+    }>(`/admin/impersonation/${target.uid}`, { method: 'POST' })
+      .then((res) => {
+        const accounts = res?.coManagedAccounts ?? [];
+        setImpersonatedCoManagedAccounts(accounts);
+        const targetPaywallPending = Boolean(
+          !target.isSuperAdmin &&
+            !target.isAdmin &&
+            (target.role === 'landlord' || target.role === 'admin') &&
+            !isLandlordSubscriptionActive(target),
+        );
+        const defaultOwnerId = resolveDefaultCoManagerOwnerId({
+          role: target.role,
+          isPaywallPending: targetPaywallPending,
+          hasOwnPortfolio: Boolean(res?.hasOwnPortfolio),
+          actingAs: null,
+          stayedInOwnAccount: false,
+          impersonating: false,
+          coManagedAccounts: accounts,
+        });
+        if (defaultOwnerId) {
+          setImpersonatedActAs(defaultOwnerId);
+          setImpersonatedActAsOwnerId(defaultOwnerId);
+          clearQueryCache();
+          setActiveTab('dashboard');
+        }
+      })
+      .catch(() => undefined);
+  };
+
+  const handleSwitchImpersonatedWorkspace = (ownerId: string | null) => {
+    setImpersonatedActAs(ownerId);
+    setImpersonatedActAsOwnerId(ownerId);
+    clearQueryCache();
+    setActiveTab('dashboard');
   };
 
   const handleExitImpersonation = () => {
@@ -355,7 +399,10 @@ export default function App() {
     }
     clearQueryCache();
     setImpersonatedUser(null);
+    setImpersonatedActAs(null);
     setImpersonatedProfile(null);
+    setImpersonatedCoManagedAccounts([]);
+    setImpersonatedActAsOwnerId(null);
   };
 
   const userRef = useRef(user);
@@ -680,10 +727,26 @@ export default function App() {
   }, [user?.id, refreshProfile]);
 
   const isNative = Capacitor.isNativePlatform();
-  const activeProfile = impersonatedProfile ?? profile;
+  const activeImpersonatedCoManaged = impersonatedProfile && impersonatedActAsOwnerId
+    ? impersonatedCoManagedAccounts.find((a) => a.ownerId === impersonatedActAsOwnerId) ?? null
+    : null;
+  const effectiveImpersonatedProfile = impersonatedProfile
+    ? activeImpersonatedCoManaged
+      ? normalizeProfile(
+          activeImpersonatedCoManaged.ownerProfile ?? {
+            ...impersonatedProfile,
+            uid: activeImpersonatedCoManaged.ownerId,
+            email: activeImpersonatedCoManaged.email,
+            displayName: activeImpersonatedCoManaged.displayName || activeImpersonatedCoManaged.email,
+            role: activeImpersonatedCoManaged.role,
+          },
+        )
+      : impersonatedProfile
+    : null;
+  const activeProfile = effectiveImpersonatedProfile ?? profile;
   const currentRole: UserRole = normalizeRole(
-    impersonatedProfile
-      ? impersonatedProfile.role
+    effectiveImpersonatedProfile
+      ? effectiveImpersonatedProfile.role
       : (activeView || profile?.role || 'hunter')
   );
   const isAgencyManagerProfile = Boolean(
@@ -1320,7 +1383,13 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0 w-full overflow-x-hidden h-full relative">
         {impersonatedProfile && (
           <div className="shrink-0 z-50 w-full">
-            <ImpersonationBanner target={impersonatedProfile} onExit={handleExitImpersonation} />
+            <ImpersonationBanner
+              target={impersonatedProfile}
+              coManagedAccounts={impersonatedCoManagedAccounts}
+              activeOwnerId={impersonatedActAsOwnerId}
+              onSwitchWorkspace={handleSwitchImpersonatedWorkspace}
+              onExit={handleExitImpersonation}
+            />
           </div>
         )}
         {!impersonatedProfile && profile && (
