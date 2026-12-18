@@ -21,6 +21,18 @@ as_app() { sudo -u myboma bash -c "set -a; . '$ENV_FILE'; set +a; cd '$APP'; $1"
 echo "==> Web hosts"
 bash "$APP/deploy/ensure-app-host.sh"
 
+# Ensure stale legacy/marketing URLs in /etc/myboma/myboma.env do not remain for APP_BASE_URL
+# or BETTER_AUTH_URL (e.g. myboma.kelseysaul.dev or bare myboma.org instead of app.myboma.org).
+ENV_UPDATED=0
+if [ -f "$ENV_FILE" ]; then
+  if grep -Eq '^(APP_BASE_URL|BETTER_AUTH_URL)=https?://(www\.)?(myboma\.kelseysaul\.dev|myboma\.onrender\.com|myboma\.org)/?[[:space:]]*$' "$ENV_FILE"; then
+    cp -p "$ENV_FILE" "${ENV_FILE}.bak-$(date +%Y%m%d%H%M%S)"
+    sed -i -E 's#^(APP_BASE_URL|BETTER_AUTH_URL)=https?://(www\.)?(myboma\.kelseysaul\.dev|myboma\.onrender\.com|myboma\.org)/?[[:space:]]*$#\1=https://app.myboma.org#' "$ENV_FILE"
+    ENV_UPDATED=1
+    echo "==> Updated APP_BASE_URL / BETTER_AUTH_URL in $ENV_FILE to https://app.myboma.org"
+  fi
+fi
+
 echo "==> Installing dependencies"
 as_app "npm ci --include=dev --no-audit --no-fund"
 
@@ -70,7 +82,10 @@ mv frontend/dist-next frontend/dist
 rm -rf frontend/dist-prev
 
 since=$(date '+%Y-%m-%d %H:%M:%S')
-if systemctl show myboma -p ExecReload | grep -q kill; then
+if [ "$ENV_UPDATED" = "1" ]; then
+  echo "==> Restarting service to apply updated $ENV_FILE"
+  systemctl restart myboma
+elif systemctl show myboma -p ExecReload | grep -q kill; then
   systemctl reload myboma
   echo "==> Rolling restart"
   for _ in $(seq 1 90); do

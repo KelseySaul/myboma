@@ -1,15 +1,46 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {buildAccountPortalUrl, isLegacyHostUrl} from '../server/http/config.ts';
+import {
+  buildAccountPortalUrl,
+  isLegacyHostUrl,
+  isWebsiteHostUrl,
+  officialAppUrl,
+  resolveAppBaseUrl,
+  resolveAuthBaseUrl,
+} from '../server/http/config.ts';
 import {buildOfficialReceiptAttachment} from '../server/services/email.ts';
 import {BRAND_FONTS, getBrandFontOption, HEX_COLOR_RE, isValidBrandFont} from '../../shared/whitelabel.ts';
 import {landlordSubscriptionCheckoutSchema} from '../server/landlordSubscriptionSchemas.ts';
 
 test('isLegacyHostUrl detects both myboma.kelseysaul.dev and myboma.onrender.com', () => {
   assert.equal(isLegacyHostUrl('https://myboma.kelseysaul.dev/api/payments/pesapal/callback'), true);
+  assert.equal(isLegacyHostUrl('https://www.myboma.kelseysaul.dev:443/invite?token=abc'), true);
   assert.equal(isLegacyHostUrl('https://myboma.onrender.com/api/webhooks/pesapal/ipn'), true);
   assert.equal(isLegacyHostUrl('https://myboma.org/api/payments/pesapal/callback'), false);
+  assert.equal(isLegacyHostUrl('https://app.myboma.org/invite?token=abc'), false);
   assert.equal(isLegacyHostUrl('http://localhost:3002/api/payments/pesapal/callback'), false);
+});
+
+test('resolveAppBaseUrl and resolveAuthBaseUrl never emit legacy hosts or bare marketing host in prod', () => {
+  assert.equal(isWebsiteHostUrl('https://myboma.org'), true);
+  assert.equal(isWebsiteHostUrl('https://www.myboma.org/'), true);
+  assert.equal(isWebsiteHostUrl('https://app.myboma.org'), false);
+
+  // Legacy domains are rewritten even when NODE_ENV is not production.
+  assert.equal(resolveAppBaseUrl({NODE_ENV: 'development', APP_BASE_URL: 'https://myboma.kelseysaul.dev'}), officialAppUrl);
+  assert.equal(resolveAppBaseUrl({NODE_ENV: 'production', APP_BASE_URL: 'https://myboma.kelseysaul.dev/'}), officialAppUrl);
+  assert.equal(resolveAuthBaseUrl({NODE_ENV: 'development', BETTER_AUTH_URL: 'https://myboma.kelseysaul.dev'}), officialAppUrl);
+  assert.equal(resolveAuthBaseUrl({NODE_ENV: 'production', BETTER_AUTH_URL: 'https://myboma.onrender.com'}), officialAppUrl);
+
+  // Pre-split marketing host in production upgrades automatically to app.myboma.org.
+  assert.equal(resolveAppBaseUrl({NODE_ENV: 'production', APP_BASE_URL: 'https://myboma.org'}), officialAppUrl);
+  assert.equal(resolveAuthBaseUrl({NODE_ENV: 'production', BETTER_AUTH_URL: 'https://www.myboma.org'}), officialAppUrl);
+  assert.equal(resolveAuthBaseUrl({NODE_ENV: 'production'}), officialAppUrl);
+
+  // Explicit new app host and local dev URLs stay untouched.
+  assert.equal(resolveAppBaseUrl({NODE_ENV: 'production', APP_BASE_URL: 'https://app.myboma.cloud/'}), 'https://app.myboma.cloud');
+  assert.equal(resolveAppBaseUrl({NODE_ENV: 'development', APP_BASE_URL: 'http://localhost:5173/'}), 'http://localhost:5173');
+  assert.equal(resolveAuthBaseUrl({NODE_ENV: 'development', BETTER_AUTH_URL: 'http://localhost:5173/'}), 'http://localhost:5173');
 });
 
 test('buildAccountPortalUrl creates strict account-scoped email links', () => {

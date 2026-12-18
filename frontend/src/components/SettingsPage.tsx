@@ -38,6 +38,7 @@ import {
   listCoManagers,
   removeCoManager,
   setActingAs,
+  setStayOwnAccount,
   updateCoManagerAccess,
   type CoManager,
   type CoManagerAccess,
@@ -535,6 +536,7 @@ export default function SettingsPage({
               <Button
                 className="w-fit"
                 onClick={() => {
+                  setStayOwnAccount(true);
                   setActingAs(null);
                   window.location.assign('/');
                 }}

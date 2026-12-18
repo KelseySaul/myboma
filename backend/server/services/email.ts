@@ -9,11 +9,11 @@ import {Resend} from 'resend';
  */
 
 const OFFICIAL_SITE_URL = 'https://myboma.org';
-const configuredSiteUrl = process.env.APP_BASE_URL?.trim();
-// Links must point users at the official site even if APP_BASE_URL names Render's own
-// hostname or an older custom domain. Local development URLs remain untouched.
+const configuredSiteUrl = process.env.PUBLIC_SITE_URL?.trim() || process.env.APP_BASE_URL?.trim();
+// Links must point users at the official site even if env names Render's own hostname
+// or an older custom domain (myboma.kelseysaul.dev). Local development URLs remain untouched.
 const SITE_URL = (
-  configuredSiteUrl && !/(^|\/\/)(myboma\.onrender\.com|myboma\.kelseysaul\.dev)(\/|$)/i.test(configuredSiteUrl)
+  configuredSiteUrl && !/(^|\/\/)(www\.)?(myboma\.onrender\.com|myboma\.kelseysaul\.dev)(:|\/|$)/i.test(configuredSiteUrl)
     ? configuredSiteUrl
     : OFFICIAL_SITE_URL
 ).replace(/\/$/, '');

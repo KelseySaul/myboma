@@ -8,11 +8,12 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { rootDb as db } from '../db/client.js';
 import * as schema from '../db/schema/index.js';
 import {sendEmail} from './services/email.ts';
-import {deploymentOrigins} from './http/config.ts';
+import {authBaseUrl, deploymentOrigins} from './http/config.ts';
 import {isInviteSignupInProgress, resolveSignupProfile, shouldSkipVerificationEmail} from './invitePolicy.ts';
 import {ensureAccountLifecycleColumns} from './services/accountLifecycleSchema.ts';
 import {CLIENT_IP_HEADER} from './http/rateLimits.ts';
 import {alertSupportOfSignup} from './services/supportAlerts.ts';
+import {activateEligibleCoManagerInvites} from './coManagerService.ts';
 
 // Roles a person may pick for themselves at signup. 'admin' is deliberately absent:
 // admin rights are only ever granted by a super admin (provisioning / role endpoint)
@@ -117,6 +118,11 @@ async function seedProfileForNewAuthUser(
     .update(schema.leases)
     .set({ tenantUserId: authUser.id })
     .where(and(sql`lower(${schema.leases.tenantEmail}) = ${normalizedEmail}`, isNull(schema.leases.tenantUserId)));
+  await activateEligibleCoManagerInvites({
+    uid: authUser.id,
+    email: normalizedEmail,
+    emailVerified: true,
+  }).catch(() => undefined);
 }
 
 /**
@@ -166,6 +172,11 @@ async function applyInvitationAfterVerification(authUser: { id: string; email?: 
     .where(and(sql`lower(${schema.leases.tenantEmail}) = ${email}`, isNull(schema.leases.tenantUserId)));
   // Assigned to a unit before verifying (no invitation row): now they can see it.
   await promoteVerifiedTenant(email);
+  await activateEligibleCoManagerInvites({
+    uid: authUser.id,
+    email,
+    emailVerified: true,
+  }).catch(() => undefined);
 }
 
 export const auth = betterAuth({
@@ -179,7 +190,7 @@ export const auth = betterAuth({
     },
   }),
   secret: process.env.BETTER_AUTH_SECRET,
-  baseURL: process.env.BETTER_AUTH_URL,
+  baseURL: authBaseUrl,
   // The official domain and the Render URL (plus the native app WebViews) can all sign in.
   trustedOrigins: deploymentOrigins,
   emailAndPassword: {

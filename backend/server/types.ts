@@ -7,6 +7,8 @@ export type ClientKind = 'web' | 'mobile';
 export interface AuthUser {
   id: string;
   email: string;
+  emailVerified?: boolean;
+  createdAt?: Date | string | null;
 }
 
 export interface AuthenticatedRequest extends Request {

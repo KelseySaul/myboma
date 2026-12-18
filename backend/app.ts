@@ -12,7 +12,7 @@ import {toNodeHandler} from 'better-auth/node';
 import cron from 'node-cron';
 import {auth} from './server/auth.ts';
 import {CLIENT_IP_HEADER, clientIpAddress} from './server/http/rateLimits.ts';
-import {HOST, PORT, deploymentOrigins, isAppHostname, isProduction, nonSecretConfigStatus} from './server/http/config.ts';
+import {HOST, PORT, deploymentOrigins, isAppHostname, isLegacyHostUrl, isProduction, nonSecretConfigStatus, officialAppUrl, publicSiteUrl} from './server/http/config.ts';
 import {
   apiLimiter,
   authLimiter,
@@ -264,15 +264,24 @@ app.use('/api/mobile', bffRouter);
 
 
 if (process.env.VERCEL !== '1') {
-  // Every visitor lands on the one canonical address: www.myboma.org and /index.html
-  // redirect to https://myboma.org/. API calls are left alone so clients never lose a POST.
+  // Every visitor lands on the canonical host: legacy domains (myboma.kelseysaul.dev,
+  // myboma.onrender.com), www.myboma.org, and /index.html redirect cleanly without
+  // touching API calls so clients never lose a POST.
   app.use((req, res, next) => {
     if (!isProduction || req.path.startsWith('/api/') || (req.method !== 'GET' && req.method !== 'HEAD')) return next();
-    const isWww = req.hostname.toLowerCase() === 'www.myboma.org';
+    const host = req.hostname.toLowerCase();
+    const isLegacy = isLegacyHostUrl(host);
+    const isWww = host === 'www.myboma.org';
     const isIndexFile = req.path === '/index.html';
-    if (!isWww && !isIndexFile) return next();
+    if (!isLegacy && !isWww && !isIndexFile) return next();
     const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-    res.redirect(301, `https://myboma.org${isIndexFile ? '/' : req.path}${query}`);
+    const cleanPath = isIndexFile ? '/' : req.path;
+    const isAppTarget =
+      isLegacy &&
+      (/^\/(invite|login|signup|demo|reset-password|p\/)/i.test(cleanPath) ||
+        /[?&](co_manager_invite|invite_email|account|tab|rent_payment|subscription_payment|pesapal_payment|signup)=/i.test(query));
+    const targetOrigin = isAppTarget ? officialAppUrl : publicSiteUrl;
+    res.redirect(301, `${targetOrigin}${cleanPath}${query}`);
   });
 
   const distPath = path.join(process.cwd(), 'frontend', 'dist');

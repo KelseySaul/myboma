@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
 import {before, describe, it} from 'node:test';
 import {applyAccountLimits, getSubscriptionFeatures, DEFAULT_SUBSCRIPTION_PLANS} from '../../shared/landlordSubscription';
+import {resolveDefaultCoManagerOwnerId, shouldAutoActivateCoManagerInvite} from '../../shared/coManagerScope';
 import type * as MiddlewareModule from '../server/http/middleware';
 import {provisionUserSchema} from '../server/provisionPolicy';
 
@@ -91,6 +92,104 @@ describe('co-managers stay out of account-level routes', () => {
     ]) {
       assert.equal(isOwnerOnlyRoute(path, owner), false, path);
     }
+  });
+
+  it('auto-activates pending co-manager invites for verified users or accounts created before the invite', () => {
+    assert.equal(
+      shouldAutoActivateCoManagerInvite({
+        emailVerified: true,
+        userCreatedAt: '2026-12-18T10:00:00Z',
+        inviteCreatedAt: '2026-12-14T10:00:00Z',
+      }),
+      true,
+    );
+    assert.equal(
+      shouldAutoActivateCoManagerInvite({
+        emailVerified: false,
+        userCreatedAt: '2026-12-10T10:00:00Z',
+        inviteCreatedAt: '2026-12-14T10:00:00Z',
+      }),
+      true,
+    );
+    // An unverified account created AFTER the invite must prove inbox ownership via link or verification.
+    assert.equal(
+      shouldAutoActivateCoManagerInvite({
+        emailVerified: false,
+        userCreatedAt: '2026-12-18T10:00:00Z',
+        inviteCreatedAt: '2026-12-14T10:00:00Z',
+      }),
+      false,
+    );
+  });
+
+  it('auto-enters the main landlord workspace for co-managers without their own portfolio', () => {
+    const accounts = [
+      {ownerId: 'staff-owner', displayName: 'Staff Owner', email: 's@example.com', role: 'landlord', access: 'staff' as const},
+      {ownerId: 'full-owner', displayName: 'Main Landlord', email: 'm@example.com', role: 'landlord', access: 'full' as const},
+    ];
+    // Prefers full-access owner when user has no properties of their own.
+    assert.equal(
+      resolveDefaultCoManagerOwnerId({
+        role: 'landlord',
+        isPaywallPending: false,
+        hasOwnPortfolio: false,
+        actingAs: null,
+        stayedInOwnAccount: false,
+        impersonating: false,
+        coManagedAccounts: accounts,
+      }),
+      'full-owner',
+    );
+    // Also auto-enters when behind the landlord plan paywall or signed up as hunter.
+    assert.equal(
+      resolveDefaultCoManagerOwnerId({
+        role: 'hunter',
+        isPaywallPending: false,
+        hasOwnPortfolio: true,
+        actingAs: null,
+        stayedInOwnAccount: false,
+        impersonating: false,
+        coManagedAccounts: accounts,
+      }),
+      'full-owner',
+    );
+    assert.equal(
+      resolveDefaultCoManagerOwnerId({
+        role: 'landlord',
+        isPaywallPending: true,
+        hasOwnPortfolio: true,
+        actingAs: null,
+        stayedInOwnAccount: false,
+        impersonating: false,
+        coManagedAccounts: accounts,
+      }),
+      'full-owner',
+    );
+    // Stays in own account if they own properties or explicitly clicked "Back to my account".
+    assert.equal(
+      resolveDefaultCoManagerOwnerId({
+        role: 'landlord',
+        isPaywallPending: false,
+        hasOwnPortfolio: true,
+        actingAs: null,
+        stayedInOwnAccount: false,
+        impersonating: false,
+        coManagedAccounts: accounts,
+      }),
+      null,
+    );
+    assert.equal(
+      resolveDefaultCoManagerOwnerId({
+        role: 'landlord',
+        isPaywallPending: false,
+        hasOwnPortfolio: false,
+        actingAs: null,
+        stayedInOwnAccount: true,
+        impersonating: false,
+        coManagedAccounts: accounts,
+      }),
+      null,
+    );
   });
 });
 

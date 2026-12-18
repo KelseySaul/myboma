@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { Building2, Check, ChevronRight, Compass, LogOut, Search, ShieldCheck, Users, Wrench } from 'lucide-react';
+import { ArrowLeftRight, Building2, Check, ChevronRight, Compass, LogOut, Search, ShieldCheck, Users, Wrench } from 'lucide-react';
 import { IconTile, type TileTone } from '@/components/ui/icon-tile';
 import { cn } from '@/lib/utils';
 import { resolveMediaUrl } from '../lib/fileUrl';
@@ -86,6 +86,7 @@ export default function MobileMenuPage({
   onTour,
   onSignOut,
   viewAs,
+  workspaces,
 }: {
   profile: { displayName?: string | null; email: string; avatarUrl?: string | null };
   roleLabel: string;
@@ -96,6 +97,13 @@ export default function MobileMenuPage({
   onSignOut: () => void;
   /** Admins can preview the workspace as another role. */
   viewAs?: { current: UserRole; onSelect: (role: UserRole) => void };
+  /** Co-managers can switch between their own account and shared landlord portfolios. */
+  workspaces?: {
+    activeOwnerId: string | null;
+    ownLabel: string;
+    accounts: { ownerId: string; displayName: string | null; email: string; access?: 'full' | 'staff' }[];
+    onSwitch: (ownerId: string | null) => void;
+  };
 }) {
   return (
     <div className="mx-auto w-full max-w-2xl space-y-5 px-4 pb-6 pt-4 sm:pb-8">
@@ -139,6 +147,30 @@ export default function MobileMenuPage({
           })}
         </MenuGroup>
       ))}
+
+      {workspaces && workspaces.accounts.length > 0 && (
+        <MenuGroup title="Switch account">
+          <MenuRow
+            label={workspaces.ownLabel}
+            description="Your own account"
+            icon={ArrowLeftRight}
+            tone="neutral"
+            selected={!workspaces.activeOwnerId}
+            onClick={() => workspaces.onSwitch(null)}
+          />
+          {workspaces.accounts.map((acc) => (
+            <MenuRow
+              key={acc.ownerId}
+              label={acc.displayName || acc.email}
+              description={acc.access === 'staff' ? 'Shared portfolio · Staff access' : 'Shared portfolio · Full access'}
+              icon={Users}
+              tone="properties"
+              selected={workspaces.activeOwnerId === acc.ownerId}
+              onClick={() => workspaces.onSwitch(acc.ownerId)}
+            />
+          ))}
+        </MenuGroup>
+      )}
 
       {viewAs && (
         <MenuGroup title="View as">
