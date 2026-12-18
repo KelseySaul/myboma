@@ -11,7 +11,7 @@ import {
   type PendingCoManagerInvite,
 } from '../lib/api';
 
-const switchTo = (uid: string | null) => {
+export const switchWorkspace = (uid: string | null) => {
   if (uid) {
     setStayOwnAccount(false);
     setActingAs(uid);
@@ -42,14 +42,14 @@ export const leaveDemo = async (to: keyof typeof LEAVE_DEMO_TO) => {
  */
 export default function AccountModeBanner({
   isDemo,
-  ownerName,
+  hideSharedBanner = false,
   activeOwnerId,
   coManager,
   coManagedAccounts,
   pendingCoManagerInvites = [],
 }: {
   isDemo: boolean;
-  ownerName: string;
+  hideSharedBanner?: boolean;
   activeOwnerId?: string | null;
   coManager: { displayName?: string | null; email: string; access?: 'full' | 'staff' } | null;
   coManagedAccounts?: CoManagedAccount[];
@@ -106,27 +106,20 @@ export default function AccountModeBanner({
   }
 
   if (coManager) {
+    // The normal dashboard provides switching in the account menu. The plan gate has no menu.
+    if (hideSharedBanner) return null;
     const otherAccounts = accounts.filter((a) => a.ownerId !== (activeOwnerId ?? getActingAs()));
     return (
       <div className={`${bar} bg-zinc-950 text-white`} style={{ paddingTop: 'max(0.5rem, var(--sat))' }}>
-        <span className="flex min-w-0 items-center gap-2 font-medium">
-          <Users className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">
-            {coManager.access === 'staff' ? (
-              <>Working in <strong>{ownerName}</strong>'s account · Staff access</>
-            ) : (
-              <>Managing <strong>{ownerName}</strong>'s account · Full access</>
-            )}
-          </span>
-        </span>
+        <span>Shared portfolio</span>
         <span className="flex flex-wrap items-center gap-1.5">
           {otherAccounts.map((a) => (
-            <Button key={a.ownerId} type="button" variant="outline" size="sm" onClick={() => switchTo(a.ownerId)}>
+            <Button key={a.ownerId} type="button" variant="outline" size="sm" onClick={() => switchWorkspace(a.ownerId)}>
               {a.displayName || a.email}
               <ArrowLeftRight />
             </Button>
           ))}
-          <Button type="button" variant="outline" size="sm" onClick={() => switchTo(null)}>
+          <Button type="button" variant="outline" size="sm" onClick={() => switchWorkspace(null)}>
             <ArrowLeftRight />
             Back to my account
           </Button>
@@ -149,7 +142,7 @@ export default function AccountModeBanner({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => switchTo(a.ownerId)}
+              onClick={() => switchWorkspace(a.ownerId)}
             >
               {a.displayName || a.email}
               <ArrowLeftRight />

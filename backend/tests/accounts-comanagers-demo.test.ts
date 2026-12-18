@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
 import {before, describe, it} from 'node:test';
 import {applyAccountLimits, getSubscriptionFeatures, DEFAULT_SUBSCRIPTION_PLANS} from '../../shared/landlordSubscription';
-import {resolveDefaultCoManagerOwnerId, shouldAutoActivateCoManagerInvite} from '../../shared/coManagerScope';
+import {greetingName, resolveDefaultCoManagerOwnerId, shouldAutoActivateCoManagerInvite, workspaceDisplayProfile} from '../../shared/coManagerScope';
 import type * as MiddlewareModule from '../server/http/middleware';
 import {provisionUserSchema} from '../server/provisionPolicy';
 
@@ -224,5 +224,35 @@ describe('the public demo keeps People and Finance pages locked', () => {
     for (const path of DEMO_LOCKED_ROUTES) {
       assert.ok(source.includes(`'${path}'`), `${path} is not a registered route`);
     }
+  });
+});
+
+describe('co-manager dashboard identity', () => {
+  const portfolio = {
+    uid: 'owner', displayName: 'Owner Name', avatarUrl: 'owner.jpg', email: 'owner@example.org',
+    role: 'landlord', subscriptionPlan: 'yearly', isSuperAdmin: false,
+  };
+
+  it('greets the member and keeps the owner portfolio, plan and permissions', () => {
+    const member = {
+      uid: 'member', displayName: 'Dr. Alex Smith', email: 'alex@example.org', avatarUrl: 'alex.jpg',
+      role: 'hunter', isSuperAdmin: true,
+    };
+    const displayed = workspaceDisplayProfile(portfolio, member);
+    assert.deepEqual(displayed, {...portfolio, displayName: member.displayName, email: member.email, avatarUrl: member.avatarUrl});
+    assert.equal(greetingName(displayed.displayName), 'Dr. Alex');
+    assert.equal(portfolio.displayName, 'Owner Name');
+  });
+
+  it('never falls back to the owner photo or name for a member with incomplete details', () => {
+    const displayed = workspaceDisplayProfile(portfolio, {email: 'alex@example.org', displayName: ' '});
+    assert.equal(displayed.displayName, 'alex');
+    assert.equal(displayed.avatarUrl, undefined);
+    assert.equal(displayed.email, 'alex@example.org');
+  });
+
+  it('keeps the personal account unchanged outside a shared portfolio', () => {
+    assert.equal(workspaceDisplayProfile(portfolio, null), portfolio);
+    assert.equal(greetingName(portfolio.displayName), 'Owner');
   });
 });

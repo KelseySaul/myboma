@@ -1,3 +1,4 @@
+import { greetingName } from '../../../shared/coManagerScope';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Banknote, Building2, HardHat, Home, KeyRound, LayoutGrid, Receipt, UserPlus } from 'lucide-react';
@@ -89,6 +90,7 @@ import type {
 } from './landlord/types';
 
 interface LandlordDashboardProps {
+  showRentSetup?: boolean;
   profile: UserProfile;
   activeTab: string;
   setActiveTab: (tab: string) => void;
@@ -119,6 +121,7 @@ const SUPER_ADMIN_TAB_GATE_LABEL: Record<LandlordTab, string> = {
 };
 
 export default function LandlordDashboard({
+  showRentSetup = true,
   profile,
   activeTab,
   setActiveTab,
@@ -803,7 +806,7 @@ export default function LandlordDashboard({
 
   /* Render ------------------------------------------------------------------- */
 
-  const firstName = profile.displayName?.split(' ')[0] || 'there';
+  const firstName = greetingName(profile.displayName);
 
   return (
     <div className={`w-full min-w-0 px-3.5 pt-4 sm:px-6 sm:pb-10 sm:pt-6 lg:px-8 animate-in fade-in duration-300 ${mobileFab ? 'pb-20' : 'pb-6'}`}>
@@ -837,7 +840,7 @@ export default function LandlordDashboard({
               uid={profile.uid}
               buildingsCount={buildings.length}
               tenantsCount={tenants.length}
-              payoutReady={payoutReady}
+              payoutReady={showRentSetup ? payoutReady : null}
               mobileFab={mobileFab}
               onOpenSettings={() => setActiveTab('settings')}
               onAddUnitsToBuilding={allowBuildings && buildings.length > 0 ? () => setBulkOpen(true) : undefined}

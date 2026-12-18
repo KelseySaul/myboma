@@ -12,7 +12,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { IconTile } from '@/components/ui/icon-tile';
 import type { UserProfile, UserRole } from '../App';
-import { setActingAs, setStayOwnAccount } from '../lib/api';
+import { switchWorkspace } from './AccountModeBanner';
+import { setActingAs, setStayOwnAccount, type CoManagedAccount } from '../lib/api';
 import { authClient } from '../lib/auth-client';
 import { clearQueryCache } from '../lib/queryClient';
 
@@ -47,6 +48,7 @@ export const signOut = async () => {
 };
 
 interface AccountMenuProps {
+  sharedAccounts?: CoManagedAccount[];
   profile: UserProfile | null;
   activeView?: UserRole | null;
   setActiveView?: (role: UserRole) => void;
@@ -64,6 +66,7 @@ const itemClass =
 
 /** The signed-in account menu: who you are, "View as" for admins, settings, tour and sign out. */
 export default function AccountMenu({
+  sharedAccounts,
   profile,
   activeView,
   setActiveView,
@@ -92,6 +95,21 @@ export default function AccountMenu({
             <p className="mt-1.5 text-xs text-zinc-500">{roleLabel(profile, activeView)}</p>
           </DropdownMenuLabel>
         </DropdownMenuGroup>
+
+        {sharedAccounts && (
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="px-3 py-1 text-xs text-zinc-500">Switch account</DropdownMenuLabel>
+            <DropdownMenuItem onClick={() => switchWorkspace(null)} className={itemClass}>
+              <Users className="h-4 w-4" /> My personal account
+            </DropdownMenuItem>
+            {sharedAccounts.filter(account => account.ownerId !== profile?.uid).map(account => (
+              <DropdownMenuItem key={account.ownerId} onClick={() => switchWorkspace(account.ownerId)} className={itemClass}>
+                <Building2 className="h-4 w-4" />
+                <span className="truncate">{account.displayName || account.email}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+        )}
 
         {profile?.isAdmin && setActiveView && (
           <>

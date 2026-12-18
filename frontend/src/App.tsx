@@ -1,8 +1,8 @@
-import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import { useMemo, useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { authClient, clearStoredToken } from './lib/auth-client';
 import { ApiError, getSession, completePasswordReset, bffRequest, setImpersonatedUser, setImpersonatedActAs, getPlatformBranding, updateMyProfile, acceptCoManagerInvite, getActingAs, getStayOwnAccount, setActingAs, setStayOwnAccount, restoreAccount, type CoManagedAccount } from './lib/api';
-import { resolveDefaultCoManagerOwnerId } from '../../shared/coManagerScope';
+import { resolveDefaultCoManagerOwnerId, workspaceDisplayProfile } from '../../shared/coManagerScope';
 import LandingPage from './components/LandingPage';
 import AccountMenu from './components/AccountMenu';
 import PublicNavbar from './components/PublicNavbar';
@@ -448,7 +448,7 @@ export default function App() {
           /* ignore */
         }
         if (
-          shouldShowOnboarding(p.role, {
+          !getActingAs() && shouldShowOnboarding(p.role, {
             uid: p.uid,
             isSuperAdmin: p.isSuperAdmin,
             isAdmin: p.isAdmin,
@@ -743,7 +743,15 @@ export default function App() {
         )
       : impersonatedProfile
     : null;
-  const activeProfile = effectiveImpersonatedProfile ?? profile;
+  const portfolio = effectiveImpersonatedProfile ?? profile;
+  const member = impersonatedProfile
+    ? (activeImpersonatedCoManaged ? impersonatedProfile : null)
+    : coManager;
+  const activeProfile = useMemo(
+    () => portfolio && workspaceDisplayProfile(portfolio, member),
+    [portfolio, member],
+  );
+  const canEditRentDestination = !impersonatedProfile && coManager?.canEditRentDestination === true;
   const currentRole: UserRole = normalizeRole(
     effectiveImpersonatedProfile
       ? effectiveImpersonatedProfile.role
@@ -1326,7 +1334,6 @@ export default function App() {
         {!impersonatedProfile && (coManagedAccounts.length > 0 || pendingCoManagerInvites.length > 0) && (
           <AccountModeBanner
             isDemo={false}
-            ownerName={activeProfile.displayName || activeProfile.email}
             activeOwnerId={coManager ? activeProfile.uid : null}
             coManager={coManager}
             coManagedAccounts={coManagedAccounts}
@@ -1360,10 +1367,13 @@ export default function App() {
       {activeProfile && (
         <Sidebar
           profile={activeProfile}
+          sharedPortfolio={Boolean(member)}
+          portfolioEmail={portfolio!.email}
+          sharedAccounts={!impersonatedProfile && coManager ? coManagedAccounts : undefined}
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           currentRole={currentRole as UserRole}
-          activeView={activeView}
+          activeView={currentRole}
           setActiveView={(role) => { setActiveView(role); setActiveTab(''); }}
           onHelpClick={() => setShowOnboarding(true)}
           isImpersonating={Boolean(impersonatedProfile)}
@@ -1394,8 +1404,8 @@ export default function App() {
         )}
         {!impersonatedProfile && profile && (
           <AccountModeBanner
+            hideSharedBanner
             isDemo={Boolean(profile.isDemo)}
-            ownerName={profile.displayName || profile.email}
             activeOwnerId={coManager ? profile.uid : null}
             coManager={coManager}
             coManagedAccounts={coManagedAccounts}
@@ -1466,7 +1476,9 @@ export default function App() {
                 {/* Settings page — rendered for all roles when activeTab === 'settings' */}
                 {activeTab === 'settings' && (
                   <SettingsPage
-                    canEditRentDestination={!impersonatedProfile && coManager?.canEditRentDestination === true}
+                    canEditRentDestination={canEditRentDestination}
+                    sharedPortfolio={Boolean(member)}
+                    readOnlyPreview={Boolean(impersonatedProfile)}
                     profile={activeProfile!}
                     onBack={hasMobileMenu ? () => goBack(() => setActiveTab('menu')) : undefined}
                   />
@@ -1552,6 +1564,7 @@ export default function App() {
                         (currentRole === 'admin' &&
                           ['maintenance', 'finances', 'tenants', 'caretakers', 'automations'].includes(activeTab))) && (
                         <LandlordDashboard
+                          showRentSetup={!member || canEditRentDestination}
                           profile={activeProfile!}
                           activeTab={activeTab || 'dashboard'}
                           setActiveTab={setActiveTab}
@@ -1590,7 +1603,7 @@ export default function App() {
                     )}
                     {currentRole === 'admin' && !['maintenance', 'finances', 'tenants', 'caretakers', 'automations'].includes(activeTab) && !impersonatedProfile && (
                       <AdminDashboard
-                        profile={profile!}
+                        profile={activeProfile!}
                         onImpersonate={handleImpersonate}
                         activeTab={activeTab || 'dashboard'}
                         setActiveTab={setActiveTab}
@@ -1600,7 +1613,7 @@ export default function App() {
                     )}
                     {currentRole === 'admin' && !['maintenance', 'finances', 'tenants', 'caretakers', 'automations'].includes(activeTab) && impersonatedProfile && (
                       <AdminDashboard
-                        profile={impersonatedProfile}
+                        profile={activeProfile!}
                         onImpersonate={handleImpersonate}
                         activeTab={activeTab || 'dashboard'}
                         setActiveTab={setActiveTab}
@@ -1644,7 +1657,7 @@ export default function App() {
             onComplete={(seenVersion) => {
               setShowOnboarding(false);
               setProfile((prev) => (prev ? { ...prev, onboardingTourVersion: seenVersion } : prev));
-              void updateMyProfile({ onboardingTourVersion: seenVersion }).catch(() => undefined);
+              if (!coManager) void updateMyProfile({ onboardingTourVersion: seenVersion }).catch(() => undefined);
             }}
           />
         </Suspense>
