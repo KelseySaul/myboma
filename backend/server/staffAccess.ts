@@ -14,6 +14,22 @@ export type CoManagerAccess = 'full' | 'staff';
 
 export const isCoManagerAccess = (value: unknown): value is CoManagerAccess => value === 'full' || value === 'staff';
 
+export function canEditRentDestination(grant: {access: unknown; canEditRentDestination?: boolean}) {
+  return grant.access === 'full' && grant.canEditRentDestination === true;
+}
+
+// Express matches static paths case-insensitively and accepts a trailing slash.
+export const policyPath = (path: string) => path.toLowerCase().replace(/\/$/, '');
+
+export function staffChangesLease(
+  current: {price: unknown; tenantId: string | null; status: string | null},
+  patch: {price?: number; tenantId?: string | null; status?: string},
+) {
+  return (patch.price !== undefined && patch.price !== Number(current.price))
+    || (patch.tenantId !== undefined && patch.tenantId !== current.tenantId)
+    || (patch.status !== undefined && patch.status !== current.status);
+}
+
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const STAFF_BLOCKED: Array<{pattern: RegExp; reason: string}> = [
@@ -40,7 +56,8 @@ const STAFF_MESSAGE = (what: string) => `Your staff access doesn't include ${wha
  * `body` is the parsed JSON body (to tell a tenant invite from other account invites).
  */
 export const staffRestriction = (access: CoManagerAccess, method: string, path: string, body?: unknown): string | null => {
-  if (access !== 'staff' || READ_METHODS.has(method.toUpperCase())) return null;
+  path = policyPath(path);
+  if (access === 'full' || READ_METHODS.has(method.toUpperCase())) return null;
   if (method.toUpperCase() === 'DELETE') return STAFF_MESSAGE('deleting or removing records');
   if (path === '/users/provision') {
     const role = (body as {role?: unknown} | undefined)?.role;

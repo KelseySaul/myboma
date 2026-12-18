@@ -52,7 +52,10 @@ export async function ensureAccountLifecycleColumns(): Promise<void> {
       )
     `);
     // Team access levels (backend/migrations/25-team-staff-access.sql).
-    await rootDb.execute(sql`ALTER TABLE public.co_managers ADD COLUMN IF NOT EXISTS access text NOT NULL DEFAULT 'full'`);
+    await rootDb.execute(sql`ALTER TABLE public.co_managers ADD COLUMN IF NOT EXISTS access text NOT NULL DEFAULT 'staff'`);
+    await rootDb.execute(sql`ALTER TABLE public.co_managers
+      ALTER COLUMN access SET DEFAULT 'staff',
+      ADD COLUMN IF NOT EXISTS "canEditRentDestination" boolean NOT NULL DEFAULT false`);
     await rootDb.execute(sql`
       CREATE UNIQUE INDEX IF NOT EXISTS co_managers_owner_email_uq ON public.co_managers ("ownerId", lower(email))
     `);

@@ -3,8 +3,7 @@ import {rootDb as db, schema} from '../db/client.ts';
 import {shouldAutoActivateCoManagerInvite, type CoManagedAccountSummary} from '../../shared/coManagerScope.ts';
 
 /**
- * Activates any pending co_managers invitations for a user when either their mailbox is
- * verified or their account already existed before the landlord invited them.
+ * Activates any pending co_managers invitations for a user only after mailbox verification.
  * Always uses rootDb because co_managers access is enforced outside RLS.
  */
 export async function activateEligibleCoManagerInvites(input: {
@@ -52,7 +51,8 @@ export async function activateEligibleCoManagerInvites(input: {
         memberId: input.uid,
         status: 'active',
         acceptedAt: new Date(),
-        inviteTokenHash: null,
+        // Keep the hash so the email link still opens this workspace after auto-linking.
+        // The accept handler binds active invitations to this member ID.
       })
       .where(and(eq(schema.coManagers.id, row.id), eq(schema.coManagers.status, 'pending')))
       .returning({id: schema.coManagers.id});
@@ -104,7 +104,7 @@ export async function listActiveCoManagedAccounts(memberUid: string): Promise<Co
     displayName: row.displayName,
     email: row.email,
     role: row.role,
-    access: row.access === 'staff' ? 'staff' : 'full',
+    access: row.access === 'full' ? 'full' : 'staff',
   }));
 }
 
@@ -137,7 +137,7 @@ export async function listPendingCoManagerInvitesForEmail(
 
   return rows.map((row) => ({
     ownerName: row.ownerName || row.ownerEmail,
-    access: row.access === 'staff' ? 'staff' : 'full',
+    access: row.access === 'full' ? 'full' : 'staff',
   }));
 }
 

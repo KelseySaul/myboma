@@ -387,7 +387,8 @@ export const coManagers = pgTable('co_managers', {
   inviteTokenHash: text('inviteTokenHash'),
   status: text('status').$type<'pending' | 'active'>().notNull().default('pending'),
   // 'full' = the whole portfolio, as the owner; 'staff' = day-to-day work only (server/staffAccess.ts).
-  access: text('access').$type<'full' | 'staff'>().notNull().default('full'),
+  access: text('access').$type<'full' | 'staff'>().notNull().default('staff'),
+  canEditRentDestination: boolean('canEditRentDestination').notNull().default(false),
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
   acceptedAt: timestamp('acceptedAt', { withTimezone: true }),
 }, (t) => [

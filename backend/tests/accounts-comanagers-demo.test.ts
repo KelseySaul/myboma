@@ -94,7 +94,7 @@ describe('co-managers stay out of account-level routes', () => {
     }
   });
 
-  it('auto-activates pending co-manager invites for verified users or accounts created before the invite', () => {
+  it('auto-activates pending co-manager invites for verified users only', () => {
     assert.equal(
       shouldAutoActivateCoManagerInvite({
         emailVerified: true,
@@ -109,7 +109,7 @@ describe('co-managers stay out of account-level routes', () => {
         userCreatedAt: '2026-12-10T10:00:00Z',
         inviteCreatedAt: '2026-12-14T10:00:00Z',
       }),
-      true,
+      false,
     );
     // An unverified account created AFTER the invite must prove inbox ownership via link or verification.
     assert.equal(

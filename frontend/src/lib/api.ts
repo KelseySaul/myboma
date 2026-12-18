@@ -115,7 +115,7 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
       ...(token ? {Authorization: `Bearer ${token}`} : {}),
       // Always attach X-Impersonate-User on non-control calls so the server enforces read-only too.
       ...(impersonatedUserId && !isImpersonationControl ? {'X-Impersonate-User': impersonatedUserId} : {}),
-      ...actAsHeaders(),
+      ...(path === '/co-managers/accept' ? {} : actAsHeaders()),
       ...(options.headers || {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -224,6 +224,7 @@ export type CoManager = {
   memberName: string | null;
   status: 'pending' | 'active';
   access: CoManagerAccess;
+  canEditRentDestination: boolean;
   createdAt: string;
   acceptedAt: string | null;
 };
@@ -242,8 +243,8 @@ export type PendingCoManagerInvite = {
 export const listCoManagers = () => bffRequest<CoManager[]>('/landlord/co-managers');
 export const inviteCoManager = (body: {email: string; displayName?: string; access: CoManagerAccess}) =>
   bffRequest<{id: string; email: string; status: string; access: CoManagerAccess}>('/landlord/co-managers', {method: 'POST', body});
-export const updateCoManagerAccess = (id: string, access: CoManagerAccess) =>
-  bffRequest<{id: string; access: CoManagerAccess}>(`/landlord/co-managers/${id}`, {method: 'PATCH', body: {access}});
+export const updateCoManagerAccess = (id: string, access: CoManagerAccess, canEditRentDestination = false) =>
+  bffRequest<{id: string; access: CoManagerAccess}>(`/landlord/co-managers/${id}`, {method: 'PATCH', body: {access, canEditRentDestination}});
 export const removeCoManager = (id: string) =>
   bffRequest<{ok: true}>(`/landlord/co-managers/${id}`, {method: 'DELETE'});
 export const acceptCoManagerInvite = (token: string) =>
@@ -299,7 +300,7 @@ export const getSession = () =>
     client: 'web' | 'mobile';
     user: {id?: string; email?: string};
     profile: Record<string, any>;
-    coManager?: {uid: string; displayName?: string | null; email: string; access?: CoManagerAccess} | null;
+    coManager?: {uid: string; displayName?: string | null; email: string; access?: CoManagerAccess; canEditRentDestination?: boolean} | null;
     coManagedAccounts?: CoManagedAccount[];
     pendingCoManagerInvites?: PendingCoManagerInvite[];
     hasOwnPortfolio?: boolean;

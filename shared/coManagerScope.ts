@@ -10,24 +10,13 @@ export type CoManagedAccountSummary = {
   access?: 'full' | 'staff';
 };
 
-/**
- * Decides whether a pending co-manager invite can be auto-activated without the secret email
- * token. Safe in two cases:
- * 1. The user's mailbox is verified (Google sign-in or email verification link).
- * 2. The user's account already existed BEFORE the landlord invited that email (zero squatting
- *    risk, since the landlord explicitly invited an existing account).
- */
+/** An account creation date is not proof of mailbox ownership. */
 export function shouldAutoActivateCoManagerInvite(input: {
   emailVerified: boolean;
   userCreatedAt?: Date | string | null;
   inviteCreatedAt?: Date | string | null;
 }): boolean {
-  if (input.emailVerified) return true;
-  if (!input.userCreatedAt || !input.inviteCreatedAt) return false;
-  const userMs = new Date(input.userCreatedAt).getTime();
-  const inviteMs = new Date(input.inviteCreatedAt).getTime();
-  if (!Number.isFinite(userMs) || !Number.isFinite(inviteMs)) return false;
-  return userMs <= inviteMs;
+  return input.emailVerified === true;
 }
 
 /**

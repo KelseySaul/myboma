@@ -1466,6 +1466,7 @@ export default function App() {
                 {/* Settings page — rendered for all roles when activeTab === 'settings' */}
                 {activeTab === 'settings' && (
                   <SettingsPage
+                    canEditRentDestination={!impersonatedProfile && coManager?.canEditRentDestination === true}
                     profile={activeProfile!}
                     onBack={hasMobileMenu ? () => goBack(() => setActiveTab('menu')) : undefined}
                   />

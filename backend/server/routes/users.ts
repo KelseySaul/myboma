@@ -319,7 +319,8 @@ export function registerUserRoutes(bffRouter: Router) {
       profile,
       // Set while a co-manager is working in the owner's account (profile is the owner's).
       coManager: req.coManager
-        ? {uid: req.coManager.uid, displayName: req.coManager.displayName, email: req.coManager.email, access: req.coManagerAccess ?? 'full'}
+        ? {uid: req.coManager.uid, displayName: req.coManager.displayName, email: req.coManager.email, access: req.coManagerAccess ?? 'staff',
+            canEditRentDestination: req.canEditRentDestination === true}
         : null,
       coManagedAccounts,
       pendingCoManagerInvites,
@@ -337,6 +338,41 @@ export function registerUserRoutes(bffRouter: Router) {
       .where(and(sql`lower(${schema.notifications.recipientEmail}) = ${email}`, eq(schema.notifications.read, false)));
     res.json({count: row?.count ?? 0});
   }));
+
+  // Separate from /me so the grant cannot change identity, checkout or Daraja keys.
+  const destinationSchema = selfProfileUpdateSchema.pick({
+    rentPayoutMethod: true, cashPayoutNotes: true,
+    bankName: true, bankAccountName: true, bankAccountNumber: true,
+    mpesaAccountType: true, mpesaSettlementPhone: true, mpesaPaybillNumber: true,
+    mpesaPaybillAccount: true, mpesaTillNumber: true,
+  }).required().strict().refine((details) => {
+    if (details.rentPayoutMethod === 'cash') return true;
+    if (details.rentPayoutMethod === 'bank') {
+      return Boolean(details.bankName?.trim() && details.bankAccountName?.trim() && details.bankAccountNumber?.trim());
+    }
+    if (details.rentPayoutMethod !== 'mpesa') return false;
+    switch (details.mpesaAccountType) {
+      case 'phone': return /^\+?\d{9,15}$/.test(details.mpesaSettlementPhone ?? '');
+      case 'till': return /^\d{4,24}$/.test(details.mpesaTillNumber ?? '');
+      case 'paybill': return /^[A-Za-z0-9-]{4,24}$/.test(details.mpesaPaybillNumber ?? '') && Boolean(details.mpesaPaybillAccount?.trim());
+      default: return false;
+    }
+  }, 'Enter complete rent collection details for the selected method.');
+  bffRouter.patch(
+    '/landlord/rent-destination',
+    requireAuth,
+    validateBody(destinationSchema),
+    asyncHandler(async (req, res) => {
+      if (!req.coManager || !req.canEditRentDestination) {
+        res.status(403).json({error: 'The owner must allow rent collection changes first.'});
+        return;
+      }
+      const body = getValidatedBody<z.infer<typeof destinationSchema>>(req);
+      await db.update(schema.users).set(body).where(eq(schema.users.uid, req.profile!.uid));
+      await recordAudit(req.coManager, 'RENT_DESTINATION_CHANGED', 'user', req.profile!.uid, {method: body.rentPayoutMethod});
+      res.json({updated: true});
+    }),
+  );
 
   bffRouter.patch(
     '/me',
@@ -550,7 +586,7 @@ export function registerUserRoutes(bffRouter: Router) {
     validateBody(auditLogSchema),
     asyncHandler(async (req, res) => {
       const body = getValidatedBody<z.infer<typeof auditLogSchema>>(req);
-      const actor = req.profile!;
+      const actor = req.coManager ?? req.profile!;
       await db.insert(schema.auditLogs).values({
         userId: actor.uid,
         userEmail: actor.email,

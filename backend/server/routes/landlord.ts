@@ -1,3 +1,4 @@
+import {staffChangesLease} from '../staffAccess.ts';
 import {and, desc, eq, inArray, like, ne, or, sql} from 'drizzle-orm';
 import {type Router} from 'express';
 import {z} from 'zod';
@@ -860,6 +861,16 @@ export function registerLandlordRoutes(bffRouter: Router) {
       }
 
       const body = getValidatedBody<z.infer<typeof propertyUpdateSchema>>(req);
+      if (req.coManagerAccess === 'staff' && staffChangesLease(property, body)) {
+        res.status(403).json({error: 'Ask the owner to change rent or occupancy. Use tenant assignment for new tenants.', code: 'staff_restricted'});
+        return;
+      }
+      if (req.coManagerAccess === 'staff') {
+        // Never write back a stale protected value even when the form sent it unchanged.
+        delete body.price;
+        delete body.status;
+        delete body.tenantId;
+      }
       if (body.price !== undefined && Number(body.price) !== Number(property.price) && !(await canAdministerProperty(actor, property))) {
         res.status(403).json({error: 'Only the owner or a co-owner can change the rent'});
         return;
