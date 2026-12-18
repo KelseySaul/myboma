@@ -21,6 +21,7 @@ export interface AuthenticatedRequest extends Request {
   coManager?: UserProfileRecord;
   /** The co-manager's access level in the owner's account (server/staffAccess.ts). */
   coManagerAccess?: 'full' | 'staff';
+  canEditRentDestination?: boolean;
   validatedBody?: unknown;
 }
 

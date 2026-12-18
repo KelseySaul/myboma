@@ -24,9 +24,9 @@ const hashToken = (token: string) => createHash('sha256').update(token).digest('
 
 const accessSchema = z.enum(['full', 'staff']);
 const inviteSchema = z
-  .object({email: emailSchema, displayName: z.string().trim().max(120).optional(), access: accessSchema.default('full')})
+  .object({email: emailSchema, displayName: z.string().trim().max(120).optional(), access: accessSchema.default('staff')})
   .strict();
-const updateSchema = z.object({access: accessSchema}).strict();
+const updateSchema = z.object({access: accessSchema, canEditRentDestination: z.boolean().default(false)}).strict();
 const acceptSchema = z.object({token: z.string().min(20).max(200)}).strict();
 
 const canHaveCoManagers = (profile: {role?: string; isDemo?: boolean | null}) =>
@@ -95,6 +95,7 @@ export function registerCoManagerRoutes(bffRouter: Router) {
           displayName: schema.coManagers.displayName,
           status: schema.coManagers.status,
           access: schema.coManagers.access,
+          canEditRentDestination: schema.coManagers.canEditRentDestination,
           createdAt: schema.coManagers.createdAt,
           acceptedAt: schema.coManagers.acceptedAt,
           memberName: schema.users.displayName,
@@ -128,15 +129,15 @@ export function registerCoManagerRoutes(bffRouter: Router) {
         .select({count: sql<number>`count(*)::int`})
         .from(schema.coManagers)
         .where(eq(schema.coManagers.ownerId, owner.uid));
-      if (count >= MAX_CO_MANAGERS) {
+      const existing = await db.query.coManagers.findFirst({
+        where: and(eq(schema.coManagers.ownerId, owner.uid), sql`lower(${schema.coManagers.email}) = ${email}`),
+      });
+      if (!existing && count >= MAX_CO_MANAGERS) {
         res.status(400).json({error: `You can have up to ${MAX_CO_MANAGERS} co-managers.`});
         return;
       }
 
       const token = randomBytes(24).toString('base64url');
-      const existing = await db.query.coManagers.findFirst({
-        where: and(eq(schema.coManagers.ownerId, owner.uid), sql`lower(${schema.coManagers.email}) = ${email}`),
-      });
       if (existing?.status === 'active') {
         res.status(409).json({error: 'This person can already manage your account.'});
         return;
@@ -144,14 +145,18 @@ export function registerCoManagerRoutes(bffRouter: Router) {
       const [row] = existing
         ? await db
             .update(schema.coManagers)
-            .set({inviteTokenHash: hashToken(token), displayName: body.displayName || existing.displayName, access: body.access})
-            .where(eq(schema.coManagers.id, existing.id))
+            .set({inviteTokenHash: hashToken(token), displayName: body.displayName || existing.displayName, access: body.access, canEditRentDestination: false})
+            .where(and(eq(schema.coManagers.id, existing.id), eq(schema.coManagers.status, 'pending')))
             .returning()
         : await db
             .insert(schema.coManagers)
             .values({ownerId: owner.uid, email, displayName: body.displayName || null, inviteTokenHash: hashToken(token), access: body.access})
             .returning();
 
+      if (!row) {
+        res.status(409).json({error: 'This invitation changed. Refresh the team list.'});
+        return;
+      }
       const hasAccount = Boolean(
         await db.query.users.findFirst({where: sql`lower(${schema.users.email}) = ${email}`, columns: {uid: true}}),
       );
@@ -174,17 +179,23 @@ export function registerCoManagerRoutes(bffRouter: Router) {
     validateBody(updateSchema),
     asyncHandler(async (req, res) => {
       const owner = req.profile!;
-      const {access} = getValidatedBody<z.infer<typeof updateSchema>>(req);
+      const {access, canEditRentDestination} = getValidatedBody<z.infer<typeof updateSchema>>(req);
+      if (canEditRentDestination && access !== 'full') {
+        res.status(400).json({error: 'Staff cannot change rent collection details.'});
+        return;
+      }
       const updated = await db
         .update(schema.coManagers)
-        .set({access})
-        .where(and(eq(schema.coManagers.id, req.params.id), eq(schema.coManagers.ownerId, owner.uid)))
-        .returning({id: schema.coManagers.id, email: schema.coManagers.email, access: schema.coManagers.access});
+        .set({access, canEditRentDestination})
+        .where(and(eq(schema.coManagers.id, req.params.id), eq(schema.coManagers.ownerId, owner.uid),
+          canEditRentDestination ? eq(schema.coManagers.status, 'active') : undefined))
+        .returning({id: schema.coManagers.id, email: schema.coManagers.email, access: schema.coManagers.access,
+          canEditRentDestination: schema.coManagers.canEditRentDestination});
       if (updated.length === 0) {
         res.status(404).json({error: 'Not found'});
         return;
       }
-      await recordAudit(owner, 'CO_MANAGER_ACCESS_CHANGED', 'co_manager', updated[0].id, {email: updated[0].email, access});
+      await recordAudit(owner, 'CO_MANAGER_ACCESS_CHANGED', 'co_manager', updated[0].id, {email: updated[0].email, access, canEditRentDestination});
       res.json(updated[0]);
     }),
   );
@@ -235,16 +246,26 @@ export function registerCoManagerRoutes(bffRouter: Router) {
         res.status(400).json({error: 'You cannot co-manage your own account.'});
         return;
       }
-      await db
+      const [accepted] = await db
         .update(schema.coManagers)
-        .set({memberId: me.uid, status: 'active', acceptedAt: new Date(), inviteTokenHash: null})
-        .where(eq(schema.coManagers.id, invite.id));
+        .set({memberId: me.uid, status: 'active', acceptedAt: invite.acceptedAt ?? new Date(), inviteTokenHash: null})
+        .where(and(
+          eq(schema.coManagers.id, invite.id),
+          eq(schema.coManagers.inviteTokenHash, hashToken(token)),
+          sql`(${schema.coManagers.status} = 'pending' OR
+            (${schema.coManagers.status} = 'active' AND ${schema.coManagers.memberId} = ${me.uid}))`,
+        ))
+        .returning({access: schema.coManagers.access});
+      if (!accepted) {
+        res.status(404).json({error: 'This invitation is no longer available.'});
+        return;
+      }
       const owner = await db.query.users.findFirst({
         where: eq(schema.users.uid, invite.ownerId),
         columns: {uid: true, displayName: true, email: true},
       });
       await recordAudit(me, 'CO_MANAGER_ACCEPTED', 'co_manager', invite.id, {ownerId: invite.ownerId});
-      res.json({ownerId: invite.ownerId, ownerName: owner?.displayName || owner?.email || 'Landlord', access: invite.access});
+      res.json({ownerId: invite.ownerId, ownerName: owner?.displayName || owner?.email || 'Landlord', access: accepted.access});
     }),
   );
 

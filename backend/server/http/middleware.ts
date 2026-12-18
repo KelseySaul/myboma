@@ -1,4 +1,4 @@
-import {staffRestriction} from '../staffAccess.ts';
+import {canEditRentDestination, policyPath, staffRestriction} from '../staffAccess.ts';
 import * as Sentry from '@sentry/node';
 import {isRlsEnabled} from '../../db/requestContext.ts';
 import {runInRlsScope} from '../../db/rlsScope.ts';
@@ -149,8 +149,17 @@ export const FREE_PLAN_BUILDING_ERROR = 'Your current plan building limit has be
 
 /** Routes a co-manager may not use on the owner's behalf (account-level, not portfolio). */
 const OWNER_ONLY_ROUTE = /^\/(me(\/|$)|landlord\/subscription|landlord\/co-managers|co-managers|platforms\/[^/]+\/branding)/;
-export const isOwnerOnlyRoute = (path: string, ownerUid: string) =>
-  OWNER_ONLY_ROUTE.test(path) || path === `/users/${ownerUid}` || path.startsWith(`/users/${ownerUid}/`);
+export const isOwnerOnlyRoute = (path: string, ownerUid: string) => {
+  path = policyPath(path);
+  if (OWNER_ONLY_ROUTE.test(path) || path === '/admin/agency/branding') return true;
+  const user = /^\/users\/([^/]+)/.exec(path);
+  if (!user) return false;
+  try {
+    return decodeURIComponent(user[1]).toLowerCase() === ownerUid.toLowerCase();
+  } catch {
+    return true;
+  }
+};
 
 /** The one route an account archived for deletion may still call. */
 export const ACCOUNT_RESTORE_PATH = '/me/account/restore';
@@ -248,17 +257,21 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
         eq(schema.coManagers.memberId, profile.uid),
         eq(schema.coManagers.status, 'active'),
       ),
-      columns: {id: true, access: true},
+      columns: {id: true, access: true, canEditRentDestination: true},
     });
     if (!grant) {
       res.status(403).json({error: 'You no longer have access to this account.', code: 'co_manager_revoked'});
       return;
     }
-    if (req.method !== 'GET' && isOwnerOnlyRoute(req.path, actAsUid)) {
+    const sharedRead = req.method === 'GET' && (
+      req.route?.path === '/co-managers/accounts' || req.route?.path === '/platforms/:id/branding'
+    );
+    if (!sharedRead && isOwnerOnlyRoute(req.path, actAsUid)) {
       res.status(403).json({error: 'Only the account owner can change this.'});
       return;
     }
-    const access = grant.access === 'staff' ? 'staff' : 'full';
+    const access = grant.access === 'full' ? 'full' : 'staff';
+    req.canEditRentDestination = canEditRentDestination(grant);
     const restriction = staffRestriction(access, req.method, req.path, req.body);
     if (restriction) {
       res.status(403).json({error: restriction, code: 'staff_restricted'});
@@ -271,7 +284,8 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
       return;
     }
     req.coManager = profile;
-    profile = owner as unknown as UserProfileRecord;
+    // Platform privileges belong to the signed-in administrator alone.
+    profile = {...owner, isSuperAdmin: false, isAdmin: false} as unknown as UserProfileRecord;
   }
 
   // The shared demo account is strictly read-only.

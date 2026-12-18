@@ -34,6 +34,7 @@ import { authClient } from '../lib/auth-client';
 import {
   getActingAs,
   getMySubscriptionReceipts,
+  bffRequest,
   inviteCoManager,
   listCoManagers,
   removeCoManager,
@@ -253,9 +254,11 @@ function PasswordInput({
 
 export default function SettingsPage({
   profile: baseProfile,
+  canEditRentDestination = false,
   onBack,
 }: {
   profile: UserProfile;
+  canEditRentDestination?: boolean;
   /** Phone back button above the section list (back to the Menu page). */
   onBack?: () => void;
 }) {
@@ -524,13 +527,16 @@ export default function SettingsPage({
 
         {/* Active Section Content Pane (Full width, clean vertical stack) */}
         <main className="min-w-0 flex-1 space-y-5">
+          {actingAsCoManager && canEditRentDestination && (
+            <PayoutSection profile={profile} onSaved={refreshProfile} delegated />
+          )}
           {actingAsCoManager ? (
             <SectionCard
               title={`${profile.displayName || profile.email}'s settings`}
               description="You're managing this account as a co-manager."
             >
               <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">
-                Profile, rent collection details, plan and billing, security and co-managers can only be changed by the
+                {!canEditRentDestination && 'Only the owner can change rent collection details. '}Profile, plan and billing, security and team membership can only be changed by the
                 account owner. You can manage properties, tenants, rent, repairs and expenses from the dashboard.
               </p>
               <Button
@@ -945,7 +951,7 @@ function PasswordSection() {
 
 /* Landlord Rent Collection & Payouts ------------------------------------- */
 
-function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved: () => void }) {
+function PayoutSection({ profile, onSaved, delegated = false }: { delegated?: boolean; profile: SettingsProfile; onSaved: () => void }) {
   const stkLocked = !usePlanPerks(profile).has('mpesaAutoMatch');
   const [method, setMethod] = useState<RentPayoutMethod>(profile.rentPayoutMethod || 'mpesa');
   const [mpesaType, setMpesaType] = useState<MpesaAccountType>(profile.mpesaAccountType || 'phone');
@@ -977,7 +983,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
     if (error) return;
     setSaving(true);
     try {
-      await updateMyProfile({
+      const destination = {
         rentPayoutMethod: method,
         mpesaAccountType: method === 'mpesa' ? mpesaType : null,
         mpesaSettlementPhone: method === 'mpesa' && mpesaType === 'phone' ? form.mpesaSettlementPhone.replace(/[\s\-().]/g, '') : null,
@@ -988,8 +994,12 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
         bankAccountName: method === 'bank' ? form.bankAccountName.trim() : null,
         bankAccountNumber: method === 'bank' ? form.bankAccountNumber.trim() : null,
         cashPayoutNotes: method === 'cash' ? form.cashPayoutNotes.trim() || null : null,
-        rentOnlineCheckoutEnabled: false,
-      });
+      };
+      if (delegated) {
+        await bffRequest('/landlord/rent-destination', {method: 'PATCH', body: destination});
+      } else {
+        await updateMyProfile({...destination, rentOnlineCheckoutEnabled: false});
+      }
       flash();
       onSaved();
       toast.success('Rent collection settings saved');
@@ -1223,7 +1233,7 @@ function PayoutSection({ profile, onSaved }: { profile: SettingsProfile; onSaved
         </div>
       </SectionCard>
 
-      {method === 'mpesa' && (mpesaType === 'till' || mpesaType === 'paybill') && (
+      {!delegated && method === 'mpesa' && (mpesaType === 'till' || mpesaType === 'paybill') && (
         <details className="rounded-2xl border border-zinc-200/90 bg-white dark:border-zinc-800 dark:bg-zinc-900">
           <summary className="cursor-pointer select-none px-5 py-3.5 text-sm font-medium text-zinc-700 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white">
             Optional: Connect your own Safaricom Daraja API (automatic M-Pesa prompts)
@@ -1445,7 +1455,7 @@ function MpesaStkCard({
 
 const ACCESS_LEVELS: { id: CoManagerAccess; label: string; hint: string }[] = [
   { id: 'staff', label: 'Staff', hint: 'Day-to-day work only' },
-  { id: 'full', label: 'Full access', hint: 'Everything except your profile, plan and team' },
+  { id: 'full', label: 'Full access', hint: 'Manage the portfolio, including payouts and deletions' },
 ];
 
 /**
@@ -1487,6 +1497,18 @@ function CoManagersSection() {
       await load();
     } catch (error: any) {
       toast.error(error.message || 'Could not change their access.');
+    }
+  };
+
+  const toggleDestination = async (row: CoManager) => {
+    const allow = !row.canEditRentDestination;
+    if (allow && !window.confirm(`Allow ${row.email} to redirect tenant rent to another M-Pesa or bank account or change cash instructions?`)) return;
+    try {
+      await updateCoManagerAccess(row.id, 'full', allow);
+      await load();
+      toast.success(allow ? 'Rent collection changes allowed.' : 'Rent collection permission removed.');
+    } catch (error: any) {
+      toast.error(error.message || 'Could not change rent collection permission.');
     }
   };
 
@@ -1546,7 +1568,7 @@ function CoManagersSection() {
         ) : (
           <p>
             Full access can do everything with your properties, tenants, rent and repairs, including deleting. Like staff, they can&apos;t
-            see or change your profile, payout details, plan, password or team.
+            change your profile, plan, password or team. Changing where rent goes requires separate permission after they join.
           </p>
         )}
       </div>
@@ -1576,6 +1598,13 @@ function CoManagersSection() {
                 <p className="truncate text-xs text-zinc-500">
                   {row.email} · {row.status === 'active' ? 'Active' : 'Invitation sent'}
                 </p>
+                {row.status === 'active' && row.access === 'full' && (
+                  <label className="mt-2 flex items-center gap-2 text-xs">
+                    <input type="checkbox" checked={row.canEditRentDestination}
+                      onChange={() => void toggleDestination(row)} />
+                    Allow changing where rent is paid
+                  </label>
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <select
