@@ -54,3 +54,26 @@ export function resolveDefaultCoManagerOwnerId(input: {
     input.coManagedAccounts[0];
   return preferred.ownerId;
 }
+
+/** Keep portfolio scope and permissions intact while presenting the person using the app. */
+export function workspaceDisplayProfile<T extends {displayName: string; email: string; avatarUrl?: string}>(
+  portfolio: T,
+  member?: {displayName?: string | null; email: string; avatarUrl?: string | null} | null,
+): T {
+  if (!member) return portfolio;
+  return {
+    ...portfolio,
+    displayName: member.displayName?.trim() || member.email.split('@')[0] || 'User',
+    email: member.email,
+    avatarUrl: member.avatarUrl || undefined,
+  };
+}
+
+/** A title alone makes a poor greeting, e.g. "Good morning, Dr.". */
+export function greetingName(name?: string | null): string {
+  const parts = name?.trim().split(/\s+/) ?? [];
+  if (parts.length > 1 && /^(dr|prof|mr|mrs|ms|miss|rev)\.?$/i.test(parts[0])) {
+    return parts.slice(0, 2).join(' ');
+  }
+  return parts[0] || 'there';
+}

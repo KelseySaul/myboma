@@ -161,7 +161,7 @@ export default function MobileMenuPage({
           {workspaces.accounts.map((acc) => (
             <MenuRow
               key={acc.ownerId}
-              label={acc.displayName || acc.email}
+              label={workspaces.activeOwnerId === acc.ownerId ? 'Current portfolio' : acc.displayName || acc.email}
               description={acc.access === 'staff' ? 'Shared portfolio · Staff access' : 'Shared portfolio · Full access'}
               icon={Users}
               tone="properties"

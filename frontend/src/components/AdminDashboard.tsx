@@ -1,3 +1,4 @@
+import { greetingName } from '../../../shared/coManagerScope';
 import { Fragment, useState, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pagination, usePagination } from '@/components/ui/pagination';
@@ -1548,7 +1549,7 @@ export default function AdminDashboard({
             />
           ) : (
             <AdminOverview
-              firstName={(profile.displayName || 'there').split(' ')[0]}
+              firstName={greetingName(profile.displayName)}
               platformId={dashboardPlatformId ?? 'all'}
               accountIds={isSuperAdminScoped && selectedAccountIds.length > 0 ? selectedAccountIds : undefined}
               isSuperAdmin={Boolean(profile.isSuperAdmin)}

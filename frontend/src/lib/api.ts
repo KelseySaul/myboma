@@ -300,7 +300,7 @@ export const getSession = () =>
     client: 'web' | 'mobile';
     user: {id?: string; email?: string};
     profile: Record<string, any>;
-    coManager?: {uid: string; displayName?: string | null; email: string; access?: CoManagerAccess; canEditRentDestination?: boolean} | null;
+    coManager?: {uid: string; displayName?: string | null; email: string; avatarUrl?: string | null; access?: CoManagerAccess; canEditRentDestination?: boolean} | null;
     coManagedAccounts?: CoManagedAccount[];
     pendingCoManagerInvites?: PendingCoManagerInvite[];
     hasOwnPortfolio?: boolean;

@@ -14,6 +14,9 @@ import { openCommandPalette } from './commandPaletteEvents';
 import type { PlatformBranding } from '../../../shared/whitelabel';
 
 interface SidebarProps {
+  sharedPortfolio?: boolean;
+  portfolioEmail?: string;
+  sharedAccounts?: import('../lib/api').CoManagedAccount[];
   profile: UserProfile;
   activeTab: string;
   setActiveTab: (tab: string) => void;
@@ -194,6 +197,9 @@ const SIDEBAR_STORAGE_KEY = 'myboma_sidebar_collapsed';
 
 /** Desktop Meta-style workspace rail: expanded by default, smoothly collapsible without layout jank. */
 export default function Sidebar({
+  sharedPortfolio,
+  portfolioEmail,
+  sharedAccounts,
   profile,
   activeTab,
   setActiveTab,
@@ -225,7 +231,7 @@ export default function Sidebar({
 
   const { data: livePlans } = useSubscriptionPlans();
   const navSections = getRoleNavSections(currentRole, profile.isSuperAdmin, profile, livePlans);
-  const { data: unreadCount = 0 } = useUnreadCount(profile.email);
+  const { data: unreadCount = 0 } = useUnreadCount(portfolioEmail ?? profile.email);
 
   const handleNavClick = (id: string) => {
     setActiveTab(id);
@@ -388,7 +394,7 @@ export default function Sidebar({
       </div>
 
       {/* Upgrade Plan Shortcut (Landlords & Property Managers) */}
-      {!profile.isSuperAdmin && !profile.isAdmin && (profile.role === 'landlord' || profile.role === 'admin') && (
+      {!sharedPortfolio && !profile.isSuperAdmin && !profile.isAdmin && (profile.role === 'landlord' || profile.role === 'admin') && (
         <div className={collapsed ? 'px-2 pb-2' : 'px-3 pb-2.5'}>
           <button
             type="button"
@@ -421,6 +427,7 @@ export default function Sidebar({
         }`}
       >
         <AccountMenu
+          sharedAccounts={sharedAccounts}
           profile={profile}
           activeView={activeView}
           setActiveView={setActiveView}

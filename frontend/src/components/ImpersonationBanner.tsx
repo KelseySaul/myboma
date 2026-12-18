@@ -65,7 +65,7 @@ export default function ImpersonationBanner({
           {activeOwner && (
             <span className="inline-flex items-center gap-1 rounded-lg bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-100">
               <Users className="h-3 w-3" />
-              {activeOwner.displayName || activeOwner.email} ({activeOwner.access === 'staff' ? 'Staff' : 'Full access'})
+              Shared portfolio ({activeOwner.access === 'staff' ? 'Staff' : 'Full access'})
             </span>
           )}
         </div>

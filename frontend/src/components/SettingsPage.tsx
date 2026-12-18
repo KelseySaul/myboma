@@ -255,10 +255,14 @@ function PasswordInput({
 export default function SettingsPage({
   profile: baseProfile,
   canEditRentDestination = false,
+  sharedPortfolio = false,
+  readOnlyPreview = false,
   onBack,
 }: {
   profile: UserProfile;
   canEditRentDestination?: boolean;
+  sharedPortfolio?: boolean;
+  readOnlyPreview?: boolean;
   /** Phone back button above the section list (back to the Menu page). */
   onBack?: () => void;
 }) {
@@ -360,7 +364,7 @@ export default function SettingsPage({
   const refreshProfile = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.session(profile.uid) });
   };
-  const actingAsCoManager = Boolean(getActingAs());
+  const actingAsCoManager = sharedPortfolio || Boolean(getActingAs());
 
   const signOut = async () => {
     setSigningOut(true);
@@ -532,14 +536,13 @@ export default function SettingsPage({
           )}
           {actingAsCoManager ? (
             <SectionCard
-              title={`${profile.displayName || profile.email}'s settings`}
-              description="You're managing this account as a co-manager."
+              title="Portfolio settings"
             >
               <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">
                 {!canEditRentDestination && 'Only the owner can change rent collection details. '}Profile, plan and billing, security and team membership can only be changed by the
                 account owner. You can manage properties, tenants, rent, repairs and expenses from the dashboard.
               </p>
-              <Button
+              {!readOnlyPreview && <Button
                 className="w-fit"
                 onClick={() => {
                   setStayOwnAccount(true);
@@ -547,8 +550,8 @@ export default function SettingsPage({
                   window.location.assign('/');
                 }}
               >
-                Back to my account
-              </Button>
+                My personal account
+              </Button>}
             </SectionCard>
           ) : (<>
           {activeSection === 'profile' && <ProfileSection profile={profile} onSaved={refreshProfile} />}
