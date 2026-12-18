@@ -56,9 +56,9 @@ export function resolveDefaultCoManagerOwnerId(input: {
 }
 
 /** Keep portfolio scope and permissions intact while presenting the person using the app. */
-export function workspaceDisplayProfile<T extends {displayName: string; email: string; avatarUrl?: string}>(
+export function workspaceDisplayProfile<T extends {displayName: string; email: string; avatarUrl?: string; phone?: string; address?: string}>(
   portfolio: T,
-  member?: {displayName?: string | null; email: string; avatarUrl?: string | null} | null,
+  member?: {displayName?: string | null; email: string; avatarUrl?: string | null; phone?: string | null; address?: string | null} | null,
 ): T {
   if (!member) return portfolio;
   return {
@@ -66,6 +66,8 @@ export function workspaceDisplayProfile<T extends {displayName: string; email: s
     displayName: member.displayName?.trim() || member.email.split('@')[0] || 'User',
     email: member.email,
     avatarUrl: member.avatarUrl || undefined,
+    phone: member.phone ?? undefined,
+    address: member.address ?? undefined,
   };
 }
 
@@ -76,4 +78,12 @@ export function greetingName(name?: string | null): string {
     return parts.slice(0, 2).join(' ');
   }
   return parts[0] || 'there';
+}
+
+/** Only personal operations omit the shared portfolio header. Leave financial writes scoped. */
+export function isPersonalRequest(path: string, method: string, body?: unknown): boolean {
+  if (method === 'POST') return path === '/co-managers/accept' || path === '/me/password-reset-complete';
+  if (path !== '/me' || method !== 'PATCH' || !body || typeof body !== 'object') return false;
+  const keys = Object.keys(body);
+  return keys.length > 0 && keys.every(key => ['displayName', 'avatarUrl', 'phone', 'address', 'onboardingTourVersion'].includes(key));
 }

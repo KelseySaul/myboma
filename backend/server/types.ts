@@ -33,6 +33,8 @@ export interface UserProfileRecord {
   platformId?: string | null;
   managedByAdminId?: string | null;
   phone?: string | null;
+  address?: string | null;
+  mustChangePassword?: boolean;
   avatarUrl?: string | null;
   isAdmin?: boolean;
   isSuperAdmin?: boolean;

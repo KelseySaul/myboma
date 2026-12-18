@@ -325,7 +325,7 @@ export default function App() {
       // Sets the new password and clears mustChangePassword server-side, atomically.
       await completePasswordReset(newPassword);
 
-      logAudit('PROFILE_UPDATE', 'user', profile.uid, { action: 'forced_password_reset' });
+      logAudit('PROFILE_UPDATE', 'user', user?.id ?? profile.uid, { action: 'forced_password_reset' });
 
       setProfile(prev => prev ? { ...prev, mustChangePassword: false } : null);
       
@@ -430,7 +430,7 @@ export default function App() {
       try {
         // Seeds the shared session query, so the polling query below doesn't refetch it.
         const { profile: profileData } = await queryClient.fetchQuery({
-          queryKey: queryKeys.session(user!.id),
+          queryKey: queryKeys.session(user!.id, getActingAs()),
           queryFn: getSession,
         });
         if (!isMounted) return;
@@ -775,9 +775,9 @@ export default function App() {
     }
     mainScrollRef.current?.scrollTo({ top: 0 });
     try {
-      if (activeProfile) sessionStorage.setItem(`myboma_last_tab_${activeProfile.uid}`, activeTab);
+      if (user && !impersonatedProfile) sessionStorage.setItem(`myboma_last_tab_${user.id}`, activeTab);
     } catch { /* storage unavailable */ }
-  }, [activeTab, signedIn]);
+  }, [activeTab, signedIn, user?.id, impersonatedProfile]);
   useEffect(() => {
     if (!signedIn) return;
     const onPopState = (event: PopStateEvent) => {
@@ -1347,12 +1347,17 @@ export default function App() {
             </div>
           }
         >
-          <LandlordSubscriptionGate
+          {coManager ? (
+            <div className="mx-auto max-w-md px-6 py-16 text-center">
+              <h1 className="text-xl font-semibold">Portfolio plan inactive</h1>
+              <p className="mt-2 text-sm">Ask the landlord to activate the plan for this portfolio. You can still switch to your personal account.</p>
+            </div>
+          ) : <LandlordSubscriptionGate
             email={activeProfile.email}
             phone={activeProfile.phone}
             trialEndedAt={trialEndedAt}
             onActivated={refreshProfile}
-          />
+          />}
         </Suspense>
         <Toaster />
       </div>
@@ -1477,6 +1482,7 @@ export default function App() {
                 {activeTab === 'settings' && (
                   <SettingsPage
                     canEditRentDestination={canEditRentDestination}
+                    memberId={member?.uid}
                     sharedPortfolio={Boolean(member)}
                     readOnlyPreview={Boolean(impersonatedProfile)}
                     profile={activeProfile!}
@@ -1564,6 +1570,8 @@ export default function App() {
                         (currentRole === 'admin' &&
                           ['maintenance', 'finances', 'tenants', 'caretakers', 'automations'].includes(activeTab))) && (
                         <LandlordDashboard
+                          sharedPortfolio={Boolean(member)}
+                          portfolioPhone={portfolio?.phone}
                           showRentSetup={!member || canEditRentDestination}
                           profile={activeProfile!}
                           activeTab={activeTab || 'dashboard'}
@@ -1603,6 +1611,7 @@ export default function App() {
                     )}
                     {currentRole === 'admin' && !['maintenance', 'finances', 'tenants', 'caretakers', 'automations'].includes(activeTab) && !impersonatedProfile && (
                       <AdminDashboard
+                        sharedPortfolio={Boolean(member)}
                         profile={activeProfile!}
                         onImpersonate={handleImpersonate}
                         activeTab={activeTab || 'dashboard'}
@@ -1613,6 +1622,7 @@ export default function App() {
                     )}
                     {currentRole === 'admin' && !['maintenance', 'finances', 'tenants', 'caretakers', 'automations'].includes(activeTab) && impersonatedProfile && (
                       <AdminDashboard
+                        sharedPortfolio={Boolean(member)}
                         profile={activeProfile!}
                         onImpersonate={handleImpersonate}
                         activeTab={activeTab || 'dashboard'}

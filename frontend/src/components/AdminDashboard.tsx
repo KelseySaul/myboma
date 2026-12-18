@@ -154,6 +154,7 @@ const ACTION_COLORS: Record<string, string> = {
 };
 
 interface AdminDashboardProps {
+  sharedPortfolio?: boolean;
   profile: UserProfile;
   onImpersonate?: (user: UserProfile) => void;
   activeTab: string;
@@ -183,6 +184,7 @@ const AGENCY_HOME_TITLE = { title: 'Portfolio', description: 'Your landlords, un
 const AGENCY_TABS = ['landlords', 'statements', 'branding'];
 
 export default function AdminDashboard({
+  sharedPortfolio = false,
   profile,
   onImpersonate,
   activeTab,
@@ -1500,7 +1502,7 @@ export default function AdminDashboard({
               variant="ghost"
               size="sm"
               className="hidden sm:inline-flex"
-              onClick={() => setIsProfileOpen(true)}
+              onClick={() => sharedPortfolio ? setActiveTab('settings') : setIsProfileOpen(true)}
             >
               <User />
               Profile

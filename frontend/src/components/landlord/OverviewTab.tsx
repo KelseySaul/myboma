@@ -30,6 +30,8 @@ interface OverviewTabProps {
   propertyName: (id: string) => string;
   maintenanceEnabled: boolean;
   planLabel: string;
+  sharedPortfolio?: boolean;
+  buildingLimit: number | null;
   unitLimit: number | null;
   onFreePlan: boolean;
   isBusy: (key: string) => boolean;
@@ -421,20 +423,20 @@ export default function OverviewTab(props: OverviewTabProps) {
             )}
           </Panel>
 
-          <Panel title="Your plan">
+          <Panel title={props.sharedPortfolio ? 'Portfolio plan' : 'Your plan'}>
             <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-lg font-semibold text-zinc-950 dark:text-white">{props.planLabel}</p>
                 <p className="text-sm text-zinc-500">
                   {properties.length} of {props.unitLimit ?? 'unlimited'} {props.unitLimit === 1 ? 'unit' : 'units'} used
-                  {props.onFreePlan && ' · up to 1 building'}
+                  {' · '}{props.buildingsCount} of {props.buildingLimit ?? 'unlimited'} {props.buildingLimit === 1 ? 'building' : 'buildings'} used
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {props.onAddUnits && (
                   <ActionButton size="sm" variant="secondary" onClick={props.onAddUnits}>Add units</ActionButton>
                 )}
-                {(props.onFreePlan || (props.unitLimit !== null && properties.length >= props.unitLimit)) && (
+                {!props.sharedPortfolio && (props.onFreePlan || (props.unitLimit !== null && properties.length >= props.unitLimit)) && (
                   <ActionButton size="sm" onClick={props.onUpgrade}>Upgrade plan</ActionButton>
                 )}
               </div>
