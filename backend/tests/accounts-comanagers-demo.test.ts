@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
 import {before, describe, it} from 'node:test';
 import {applyAccountLimits, getSubscriptionFeatures, DEFAULT_SUBSCRIPTION_PLANS} from '../../shared/landlordSubscription';
-import {greetingName, resolveDefaultCoManagerOwnerId, shouldAutoActivateCoManagerInvite, workspaceDisplayProfile} from '../../shared/coManagerScope';
+import {greetingName, isPersonalRequest, resolveDefaultCoManagerOwnerId, shouldAutoActivateCoManagerInvite, workspaceDisplayProfile} from '../../shared/coManagerScope';
 import type * as MiddlewareModule from '../server/http/middleware';
 import {provisionUserSchema} from '../server/provisionPolicy';
 
@@ -230,16 +230,17 @@ describe('the public demo keeps People and Finance pages locked', () => {
 describe('co-manager dashboard identity', () => {
   const portfolio = {
     uid: 'owner', displayName: 'Owner Name', avatarUrl: 'owner.jpg', email: 'owner@example.org',
-    role: 'landlord', subscriptionPlan: 'yearly', isSuperAdmin: false,
+    role: 'landlord', subscriptionPlan: 'starter:yearly', isSuperAdmin: false, phone: 'owner phone', address: 'owner address',
   };
 
   it('greets the member and keeps the owner portfolio, plan and permissions', () => {
     const member = {
       uid: 'member', displayName: 'Dr. Alex Smith', email: 'alex@example.org', avatarUrl: 'alex.jpg',
-      role: 'hunter', isSuperAdmin: true,
+      role: 'hunter', isSuperAdmin: true, phone: 'member phone', address: 'member address',
     };
     const displayed = workspaceDisplayProfile(portfolio, member);
-    assert.deepEqual(displayed, {...portfolio, displayName: member.displayName, email: member.email, avatarUrl: member.avatarUrl});
+    assert.deepEqual(displayed, {...portfolio, displayName: member.displayName, email: member.email, avatarUrl: member.avatarUrl,
+      phone: member.phone, address: member.address});
     assert.equal(greetingName(displayed.displayName), 'Dr. Alex');
     assert.equal(portfolio.displayName, 'Owner Name');
   });
@@ -248,7 +249,32 @@ describe('co-manager dashboard identity', () => {
     const displayed = workspaceDisplayProfile(portfolio, {email: 'alex@example.org', displayName: ' '});
     assert.equal(displayed.displayName, 'alex');
     assert.equal(displayed.avatarUrl, undefined);
+    assert.equal(displayed.phone, undefined);
+    assert.equal(displayed.address, undefined);
     assert.equal(displayed.email, 'alex@example.org');
+  });
+
+  for (const access of ['staff', 'full']) {
+    it(`uses shared plan extras and custom limits for ${access} without importing personal limits`, () => {
+      const member = {access, email: 'alex@example.org', subscriptionPlan: 'free', customUnitLimit: 1, extraUnits: 100};
+      for (const limits of [{extraUnits: 4}, {customUnitLimit: 35, customBuildingLimit: 0}]) {
+        const owner = {...portfolio, ...limits};
+        const displayed = workspaceDisplayProfile(owner, member);
+        assert.deepEqual(getSubscriptionFeatures(displayed, DEFAULT_SUBSCRIPTION_PLANS),
+          getSubscriptionFeatures(owner, DEFAULT_SUBSCRIPTION_PLANS));
+        assert.equal(member.subscriptionPlan, 'free');
+      }
+    });
+  }
+
+  it('routes contact edits to the login and keeps financial and team writes scoped', () => {
+    assert.ok(isPersonalRequest('/me', 'PATCH', {displayName: 'Alex', address: null, phone: '0712345678'}));
+    assert.ok(isPersonalRequest('/me', 'PATCH', {avatarUrl: 'avatar.jpg'}));
+    assert.ok(isPersonalRequest('/me/password-reset-complete', 'POST'));
+    assert.equal(isPersonalRequest('/me', 'PATCH', {phone: '123', bankAccountNumber: '456'}), false);
+    assert.equal(isPersonalRequest('/landlord/rent-destination', 'PATCH', {}), false);
+    assert.equal(isPersonalRequest('/landlord/co-managers', 'POST'), false);
+    assert.equal(isPersonalRequest('/me/account/delete', 'POST'), false);
   });
 
   it('keeps the personal account unchanged outside a shared portfolio', () => {

@@ -1,3 +1,4 @@
+import { openPlanAndBilling } from './PlanLockedBadge';
 import { greetingName } from '../../../shared/coManagerScope';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -90,6 +91,8 @@ import type {
 } from './landlord/types';
 
 interface LandlordDashboardProps {
+  sharedPortfolio?: boolean;
+  portfolioPhone?: string;
   showRentSetup?: boolean;
   profile: UserProfile;
   activeTab: string;
@@ -121,6 +124,8 @@ const SUPER_ADMIN_TAB_GATE_LABEL: Record<LandlordTab, string> = {
 };
 
 export default function LandlordDashboard({
+  sharedPortfolio = false,
+  portfolioPhone,
   showRentSetup = true,
   profile,
   activeTab,
@@ -294,8 +299,17 @@ export default function LandlordDashboard({
 
   /* Actions ------------------------------------------------------------------ */
 
+  const showPlan = () => {
+    if (sharedPortfolio) openPlanAndBilling(() => setActiveTab('settings'));
+    else setUpgradeOpen(true);
+  };
+
   const openAddProperty = () => {
     if (remainingUnits === 0) {
+      if (sharedPortfolio) {
+        toast.info('This portfolio has reached its unit limit. Ask the landlord to add more units.');
+        return;
+      }
       if (profile.complimentary) {
         toast.info(`Your account allows ${features.maxListings} ${features.maxListings === 1 ? 'unit' : 'units'}. Contact MyBoma support to raise your limit.`);
         return;
@@ -848,6 +862,8 @@ export default function LandlordDashboard({
               propertyName={propertyName}
               maintenanceEnabled={features.maintenanceHub}
               planLabel={features.label}
+              sharedPortfolio={sharedPortfolio}
+              buildingLimit={features.maxBuildings}
               unitLimit={features.maxListings}
               onFreePlan={onFreePlan}
               isBusy={isBusy}
@@ -859,8 +875,8 @@ export default function LandlordDashboard({
               onAssignProperty={openAssignForProperty}
               onAddProperty={openAddProperty}
               onInviteTenant={() => setInviteOpen(true)}
-              onUpgrade={() => setUpgradeOpen(true)}
-              onAddUnits={canAddUnits ? () => setAddUnitsOpen(true) : undefined}
+              onUpgrade={showPlan}
+              onAddUnits={!sharedPortfolio && canAddUnits ? () => setAddUnitsOpen(true) : undefined}
             />
           )}
 
@@ -869,7 +885,7 @@ export default function LandlordDashboard({
               properties={properties}
               buildings={buildings}
               allowBuildings={allowBuildings}
-              onFreePlan={onFreePlan}
+              onFreePlan={onFreePlan && !sharedPortfolio}
               mobileFab={mobileFab}
               tenantName={tenantName}
               onAdd={openAddProperty}
@@ -881,7 +897,7 @@ export default function LandlordDashboard({
               onAddBuilding={() => setBuildingDialog({ open: true, building: null })}
               onEditBuilding={(building) => setBuildingDialog({ open: true, building })}
               onDeleteBuilding={removeBuilding}
-              onUpgrade={() => setUpgradeOpen(true)}
+              onUpgrade={showPlan}
             />
           )}
 
@@ -908,7 +924,7 @@ export default function LandlordDashboard({
           {tab === 'caretakers' && (
             <TeamTab
               enabled={features.caretakerAccess || isPlatformAdmin}
-              onUpgrade={() => setUpgradeOpen(true)}
+              onUpgrade={showPlan}
               caretakers={caretakers}
               pendingCaretakerInvites={pendingCaretakerInvites}
               reports={caretakerReports}
@@ -968,7 +984,7 @@ export default function LandlordDashboard({
               tenantName={tenantName}
               isBusy={isBusy}
               onStatusChange={setRequestStatus}
-              onUpgrade={() => setUpgradeOpen(true)}
+              onUpgrade={showPlan}
             />
           )}
 
@@ -1005,7 +1021,7 @@ export default function LandlordDashboard({
         property={propertyDialog.property}
         buildings={buildings}
         allowBuildings={allowBuildings}
-        defaultContactPhone={profile.phone}
+        defaultContactPhone={sharedPortfolio ? portfolioPhone : profile.phone}
         onClose={() => setPropertyDialog({ open: false, property: null })}
         onSubmit={saveProperty}
       />
@@ -1049,7 +1065,7 @@ export default function LandlordDashboard({
         }}
       />
 
-      <AddUnitsDialog open={addUnitsOpen} onOpenChange={setAddUnitsOpen} profile={profile} onUpgrade={() => setUpgradeOpen(true)} />
+      <AddUnitsDialog open={addUnitsOpen} onOpenChange={setAddUnitsOpen} profile={profile} onUpgrade={showPlan} />
 
       <Dialog open={upgradeOpen} onOpenChange={setUpgradeOpen}>
         <DialogContent size="md">

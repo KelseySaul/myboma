@@ -307,6 +307,8 @@ export function registerUserRoutes(bffRouter: Router) {
     const profile = req.profile
       ? {
           ...req.profile,
+          // Subscription and limits belong to the portfolio. Password resets belong to the login.
+          mustChangePassword: Boolean(realActor.mustChangePassword),
           avatarUrl: req.profile.avatarUrl ? normalizeStoredFileUrl(req, req.profile.avatarUrl) : req.profile.avatarUrl,
         }
       : req.profile;
@@ -323,6 +325,8 @@ export function registerUserRoutes(bffRouter: Router) {
             uid: req.coManager.uid,
             displayName: req.coManager.displayName,
             email: req.coManager.email,
+            phone: req.coManager.phone ?? null,
+            address: req.coManager.address ?? null,
             avatarUrl: req.coManager.avatarUrl ? normalizeStoredFileUrl(req, req.coManager.avatarUrl) : null,
             access: req.coManagerAccess ?? 'staff',
             canEditRentDestination: req.canEditRentDestination === true,

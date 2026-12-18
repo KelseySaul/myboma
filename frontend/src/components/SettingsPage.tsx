@@ -63,6 +63,7 @@ import {
   BILLING_PERIODS,
   DEFAULT_SUBSCRIPTION_PLANS,
   formatPlanLimitSummary,
+  getSubscriptionFeatures,
   formatPlanPrice,
   getDynamicPlanAmount,
   getExtraUnitMonthlyPrice,
@@ -256,12 +257,14 @@ export default function SettingsPage({
   profile: baseProfile,
   canEditRentDestination = false,
   sharedPortfolio = false,
+  memberId,
   readOnlyPreview = false,
   onBack,
 }: {
   profile: UserProfile;
   canEditRentDestination?: boolean;
   sharedPortfolio?: boolean;
+  memberId?: string;
   readOnlyPreview?: boolean;
   /** Phone back button above the section list (back to the Menu page). */
   onBack?: () => void;
@@ -270,7 +273,10 @@ export default function SettingsPage({
   const profile = baseProfile as SettingsProfile;
   const isLandlord = profile.role === 'landlord';
   const isPropertyManager = profile.role === 'admin' && !profile.isSuperAdmin && !profile.isAdmin;
+  const actingAsCoManager = sharedPortfolio || Boolean(getActingAs());
   const hasSubscriptionPlan = isLandlord || isPropertyManager;
+  const showRentCollection = hasSubscriptionPlan && (!actingAsCoManager || canEditRentDestination);
+  const personalUid = memberId ?? profile.uid;
   const showReadOnlyBranding = Boolean(profile.platformId && !profile.isSuperAdmin);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -286,9 +292,12 @@ export default function SettingsPage({
     { id: 'profile', label: 'Profile', hint: 'Name, photo & contact', icon: User, tone: 'brand' },
     ...(hasSubscriptionPlan
       ? [
-          { id: 'payouts' as const, label: 'Rent collection', hint: 'M-Pesa, bank & online', icon: Wallet, tone: 'payments' as const },
-          { id: 'billing' as const, label: 'Plan & billing', hint: 'Subscription & receipts', icon: CreditCard, tone: 'plans' as const },
-          ...(!profile.isDemo
+          ...(showRentCollection
+            ? [{ id: 'payouts' as const, label: 'Rent collection', hint: 'M-Pesa, bank & online', icon: Wallet, tone: 'payments' as const }]
+            : []),
+          { id: 'billing' as const, label: actingAsCoManager ? 'Portfolio plan' : 'Plan & billing',
+            hint: actingAsCoManager ? 'Unit and building limits' : 'Subscription & receipts', icon: CreditCard, tone: 'plans' as const },
+          ...(!actingAsCoManager && !profile.isDemo
             ? [{ id: 'team' as const, label: 'Team', hint: 'Staff and co-managers', icon: UsersRound, tone: 'tenants' as const }]
             : []),
         ]
@@ -296,12 +305,12 @@ export default function SettingsPage({
     { id: 'security', label: 'Security', hint: 'Password & session', icon: Lock, tone: 'audit' },
     { id: 'preferences', label: 'Preferences', hint: 'Start page & alerts', icon: SlidersHorizontal, tone: 'settings' },
     { id: 'app', label: 'Mobile app', hint: 'Download for Android', icon: Smartphone, tone: 'brand' },
-    ...(isPropertyManager || showReadOnlyBranding
+    ...((isPropertyManager && !actingAsCoManager) || showReadOnlyBranding
       ? [
           {
             id: 'branding' as const,
             label: 'Branding',
-            hint: isPropertyManager ? 'Logo, name & colour' : 'Whitelabel theme',
+            hint: isPropertyManager && !actingAsCoManager ? 'Logo, name & colour' : 'Whitelabel theme',
             icon: Palette,
             tone: 'platforms' as const,
           },
@@ -359,17 +368,18 @@ export default function SettingsPage({
     if (!navItems.some((item) => item.id === activeSection)) {
       setActiveSection('profile');
     }
-  }, [hasSubscriptionPlan, showReadOnlyBranding, activeSection]);
+  }, [hasSubscriptionPlan, showReadOnlyBranding, activeSection, actingAsCoManager, showRentCollection]);
 
   const refreshProfile = () => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.session(profile.uid) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.session(personalUid, getActingAs()) });
   };
-  const actingAsCoManager = sharedPortfolio || Boolean(getActingAs());
 
   const signOut = async () => {
     setSigningOut(true);
     try {
       await authClient.signOut({});
+      setStayOwnAccount(false);
+      setActingAs(null);
       clearQueryCache();
       toast.success('Signed out');
     } catch (error: any) {
@@ -415,7 +425,9 @@ export default function SettingsPage({
           <div>
             <h1 className="text-xl font-bold tracking-tight text-[#161426] dark:text-white sm:text-2xl">Settings</h1>
             <p className="mt-0.5 text-xs text-[#5D5A73] dark:text-slate-400 sm:text-sm">
-              Manage your account profile, rent collection methods, plan, and notification preferences.
+              {actingAsCoManager
+                ? 'Manage your personal details and preferences, and view the shared portfolio plan.'
+                : 'Manage your account profile, rent collection methods, plan, and notification preferences.'}
             </p>
           </div>
           <div className="hidden items-center gap-2.5 rounded-full border border-zinc-200/90 bg-zinc-50 px-3 py-1.5 dark:border-zinc-800 dark:bg-zinc-900 sm:inline-flex">
@@ -454,20 +466,18 @@ export default function SettingsPage({
             </span>
           </div>
 
-          {!actingAsCoManager && (
-            <SettingsListGroup title="Account settings">
-              {navItems.map((item) => (
-                <SettingsListRow
-                  key={item.id}
-                  label={item.label}
-                  description={item.hint}
-                  icon={item.icon}
-                  tone={item.tone}
-                  onClick={() => openSection(item.id)}
-                />
-              ))}
-            </SettingsListGroup>
-          )}
+          <SettingsListGroup title="Account settings">
+            {navItems.map((item) => (
+              <SettingsListRow
+                key={item.id}
+                label={item.label}
+                description={item.hint}
+                icon={item.icon}
+                tone={item.tone}
+                onClick={() => openSection(item.id)}
+              />
+            ))}
+          </SettingsListGroup>
 
           <SettingsListGroup title="Session">
             <SettingsListRow
@@ -485,7 +495,7 @@ export default function SettingsPage({
       {/* Ordered two-pane layout (below lg: the open section only) */}
       <div
         className={`w-full flex-col gap-6 px-4 pt-4 sm:px-6 md:px-8 lg:flex lg:flex-row lg:items-start lg:gap-8 lg:pt-6 ${
-          sectionOpen || actingAsCoManager ? 'flex' : 'hidden'
+          sectionOpen ? 'flex' : 'hidden'
         }`}
       >
         {/* Sticky Left Navigation Rail (Desktop) */}
@@ -531,49 +541,27 @@ export default function SettingsPage({
 
         {/* Active Section Content Pane (Full width, clean vertical stack) */}
         <main className="min-w-0 flex-1 space-y-5">
-          {actingAsCoManager && canEditRentDestination && (
-            <PayoutSection profile={profile} onSaved={refreshProfile} delegated />
-          )}
-          {actingAsCoManager ? (
-            <SectionCard
-              title="Portfolio settings"
-            >
-              <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">
-                {!canEditRentDestination && 'Only the owner can change rent collection details. '}Profile, plan and billing, security and team membership can only be changed by the
-                account owner. You can manage properties, tenants, rent, repairs and expenses from the dashboard.
-              </p>
-              {!readOnlyPreview && <Button
-                className="w-fit"
-                onClick={() => {
-                  setStayOwnAccount(true);
-                  setActingAs(null);
-                  window.location.assign('/');
-                }}
-              >
-                My personal account
-              </Button>}
-            </SectionCard>
-          ) : (<>
-          {activeSection === 'profile' && <ProfileSection profile={profile} onSaved={refreshProfile} />}
-          {activeSection === 'payouts' && hasSubscriptionPlan && (
-            <PayoutSection profile={profile} onSaved={refreshProfile} />
-          )}
-          {activeSection === 'billing' && hasSubscriptionPlan && (
-            <PlanSection profile={profile} />
-          )}
-          {activeSection === 'team' && hasSubscriptionPlan && <CoManagersSection />}
-          {activeSection === 'security' && (
-            <>
-              <PasswordSection />
-              <SignOutCard email={profile.email} signingOut={signingOut} onSignOut={signOut} />
-              {!profile.isSuperAdmin && !profile.isDemo && <DeleteAccountSection email={profile.email} />}
-            </>
-          )}
-          {activeSection === 'preferences' && <PreferencesSection profile={profile} />}
-          {activeSection === 'app' && <MobileAppSection />}
-          {activeSection === 'branding' &&
-            (isPropertyManager ? <AgencyBrandingSection uid={profile.uid} /> : showReadOnlyBranding && <ReadOnlyBrandingSection profile={profile} />)}
-          </>)}
+          <fieldset disabled={readOnlyPreview} className="min-w-0 space-y-5">
+            {activeSection === 'profile' && <ProfileSection key={personalUid} profile={profile} onSaved={refreshProfile} />}
+            {activeSection === 'payouts' && showRentCollection && (
+              <PayoutSection profile={profile} onSaved={refreshProfile} delegated={actingAsCoManager} />
+            )}
+            {activeSection === 'billing' && hasSubscriptionPlan && (
+              actingAsCoManager ? <PortfolioPlanSection profile={profile} /> : <PlanSection profile={profile} />
+            )}
+            {activeSection === 'team' && hasSubscriptionPlan && !actingAsCoManager && !profile.isDemo && <CoManagersSection />}
+            {activeSection === 'security' && (
+              <>
+                <PasswordSection />
+                <SignOutCard email={profile.email} signingOut={signingOut} onSignOut={signOut} />
+                {!actingAsCoManager && !profile.isSuperAdmin && !profile.isDemo && <DeleteAccountSection email={profile.email} />}
+              </>
+            )}
+            {activeSection === 'preferences' && <PreferencesSection profile={profile} personalUid={personalUid} />}
+            {activeSection === 'app' && <MobileAppSection />}
+            {activeSection === 'branding' &&
+              (isPropertyManager && !actingAsCoManager ? <AgencyBrandingSection uid={profile.uid} /> : showReadOnlyBranding && <ReadOnlyBrandingSection profile={profile} />)}
+          </fieldset>
         </main>
       </div>
     </div>
@@ -959,7 +947,7 @@ function PayoutSection({ profile, onSaved, delegated = false }: { delegated?: bo
   const [method, setMethod] = useState<RentPayoutMethod>(profile.rentPayoutMethod || 'mpesa');
   const [mpesaType, setMpesaType] = useState<MpesaAccountType>(profile.mpesaAccountType || 'phone');
   const [form, setForm] = useState({
-    mpesaSettlementPhone: profile.mpesaSettlementPhone || profile.phone || '',
+    mpesaSettlementPhone: profile.mpesaSettlementPhone || (delegated ? '' : profile.phone || ''),
     mpesaPaybillNumber: profile.mpesaPaybillNumber || '',
     mpesaPaybillAccount: profile.mpesaPaybillAccount || '',
     mpesaTillNumber: profile.mpesaTillNumber || '',
@@ -1029,10 +1017,12 @@ function PayoutSection({ profile, onSaved, delegated = false }: { delegated?: bo
     <div className="space-y-5">
       <SectionCard
         title="Direct rent collection"
-        description="Tenants pay rent directly into your M-Pesa, bank account, or in cash. MyBoma never holds your rent. Tenants submit their code or transfer reference for your 1-tap confirmation."
+        description={delegated
+          ? "You are editing the landlord's payment instructions for this portfolio. Confirm the receiving details with the landlord before saving."
+          : "Tenants pay rent directly into your M-Pesa, bank account, or in cash. MyBoma never holds your rent. Tenants submit their code or transfer reference for your 1-tap confirmation."}
         badge={
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30">
-            <CheckCircle2 className="h-3 w-3" /> Direct to your account
+            <CheckCircle2 className="h-3 w-3" /> {delegated ? 'Shared portfolio' : 'Direct to your account'}
           </span>
         }
         footer={
@@ -1633,6 +1623,18 @@ function CoManagersSection() {
 
 /* Landlord Plan & Billing ------------------------------------------------ */
 
+function PortfolioPlanSection({ profile }: { profile: SettingsProfile }) {
+  const { data: plans } = useSubscriptionPlans();
+  const features = getSubscriptionFeatures(profile, plans?.length ? plans : DEFAULT_SUBSCRIPTION_PLANS);
+  return (
+    <SectionCard title="Portfolio plan" description="Everyone managing this portfolio shares the landlord's plan and limits.">
+      <p className="text-lg font-semibold">{features.label}</p>
+      <p className="text-sm">{formatPlanLimitSummary(features.maxListings, features.maxBuildings)}</p>
+      <p className="text-sm text-zinc-500">The landlord manages billing and can change the plan or add units.</p>
+    </SectionCard>
+  );
+}
+
 function PlanSection({ profile }: { profile: SettingsProfile }) {
   const { data: livePlans = DEFAULT_SUBSCRIPTION_PLANS } = useSubscriptionPlans();
   const plans = livePlans.length > 0 ? livePlans : DEFAULT_SUBSCRIPTION_PLANS;
@@ -2065,8 +2067,8 @@ function startPageOptions(profile: SettingsProfile) {
   return options;
 }
 
-function PreferencesSection({ profile }: { profile: SettingsProfile }) {
-  const storageKey = `myboma_default_page_${profile.uid}`;
+function PreferencesSection({ profile, personalUid }: { profile: SettingsProfile; personalUid: string }) {
+  const storageKey = `myboma_default_page_${personalUid}`;
   const [startPage, setStartPage] = useState(() => {
     try {
       return localStorage.getItem(storageKey) || 'dashboard';

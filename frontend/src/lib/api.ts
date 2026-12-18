@@ -1,3 +1,4 @@
+import {isPersonalRequest} from '../../../shared/coManagerScope';
 import {Capacitor} from '@capacitor/core';
 import {getStoredToken, setStoredToken} from '../lib/auth-client';
 import {resolveMediaUrl} from './fileUrl';
@@ -115,7 +116,7 @@ export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Pro
       ...(token ? {Authorization: `Bearer ${token}`} : {}),
       // Always attach X-Impersonate-User on non-control calls so the server enforces read-only too.
       ...(impersonatedUserId && !isImpersonationControl ? {'X-Impersonate-User': impersonatedUserId} : {}),
-      ...(path === '/co-managers/accept' ? {} : actAsHeaders()),
+      ...(isPersonalRequest(path, method, options.body) ? {} : actAsHeaders()),
       ...(options.headers || {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -188,7 +189,7 @@ export const uploadFile = async (file: File | Blob, fileName: string, subpath?: 
   const response = await fetch(`${apiBaseUrl()}${clientPrefix()}/uploads`, {
     method: 'POST',
     credentials: isNative ? undefined : 'include',
-    headers: {...(token ? {Authorization: `Bearer ${token}`} : {}), ...actAsHeaders()},
+    headers: {...(token ? {Authorization: `Bearer ${token}`} : {}), ...(subpath === 'avatar' ? {} : actAsHeaders())},
     body: formData,
   });
 
@@ -300,7 +301,7 @@ export const getSession = () =>
     client: 'web' | 'mobile';
     user: {id?: string; email?: string};
     profile: Record<string, any>;
-    coManager?: {uid: string; displayName?: string | null; email: string; avatarUrl?: string | null; access?: CoManagerAccess; canEditRentDestination?: boolean} | null;
+    coManager?: {uid: string; displayName?: string | null; email: string; avatarUrl?: string | null; phone?: string | null; address?: string | null; access?: CoManagerAccess; canEditRentDestination?: boolean} | null;
     coManagedAccounts?: CoManagedAccount[];
     pendingCoManagerInvites?: PendingCoManagerInvite[];
     hasOwnPortfolio?: boolean;
