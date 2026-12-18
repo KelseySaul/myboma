@@ -73,6 +73,7 @@ import {
   type AccountLifecycleState,
 } from '../../../shared/accountLifecycle.ts';
 import {appBaseUrl, buildAccountPortalUrl, publicSiteUrl} from '../http/config.ts';
+import {listActiveCoManagedAccounts, userHasOwnPortfolio} from '../coManagerService.ts';
 import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
 import {
   formatSubscriptionPlanLabel,
@@ -1255,7 +1256,42 @@ export function registerAdminRoutes(bffRouter: Router) {
         return;
       }
       await recordAudit(req.profile!, 'ADMIN_IMPERSONATE_START', 'user', target.uid, {targetEmail: target.email});
-      res.json({ok: true});
+      const [coManagedAccounts, hasOwnPortfolio] = await Promise.all([
+        listActiveCoManagedAccounts(target.uid),
+        userHasOwnPortfolio(target.uid),
+      ]);
+      const ownerUids = coManagedAccounts.map((a) => a.ownerId);
+      const ownerRows = ownerUids.length
+        ? await withSystemAccess(() =>
+            db.query.users.findMany({
+              where: inArray(schema.users.uid, ownerUids),
+              columns: {
+                uid: true,
+                email: true,
+                displayName: true,
+                role: true,
+                platformId: true,
+                subscriptionPlan: true,
+                subscriptionStatus: true,
+                subscriptionExpiresAt: true,
+                extraUnits: true,
+                complimentary: true,
+                customUnitLimit: true,
+                customBuildingLimit: true,
+                isDemo: true,
+              },
+            }),
+          )
+        : [];
+      const ownerByUid = new Map(ownerRows.map((row) => [row.uid, row]));
+      res.json({
+        ok: true,
+        hasOwnPortfolio,
+        coManagedAccounts: coManagedAccounts.map((acc) => ({
+          ...acc,
+          ownerProfile: ownerByUid.get(acc.ownerId) ?? null,
+        })),
+      });
     }),
   );
 

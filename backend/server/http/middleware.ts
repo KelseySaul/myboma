@@ -234,8 +234,10 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
   // X-Act-As: <owner uid>. Everything then runs as the owner (scoping, RLS), except
   // account-level routes that stay with the owner: profile/password/payout credentials,
   // billing, branding and the co-manager list itself.
+  // Also allowed during read-only super-admin impersonation (GET already enforced above)
+  // so support can verify the exact shared portfolio the impersonated co-manager sees.
   const actAsUid = req.headers['x-act-as'];
-  if (typeof actAsUid === 'string' && actAsUid && actAsUid !== profile.uid && !req.impersonator) {
+  if (typeof actAsUid === 'string' && actAsUid && actAsUid !== profile.uid) {
     if (!uuidSchema.safeParse(actAsUid).success) {
       res.status(400).json({error: 'Invalid account ID'});
       return;

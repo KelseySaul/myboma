@@ -32,11 +32,18 @@ const publicRequest = async <T>(path: string): Promise<T> => {
 
 /** Super-admin support view: when set, GET requests are served as this user (read-only). */
 let impersonatedUserId: string | null = null;
+let impersonatedActAsUid: string | null = null;
 export const setImpersonatedUser = (uid: string | null) => {
   impersonatedUserId = uid;
+  impersonatedActAsUid = null;
 };
 /** The user GET requests are currently served as (null when not impersonating). */
 export const getImpersonatedUser = () => impersonatedUserId;
+/** Read-only co-manager workspace preview while impersonating (in-memory only). */
+export const setImpersonatedActAs = (ownerUid: string | null) => {
+  impersonatedActAsUid = ownerUid;
+};
+export const getImpersonatedActAs = () => impersonatedActAsUid;
 
 /** Co-manager mode: requests run in this owner's account (server checks the grant). */
 const ACT_AS_KEY = 'myboma_act_as';
@@ -77,8 +84,12 @@ export const setStayOwnAccount = (stay: boolean) => {
     // Storage unavailable.
   }
 };
-const actAsHeaders = (): Record<string, string> =>
-  actingAsUid && !impersonatedUserId ? {'X-Act-As': actingAsUid} : {};
+const actAsHeaders = (): Record<string, string> => {
+  if (impersonatedUserId) {
+    return impersonatedActAsUid ? {'X-Act-As': impersonatedActAsUid} : {};
+  }
+  return actingAsUid ? {'X-Act-As': actingAsUid} : {};
+};
 
 export const bffRequest = async <T>(path: string, options: ApiOptions = {}): Promise<T> => {
   const isNative = Capacitor.isNativePlatform();
