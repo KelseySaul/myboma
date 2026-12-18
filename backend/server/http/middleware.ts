@@ -298,7 +298,12 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
       }
     }
   }
-  req.authUser = {id: session.user.id, email: session.user.email};
+  req.authUser = {
+    id: session.user.id,
+    email: session.user.email,
+    emailVerified: Boolean(session.user.emailVerified),
+    createdAt: (session.user as {createdAt?: Date | string | null}).createdAt ?? null,
+  };
   req.profile = profile;
   req.clientKind = getClientKind(req);
   // Strict per-user cache isolation: never allow browsers or proxies to reuse an

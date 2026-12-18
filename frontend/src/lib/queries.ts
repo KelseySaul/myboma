@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  getActingAs,
   getAdminDashboard,
   getAdminPendingInvites,
   getAuditLogs,
@@ -25,7 +26,8 @@ const accountKey = (accountIds?: string[]) =>
  * refetches and cached data never leaks between users.
  */
 export const queryKeys = {
-  session: (userId: string | null | undefined) => ['session', userId ?? null] as const,
+  session: (userId: string | null | undefined, actingAs?: string | null) =>
+    ['session', userId ?? null, actingAs ?? null] as const,
   landlordDashboard: (uid: string, accountIds?: string[]) => ['landlord', 'dashboard', uid, accountKey(accountIds)] as const,
   tenantDashboard: (uid: string) => ['tenant', 'dashboard', uid] as const,
   caretakerDashboard: (uid: string) => ['caretaker', 'dashboard', uid] as const,
@@ -52,7 +54,7 @@ type EnabledOption = { enabled?: boolean; accountIds?: string[] };
  * changes made elsewhere, e.g. by an admin. */
 export const useSessionProfile = (userId: string | null | undefined) =>
   useQuery({
-    queryKey: queryKeys.session(userId),
+    queryKey: queryKeys.session(userId, getActingAs()),
     queryFn: getSession,
     enabled: Boolean(userId),
     refetchInterval: PROFILE_POLL_MS,

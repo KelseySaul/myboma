@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { IconTile } from '@/components/ui/icon-tile';
 import type { UserProfile, UserRole } from '../App';
-import { setActingAs } from '../lib/api';
+import { setActingAs, setStayOwnAccount } from '../lib/api';
 import { authClient } from '../lib/auth-client';
 import { clearQueryCache } from '../lib/queryClient';
 
@@ -38,6 +38,7 @@ export const roleLabel = (profile: UserProfile | null, activeView?: UserRole | n
 };
 
 export const signOut = async () => {
+  setStayOwnAccount(false);
   setActingAs(null);
   clearQueryCache();
   await authClient.signOut({});

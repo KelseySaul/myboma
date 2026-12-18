@@ -7,6 +7,7 @@ import {appBaseUrl} from '../http/config.ts';
 import {asyncHandler, getValidatedBody, recordAudit, requireAuth, validateBody} from '../http/middleware.ts';
 import {emailSchema} from '../http/schemas.ts';
 import {sendEmail} from '../services/notify.ts';
+import {activateEligibleCoManagerInvites, listActiveCoManagedAccounts} from '../coManagerService.ts';
 
 /**
  * Landlord co-managers: people a landlord or property manager trusts with their whole
@@ -254,16 +255,15 @@ export function registerCoManagerRoutes(bffRouter: Router) {
     asyncHandler(async (req, res) => {
       // Always the signed-in person, even while acting as an owner.
       const me = req.coManager ?? req.profile!;
-      const rows = await db
-        .select({
-          ownerId: schema.coManagers.ownerId,
-          displayName: schema.users.displayName,
-          email: schema.users.email,
-          role: schema.users.role,
-        })
-        .from(schema.coManagers)
-        .innerJoin(schema.users, eq(schema.users.uid, schema.coManagers.ownerId))
-        .where(and(eq(schema.coManagers.memberId, me.uid), eq(schema.coManagers.status, 'active')));
+      if (!req.impersonator && req.authUser && me.uid === req.authUser.id) {
+        await activateEligibleCoManagerInvites({
+          uid: me.uid,
+          email: me.email,
+          emailVerified: Boolean(req.authUser.emailVerified),
+          userCreatedAt: req.authUser.createdAt ?? null,
+        }).catch(() => undefined);
+      }
+      const rows = await listActiveCoManagedAccounts(me.uid);
       res.json(rows);
     }),
   );

@@ -40,6 +40,7 @@ export const getImpersonatedUser = () => impersonatedUserId;
 
 /** Co-manager mode: requests run in this owner's account (server checks the grant). */
 const ACT_AS_KEY = 'myboma_act_as';
+const STAY_OWN_ACCOUNT_KEY = 'myboma_stay_own_account';
 let actingAsUid: string | null = (() => {
   try {
     return window.localStorage.getItem(ACT_AS_KEY);
@@ -51,10 +52,29 @@ export const getActingAs = () => actingAsUid;
 export const setActingAs = (uid: string | null) => {
   actingAsUid = uid;
   try {
-    if (uid) window.localStorage.setItem(ACT_AS_KEY, uid);
-    else window.localStorage.removeItem(ACT_AS_KEY);
+    if (uid) {
+      window.localStorage.setItem(ACT_AS_KEY, uid);
+      window.sessionStorage.removeItem(STAY_OWN_ACCOUNT_KEY);
+    } else {
+      window.localStorage.removeItem(ACT_AS_KEY);
+    }
   } catch {
     // Storage unavailable: the choice lasts for this page only.
+  }
+};
+export const getStayOwnAccount = (): boolean => {
+  try {
+    return window.sessionStorage.getItem(STAY_OWN_ACCOUNT_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+export const setStayOwnAccount = (stay: boolean) => {
+  try {
+    if (stay) window.sessionStorage.setItem(STAY_OWN_ACCOUNT_KEY, '1');
+    else window.sessionStorage.removeItem(STAY_OWN_ACCOUNT_KEY);
+  } catch {
+    // Storage unavailable.
   }
 };
 const actAsHeaders = (): Record<string, string> =>
@@ -196,7 +216,17 @@ export type CoManager = {
   createdAt: string;
   acceptedAt: string | null;
 };
-export type CoManagedAccount = {ownerId: string; displayName: string | null; email: string; role: string};
+export type CoManagedAccount = {
+  ownerId: string;
+  displayName: string | null;
+  email: string;
+  role: string;
+  access?: CoManagerAccess;
+};
+export type PendingCoManagerInvite = {
+  ownerName: string;
+  access: CoManagerAccess;
+};
 
 export const listCoManagers = () => bffRequest<CoManager[]>('/landlord/co-managers');
 export const inviteCoManager = (body: {email: string; displayName?: string; access: CoManagerAccess}) =>
@@ -254,9 +284,15 @@ export const exchangeFirebasePhoneToken = async (body: {
 export const getUnreadNotificationCount = () => bffRequest<{count: number}>('/notifications/unread-count');
 
 export const getSession = () =>
-  bffRequest<{client: 'web' | 'mobile'; user: {id?: string; email?: string}; profile: Record<string, any>}>(
-    '/session',
-  );
+  bffRequest<{
+    client: 'web' | 'mobile';
+    user: {id?: string; email?: string};
+    profile: Record<string, any>;
+    coManager?: {uid: string; displayName?: string | null; email: string; access?: CoManagerAccess} | null;
+    coManagedAccounts?: CoManagedAccount[];
+    pendingCoManagerInvites?: PendingCoManagerInvite[];
+    hasOwnPortfolio?: boolean;
+  }>('/session');
 
 export const completePasswordReset = (newPassword: string) =>
   bffRequest<{updated: boolean}>('/me/password-reset-complete', {

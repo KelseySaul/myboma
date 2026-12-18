@@ -19,6 +19,7 @@ import {
 import {INVITE_IDENTIFIER_PREFIX, inviteTrialFields, parseInvitePayload} from '../invitePolicy.ts';
 import {ensureAccountLifecycleColumns} from '../services/accountLifecycleSchema.ts';
 import {alertSupportOfSignup} from '../services/supportAlerts.ts';
+import {activateEligibleCoManagerInvites} from '../coManagerService.ts';
 import {
   FirebaseTokenError,
   phoneLookupVariants,
@@ -429,6 +430,12 @@ export function registerFirebaseAuthRoutes(app: Express) {
           }
         });
 
+        await activateEligibleCoManagerInvites({
+          uid: existingUser.uid,
+          email,
+          emailVerified: true,
+        }).catch(() => undefined);
+
         const session = await createBetterAuthSessionForUser(existingUser.uid, req, body.rememberMe);
         res.setHeader('Set-Cookie', session.setCookies);
         res.setHeader('set-auth-token', session.token);
@@ -566,6 +573,11 @@ export function registerFirebaseAuthRoutes(app: Express) {
           await tx.delete(schema.authVerification).where(eq(schema.authVerification.id, consumedGoogleVerificationId));
         }
       });
+      await activateEligibleCoManagerInvites({
+        uid,
+        email,
+        emailVerified: true,
+      }).catch(() => undefined);
       alertSupportOfSignup({
         email,
         displayName,

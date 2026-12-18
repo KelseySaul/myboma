@@ -16,18 +16,51 @@ export const officialAppUrl = 'https://app.myboma.org';
 export const publicSiteUrl = (process.env.PUBLIC_SITE_URL?.trim() || officialSiteUrl).replace(/\/+$/, '');
 
 // Legacy hostnames (Render preview or earlier custom domain) must never be used in
-// user-facing links, payment callbacks, or stored file URLs in production.
-const LEGACY_HOSTS_RE = /(^|\/\/)(myboma\.onrender\.com|myboma\.kelseysaul\.dev)(\/|$)/i;
+// user-facing links, auth callbacks, payment callbacks, or stored file URLs.
+const LEGACY_HOSTS_RE = /(^|\/\/)(www\.)?(myboma\.onrender\.com|myboma\.kelseysaul\.dev)(:|\/|$)/i;
 export const isLegacyHostUrl = (value?: string | null) => Boolean(value && LEGACY_HOSTS_RE.test(value.trim()));
 
-export const appBaseUrl =
-  isProduction && (!process.env.APP_BASE_URL || isLegacyHostUrl(process.env.APP_BASE_URL))
-    ? officialAppUrl
-    : (process.env.APP_BASE_URL || `http://localhost:${PORT}`).replace(/\/+$/, '');
+// Bare marketing-site URLs (https://myboma.org or https://www.myboma.org) belong to the
+// public website after the site/app host split; app links belong on officialAppUrl.
+const WEBSITE_HOSTS_RE = /(^|\/\/)(www\.)?myboma\.org(:|\/|$)/i;
+export const isWebsiteHostUrl = (value?: string | null) => Boolean(value && WEBSITE_HOSTS_RE.test(value.trim()));
+
+/**
+ * Resolves the canonical app base URL used for invitations, co-manager links, and portal links.
+ * Legacy domains (myboma.kelseysaul.dev, myboma.onrender.com) are ALWAYS rewritten to
+ * officialAppUrl regardless of NODE_ENV, and in production a stale marketing-host
+ * APP_BASE_URL (https://myboma.org) is upgraded to https://app.myboma.org.
+ */
+export const resolveAppBaseUrl = (env: NodeJS.ProcessEnv = process.env): string => {
+  const prod = env.NODE_ENV === 'production';
+  const port = Number(env.PORT || env.SERVER_PORT || 3002);
+  const raw = env.APP_BASE_URL?.trim();
+  if (raw && isLegacyHostUrl(raw)) return officialAppUrl;
+  if (prod && (!raw || isWebsiteHostUrl(raw))) return officialAppUrl;
+  return (raw || `http://localhost:${port}`).replace(/\/+$/, '');
+};
+
+/**
+ * Resolves Better Auth's baseURL so verification links, password resets, and OAuth callbacks
+ * never emit legacy hosts (myboma.kelseysaul.dev) or the marketing site host in production.
+ */
+export const resolveAuthBaseUrl = (env: NodeJS.ProcessEnv = process.env): string | undefined => {
+  const prod = env.NODE_ENV === 'production';
+  const raw = env.BETTER_AUTH_URL?.trim();
+  if (raw && isLegacyHostUrl(raw)) return officialAppUrl;
+  if (prod) {
+    if (!raw || isWebsiteHostUrl(raw)) return officialAppUrl;
+    return raw.replace(/\/+$/, '');
+  }
+  return raw ? raw.replace(/\/+$/, '') : undefined;
+};
+
+export const appBaseUrl = resolveAppBaseUrl();
+export const authBaseUrl = resolveAuthBaseUrl();
 
 /**
  * Resolves a callback/webhook URL from env, automatically rewriting legacy domains
- * (e.g. myboma.kelseysaul.dev or myboma.onrender.com) to https://myboma.org in production.
+ * (e.g. myboma.kelseysaul.dev or myboma.onrender.com) to https://app.myboma.org.
  */
 export const canonicalCallbackUrl = (rawEnvValue: string | undefined | null, fallbackPath: string): string => {
   const cleanPath = fallbackPath.startsWith('/') ? fallbackPath : `/${fallbackPath}`;
@@ -36,7 +69,7 @@ export const canonicalCallbackUrl = (rawEnvValue: string | undefined | null, fal
   if (isPlaceholder) {
     return `${appBaseUrl.replace(/\/+$/, '')}${cleanPath}`;
   }
-  if (isProduction && isLegacyHostUrl(trimmed)) {
+  if (isLegacyHostUrl(trimmed)) {
     try {
       const parsed = new URL(trimmed);
       return `${officialAppUrl}${parsed.pathname}${parsed.search}`;

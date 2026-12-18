@@ -124,7 +124,7 @@ export const buildSubscriptionReminderContent = (input: {
       heading: title,
       paragraphs: [paragraph],
       details,
-      button: {label: 'Renew subscription', url: input.portalUrl || 'https://myboma.org'},
+      button: {label: 'Renew subscription', url: input.portalUrl || 'https://app.myboma.org'},
       footerNote: 'Sent because you have a MyBoma landlord or property manager subscription.',
     },
   };
@@ -190,7 +190,7 @@ export const buildTrialReminderContent = (input: {
         ['Trial plan', label],
         [input.milestone === 'ended' ? 'Ended on' : 'Ends on', endStr],
       ],
-      button: {label: 'Choose a plan', url: input.portalUrl || 'https://myboma.org'},
+      button: {label: 'Choose a plan', url: input.portalUrl || 'https://app.myboma.org'},
       footerNote: 'Sent because your MyBoma account is on a free trial.',
     },
   };

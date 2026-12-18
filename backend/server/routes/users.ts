@@ -48,6 +48,12 @@ import {
   saveLandlordMpesaCredentials,
 } from '../services/landlordMpesa.ts';
 import {hasLivePlanPerk} from '../services/subscriptionPlans.ts';
+import {
+  activateEligibleCoManagerInvites,
+  listActiveCoManagedAccounts,
+  listPendingCoManagerInvitesForEmail,
+  userHasOwnPortfolio,
+} from '../coManagerService.ts';
 
 /** Turning on M-Pesa prompts / online checkout is a Pro perk; keys already saved keep working. */
 const MPESA_AUTO_MATCH_LOCKED = {
@@ -275,6 +281,29 @@ export function registerUserRoutes(bffRouter: Router) {
   );
 
   bffRouter.get('/session', requireAuth, asyncHandler(async (req, res) => {
+    const realActor = req.coManager ?? req.profile!;
+    let coManagedAccounts: Awaited<ReturnType<typeof listActiveCoManagedAccounts>> = [];
+    let pendingCoManagerInvites: Awaited<ReturnType<typeof listPendingCoManagerInvitesForEmail>> = [];
+    let hasOwnPortfolio = false;
+
+    if (!req.impersonator && !realActor.isDemo) {
+      if (req.authUser && realActor.uid === req.authUser.id) {
+        await activateEligibleCoManagerInvites({
+          uid: realActor.uid,
+          email: realActor.email,
+          emailVerified: Boolean(req.authUser.emailVerified),
+          userCreatedAt: req.authUser.createdAt ?? null,
+        }).catch(() => undefined);
+      }
+      [coManagedAccounts, pendingCoManagerInvites] = await Promise.all([
+        listActiveCoManagedAccounts(realActor.uid),
+        listPendingCoManagerInvitesForEmail(realActor.email, realActor.uid),
+      ]);
+      if (coManagedAccounts.length > 0 && !req.coManager) {
+        hasOwnPortfolio = await userHasOwnPortfolio(realActor.uid);
+      }
+    }
+
     const profile = req.profile
       ? {
           ...req.profile,
@@ -292,6 +321,9 @@ export function registerUserRoutes(bffRouter: Router) {
       coManager: req.coManager
         ? {uid: req.coManager.uid, displayName: req.coManager.displayName, email: req.coManager.email, access: req.coManagerAccess ?? 'full'}
         : null,
+      coManagedAccounts,
+      pendingCoManagerInvites,
+      hasOwnPortfolio,
     });
   }));
 

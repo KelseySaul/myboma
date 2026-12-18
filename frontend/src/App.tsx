@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { authClient, clearStoredToken } from './lib/auth-client';
-import { ApiError, getSession, completePasswordReset, bffRequest, setImpersonatedUser, getPlatformBranding, updateMyProfile, acceptCoManagerInvite, setActingAs, restoreAccount } from './lib/api';
+import { ApiError, getSession, completePasswordReset, bffRequest, setImpersonatedUser, getPlatformBranding, updateMyProfile, acceptCoManagerInvite, getActingAs, getStayOwnAccount, setActingAs, setStayOwnAccount, restoreAccount } from './lib/api';
+import { resolveDefaultCoManagerOwnerId } from '../../shared/coManagerScope';
 import LandingPage from './components/LandingPage';
 import AccountMenu from './components/AccountMenu';
 import PublicNavbar from './components/PublicNavbar';
@@ -471,11 +472,14 @@ export default function App() {
   // admin) — replaces the old Supabase Realtime `profile-changes-*` channel.
   const { data: sessionData } = useSessionProfile(user?.id);
   /** Set while this person works in a landlord's account as their co-manager. */
-  const coManager =
-    (sessionData as { coManager?: { displayName?: string | null; email: string; access?: 'full' | 'staff' } | null } | undefined)?.coManager ?? null;
+  const coManager = sessionData?.coManager ?? null;
+  const coManagedAccounts = sessionData?.coManagedAccounts ?? [];
+  const pendingCoManagerInvites = sessionData?.pendingCoManagerInvites ?? [];
+  const hasOwnPortfolio = Boolean(sessionData?.hasOwnPortfolio);
 
   // Co-manager invitation links (/?co_manager_invite=<token>): accept once signed in with the
-  // invited email, then open the owner's workspace.
+  // invited email, then open the owner's workspace. Stored in both sessionStorage and
+  // localStorage so verifying an email in a new browser tab does not lose the invite token.
   useEffect(() => {
     if (sessionPending) return;
     const INVITE_KEY = 'myboma_co_manager_invite';
@@ -488,10 +492,11 @@ export default function App() {
       for (const key of ['co_manager_invite', 'invite_email', 'new_account']) url.searchParams.delete(key);
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       try { window.sessionStorage.setItem(INVITE_KEY, fromUrl); } catch { /* storage unavailable */ }
+      try { window.localStorage.setItem(INVITE_KEY, fromUrl); } catch { /* storage unavailable */ }
     }
     let token = fromUrl;
     if (!token) {
-      try { token = window.sessionStorage.getItem(INVITE_KEY); } catch { token = null; }
+      try { token = window.sessionStorage.getItem(INVITE_KEY) || window.localStorage.getItem(INVITE_KEY); } catch { token = null; }
     }
     if (!token) return;
     if (!user) {
@@ -517,11 +522,13 @@ export default function App() {
       return;
     }
     try { window.sessionStorage.removeItem(INVITE_KEY); } catch { /* storage unavailable */ }
+    try { window.localStorage.removeItem(INVITE_KEY); } catch { /* storage unavailable */ }
     acceptCoManagerInvite(token)
       .then((result) => {
         toast.success(
           result.access === 'staff' ? `Welcome to ${result.ownerName}'s team.` : `You can now manage ${result.ownerName}'s account.`,
         );
+        setStayOwnAccount(false);
         setActingAs(result.ownerId);
         window.location.assign('/');
       })
@@ -545,6 +552,26 @@ export default function App() {
       (profile.role === 'landlord' || profile.role === 'admin') &&
       !isLandlordSubscriptionActive(profile),
   );
+
+  // Co-managers without their own portfolio (or on hunter / paywall) automatically land in
+  // the main landlord's workspace so they immediately see the shared properties.
+  const autoEnteringCoManagerRef = useRef(false);
+  useEffect(() => {
+    if (autoEnteringCoManagerRef.current || !user || !profile || !sessionData || coManager) return;
+    const targetOwnerId = resolveDefaultCoManagerOwnerId({
+      role: profile.role,
+      isPaywallPending,
+      hasOwnPortfolio,
+      actingAs: getActingAs(),
+      stayedInOwnAccount: getStayOwnAccount(),
+      impersonating: Boolean(impersonatedProfile),
+      coManagedAccounts,
+    });
+    if (!targetOwnerId) return;
+    autoEnteringCoManagerRef.current = true;
+    setActingAs(targetOwnerId);
+    window.location.assign('/');
+  }, [user, profile, sessionData, coManager, isPaywallPending, hasOwnPortfolio, impersonatedProfile, coManagedAccounts]);
   const { data: liveUnreadCount } = useUnreadCount(user && profile && !isPaywallPending ? profile.email : undefined);
   const prevUnreadRef = useRef<number | null>(null);
   useEffect(() => {
@@ -1233,6 +1260,16 @@ export default function App() {
   if (screen === 'landlord_plan_gate' && activeProfile) {
     return (
       <div className="db app-shell min-h-screen w-full bg-[#F4F3F8] dark:bg-[#0F1016]">
+        {!impersonatedProfile && (coManagedAccounts.length > 0 || pendingCoManagerInvites.length > 0) && (
+          <AccountModeBanner
+            isDemo={false}
+            ownerName={activeProfile.displayName || activeProfile.email}
+            activeOwnerId={coManager ? activeProfile.uid : null}
+            coManager={coManager}
+            coManagedAccounts={coManagedAccounts}
+            pendingCoManagerInvites={pendingCoManagerInvites}
+          />
+        )}
         <Suspense
           fallback={
             <div className="flex min-h-screen items-center justify-center">
@@ -1290,7 +1327,10 @@ export default function App() {
           <AccountModeBanner
             isDemo={Boolean(profile.isDemo)}
             ownerName={profile.displayName || profile.email}
+            activeOwnerId={coManager ? profile.uid : null}
             coManager={coManager}
+            coManagedAccounts={coManagedAccounts}
+            pendingCoManagerInvites={pendingCoManagerInvites}
           />
         )}
         {!impersonatedProfile && profile?.isDemo && <DemoGuard />}
@@ -1393,12 +1433,33 @@ export default function App() {
                     }
                     sections={mobileMenuSections}
                     unreadCount={typeof liveUnreadCount === 'number' ? liveUnreadCount : 0}
+                    workspaces={
+                      !impersonatedProfile && !activeProfile!.isDemo && (coManager || coManagedAccounts.length > 0)
+                        ? {
+                            activeOwnerId: coManager ? activeProfile!.uid : null,
+                            ownLabel: coManager?.displayName || coManager?.email || activeProfile!.displayName || 'My account',
+                            accounts: coManagedAccounts,
+                            onSwitch: (ownerId) => {
+                              if (ownerId) {
+                                setStayOwnAccount(false);
+                                setActingAs(ownerId);
+                              } else {
+                                setStayOwnAccount(true);
+                                setActingAs(null);
+                              }
+                              window.location.assign('/');
+                            },
+                          }
+                        : undefined
+                    }
                     onOpen={setActiveTab}
                     onTour={() => {
                       setActiveTab('dashboard');
                       setShowOnboarding(true);
                     }}
                     onSignOut={async () => {
+                      setStayOwnAccount(false);
+                      setActingAs(null);
                       await authClient.signOut({});
                       clearQueryCache();
                       toast.success('Signed out');
